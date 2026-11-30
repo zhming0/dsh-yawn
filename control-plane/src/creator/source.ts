@@ -118,6 +118,7 @@ export function createPluginSourceTools(
 ): ToolDefinition[] {
   const source = defineTool({
     name: "plugin_source",
+    host: "independent",
     description:
       "List or check out the source of a plugin created with Creator mode. " +
       "The control plane stores a version whenever a plugin is installed from " +

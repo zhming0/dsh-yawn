@@ -112,6 +112,7 @@ function fakeRunner(files: Map<string, FakeFile>) {
 function makeFileSystem(
   files: Map<string, FakeFile>,
   clientFailure?: () => Error | undefined,
+  options: { noInitiator?: boolean } = {},
 ) {
   const runner = fakeRunner(files);
   const ctx = new Context();
@@ -126,8 +127,10 @@ function makeFileSystem(
     },
     rootSessionIdForCurrentAgent: () => "session-one",
   });
+  const agent = { session: { header: { cwd: "/anchor" } } };
   ctx.provide("agents", {
-    requireInitiator: () => ({ session: { header: { cwd: "/anchor" } } }),
+    currentInitiator: () => (options.noInitiator === true ? undefined : agent),
+    requireInitiator: () => agent,
   });
   return { fs: new SandboxFileSystem(ctx), ...runner };
 }
@@ -244,6 +247,16 @@ describe("SandboxFileSystem mutations", () => {
       code: "FS_PERMISSION_DENIED",
       message: 'cannot delete "/workspace/repository/a.txt": permission denied',
     });
+  });
+});
+
+describe("SandboxFileSystem pre-Agent resolution", () => {
+  it("canonicalizes a new Session's directory in the host world", async () => {
+    const { fs } = makeFileSystem(new Map(), undefined, {
+      noInitiator: true,
+    });
+    const resolved = await fs.resolve("/");
+    expect(fs.processPath(resolved)).toBe("/");
   });
 });
 

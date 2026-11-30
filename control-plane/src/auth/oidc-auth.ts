@@ -19,18 +19,20 @@ import type { Context } from "@deepseek-ai/cordis";
 import * as oidc from "openid-client";
 
 import {
+  AuthCookies,
   LOGIN_PATH,
   LOGOUT_PATH,
   hasLaunchToken,
+  installAuthCore,
   installHealth,
-  installIndexGate,
+  installLoginRoute,
   installLogout,
-  loggedIn,
-  mintDshCookie,
+  isAuthenticated,
+  loadSigningKey,
   redirect,
-  reopenCrossSiteNavigation,
+  secureRequest,
   sendText,
-  untrusted,
+  type AuthConfig,
 } from "./auth-core.js";
 
 export { LOGIN_PATH, LOGOUT_PATH, hasLaunchToken };
@@ -70,9 +72,9 @@ export type OidcLibrary = Pick<
 >;
 
 export const name = "sandbox-oidc-auth";
-export const inject = ["webServer", "connection"];
+export const inject = ["webServer", "connection", "connection.authentication"];
 
-export interface OidcAuthConfig {
+export interface OidcAuthConfig extends AuthConfig {
   issuer?: string | undefined;
   clientId?: string | undefined;
   clientSecret?: string | undefined;
@@ -256,20 +258,25 @@ type OidcSettings = ReturnType<typeof resolved>;
 /**
  * Add OIDC sign-in in front of dsh's browser authentication.
  */
-export function apply(ctx: Context, config?: OidcAuthConfig): void {
+export async function apply(
+  ctx: Context,
+  config?: OidcAuthConfig,
+): Promise<void> {
   let settings: OidcSettings | undefined;
   try {
     settings = resolved(config ?? fromEnvironment());
   } catch (error) {
-    // Keep the row active so the index gate still refuses dsh's token URL.
-    // Login answers 503 until the deployment fixes its OIDC settings.
+    // Keep the row active so the cookie provider still admits existing
+    // sessions; new sign-ins answer 503 until the deployment is fixed.
     ctx.logger.warn(
       `${name}: configuration is invalid: ${error instanceof Error ? error.message : String(error)}`,
     );
   }
   const library = config?.library ?? oidc;
-  const connection = ctx.connection;
-  const authorizeIndex = connection.authorizeIndex.bind(connection);
+  const cookies = new AuthCookies(
+    await loadSigningKey(ctx, config?.signingKey),
+    config?.cookieMaxAgeDays,
+  );
   const pending = new PendingLogins();
   let configuration:
     | Promise<Awaited<ReturnType<typeof oidc.discovery>>>
@@ -299,18 +306,14 @@ export function apply(ctx: Context, config?: OidcAuthConfig): void {
     request: IncomingMessage,
     response: ServerResponse,
   ): Promise<void> {
-    if (reopenCrossSiteNavigation(connection, request, response)) {
-      return;
-    }
-    if (untrusted(connection, request, response)) {
-      return;
-    }
-    if (loggedIn(connection, request)) {
+    if (isAuthenticated(ctx, request)) {
       redirect(response, "/");
       return;
     }
     if (request.method !== "GET" && request.method !== "HEAD") {
-      sendText(response, 405, "method not allowed\n", { allow: "GET, HEAD" });
+      sendText(response, 405, "method not allowed\n", {
+        allow: "GET, HEAD",
+      });
       return;
     }
     if (settings === undefined) {
@@ -346,15 +349,6 @@ export function apply(ctx: Context, config?: OidcAuthConfig): void {
     request: IncomingMessage,
     response: ServerResponse,
   ): Promise<void> {
-    // An identity provider on another site returns the browser here with a
-    // cross-site navigation. Only the same-origin reload runs the exchange, so
-    // the new cookie is set on a request the browser will follow with it.
-    if (reopenCrossSiteNavigation(connection, request, response)) {
-      return;
-    }
-    if (untrusted(connection, request, response)) {
-      return;
-    }
     if (request.method !== "GET") {
       sendText(response, 405, "method not allowed\n", { allow: "GET" });
       return;
@@ -403,12 +397,9 @@ export function apply(ctx: Context, config?: OidcAuthConfig): void {
         failure(response, "this account is not allowed");
         return;
       }
-      const cookie = mintDshCookie(connection, authorizeIndex, request);
-      if (cookie === undefined) {
-        sendText(response, 500, "sign-in failed\n");
-        return;
-      }
-      redirect(response, "/", { "set-cookie": cookie });
+      redirect(response, "/", {
+        "set-cookie": cookies.mint(secureRequest(ctx, request)),
+      });
     } catch (error) {
       ctx.logger.warn(
         `${name}: callback failed: ${error instanceof Error ? error.message : String(error)}`,
@@ -417,31 +408,19 @@ export function apply(ctx: Context, config?: OidcAuthConfig): void {
     }
   }
 
-  installIndexGate(ctx, LOGIN_PATH, authorizeIndex);
-  installHealth(ctx, () => settings !== undefined);
-
-  ctx.effect(
-    () =>
-      ctx.webServer.register({
-        kind: "exact",
-        path: LOGIN_PATH,
-        handler: (request, response) => handleLogin(request, response),
-      }),
-    `${name}: ${LOGIN_PATH} route`,
-  );
-
-  if (settings !== undefined) {
-    const callbackPath = settings.redirectUrl.pathname;
-    ctx.effect(
-      () =>
-        ctx.webServer.register({
-          kind: "exact",
-          path: callbackPath,
-          handler: (request, response) => handleCallback(request, response),
+  installAuthCore(ctx, {
+    cookies,
+    loginPath: LOGIN_PATH,
+    ...(settings === undefined
+      ? {}
+      : {
+          callback: {
+            path: settings.redirectUrl.pathname,
+            handle: handleCallback,
+          },
         }),
-      `${name}: ${callbackPath} route`,
-    );
-  }
-
-  installLogout(ctx, LOGIN_PATH, authorizeIndex);
+  });
+  installHealth(ctx, () => settings !== undefined);
+  installLoginRoute(ctx, LOGIN_PATH, handleLogin);
+  installLogout(ctx, LOGIN_PATH, cookies);
 }

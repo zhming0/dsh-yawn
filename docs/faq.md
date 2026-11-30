@@ -23,9 +23,10 @@ Docker daemon.
 
 Set `DSH_YAWN_PASSCODE` (Docker) or `auth.passcode` (Helm), open the control
 plane's address, and enter the passcode. The control plane serves `/login` and,
-after a correct passcode, completes dsh's own token exchange on the server. The
-launch token never reaches the browser, and the dsh cookie lasts 30 days, so a
-browser signs in once.
+after a correct passcode, mints its own signed session cookie. The stock
+launch-token provider is disabled in both sign-in modes, so no launch token
+reaches the browser or the log; the session cookie lasts 30 days, so a browser
+signs in once.
 
 The Helm chart can use OIDC instead: set `auth.mode=oidc` and configure
 `auth.oidc.issuer`, `clientId`, and an email or domain allowlist. The control
@@ -34,9 +35,10 @@ plane runs the authorization code flow itself; there is no oauth2-proxy sidecar.
 `email_verified: false` or a missing claim is accepted by default; set
 `auth.oidc.allowUnverifiedEmail=false` if the issuer must assert `true`.
 
-The `/launch-token` route has been removed, and `?token=` on the index is
-refused in both modes. dsh's launch token still exists inside the process as the
-credential its cookie minting needs; users never see or provide it.
+The stock launch-token provider is disabled in both modes: there is no
+`/launch-token` route and `?token=` on the index is refused. The signing key
+for our session cookie lives at `$HOME/.dsh/.yawn-auth-key` on the data volume,
+so sessions survive a host restart; deleting that file signs everyone out.
 Details: [`control-plane.md`](control-plane.md#expose-the-web-ui).
 
 ### What is a sandbox's lifecycle like?

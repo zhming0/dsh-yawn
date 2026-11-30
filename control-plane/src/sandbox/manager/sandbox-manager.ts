@@ -10,6 +10,8 @@ import { SessionId, type Session } from "@deepseek-ai/dsh-session";
 import type {} from "@deepseek-ai/dsh-host-webserver";
 // Type-only: puts the optional `settings` service on the Context below.
 import type {} from "@deepseek-ai/dsh-settings";
+
+import { isTrustedHost, sendText } from "../../auth/auth-core.js";
 import type {} from "@deepseek-ai/dsh-typert-registry";
 import { TypertRemoteService } from "@deepseek-ai/dsh-typert-protocol";
 
@@ -446,17 +448,33 @@ export class SandboxManager extends TypertRemoteService {
       typertCtx.typert.register(yawnHost);
     });
     // The OAuth callback is a browser navigation back from the authorization
-    // server, so it needs the Web surface's server; headless has none.
-    ctx.inject(["webServer"], (webCtx) => {
+    // server, so it needs the Web surface's server; headless has none. It is a
+    // cross-site navigation, which Connection refuses at admission, so this
+    // listener runs in the `webserver/request` waterfall before route dispatch
+    // and checks the Host itself.
+    ctx.inject(["webServer", "connection"], (webCtx) => {
       webCtx.effect(
         () =>
-          webCtx.webServer.register({
-            kind: "exact",
-            path: MCP_OAUTH_CALLBACK_PATH,
-            handler: (request, response) =>
-              this.mcpOAuth.handleCallback(request, response),
+          webCtx.on("webserver/request", async (request, response, next) => {
+            let pathname: string;
+            try {
+              pathname = new URL(request.url ?? "/", "http://dsh.invalid")
+                .pathname;
+            } catch {
+              await next();
+              return;
+            }
+            if (pathname !== MCP_OAUTH_CALLBACK_PATH) {
+              await next();
+              return;
+            }
+            if (!isTrustedHost(webCtx, request)) {
+              sendText(response, 403, "forbidden\n");
+              return;
+            }
+            await this.mcpOAuth.handleCallback(request, response);
           }),
-        `sandbox-manager: ${MCP_OAUTH_CALLBACK_PATH} route`,
+        `sandbox-manager: ${MCP_OAUTH_CALLBACK_PATH} callback`,
       );
       // The authorization server fetches this document itself, without a
       // browser session, so it is public like the callback route.
@@ -465,6 +483,7 @@ export class SandboxManager extends TypertRemoteService {
           webCtx.webServer.register({
             kind: "exact",
             path: MCP_OAUTH_CLIENT_METADATA_PATH,
+            auth: "anonymous",
             handler: (request, response) =>
               this.mcpOAuth.handleClientMetadata(request, response),
           }),

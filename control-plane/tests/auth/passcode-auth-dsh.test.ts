@@ -1,195 +1,88 @@
-import type { IncomingMessage, ServerResponse } from "node:http";
-import { Readable } from "node:stream";
+import { mkdtemp, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 
-import { Context } from "@deepseek-ai/cordis";
-import * as connectionPlugin from "@deepseek-ai/dsh-client-connection";
 import { describe, expect, it } from "vitest";
 
 import * as passcodeAuth from "../../src/auth/passcode-auth.js";
+import { LOGIN_PATH } from "../../src/auth/passcode-auth.js";
+import { cookiePair, mount, request } from "./harness.js";
 
 const PASSCODE = "correct horse battery";
 
-interface Reply {
-  status: number;
-  headers: Record<string, string>;
-  body: string;
-}
-
-function reply(): Reply {
-  return { status: 0, headers: {}, body: "" };
-}
-
-function response(out: Reply): ServerResponse {
-  return {
-    writeHead(status: number, headers?: Record<string, string>) {
-      out.status = status;
-      Object.assign(out.headers, headers ?? {});
-      return this;
-    },
-    setHeader(name: string, value: string) {
-      out.headers[name] = value;
-      return this;
-    },
-    end(body?: string) {
-      out.body = body ?? "";
-      return this;
-    },
-  } as unknown as ServerResponse;
-}
-
-function request(options: {
-  method?: string;
-  url?: string;
-  body?: string;
-  cookie?: string;
-  host?: string;
-  headers?: Record<string, string>;
-}): IncomingMessage {
-  const headers: Record<string, string> = {
-    host: options.host ?? "localhost:3000",
-    ...options.headers,
-  };
-  if (options.cookie !== undefined) {
-    headers.cookie = options.cookie;
-  }
-  if (options.body !== undefined) {
-    headers["content-type"] = "application/x-www-form-urlencoded";
-    headers["content-length"] = String(Buffer.byteLength(options.body));
-  }
-  return Object.assign(
-    Readable.from(
-      options.body === undefined ? [] : [Buffer.from(options.body)],
-    ),
-    {
-      method: options.method ?? "GET",
-      url: options.url ?? "/",
-      headers,
-      socket: { remoteAddress: "127.0.0.1" },
-    },
-  ) as unknown as IncomingMessage;
-}
-
-/**
- * This test uses the real pinned `dsh-client-connection`, not a fake. The
- * passcode row's handoff depends on dsh accepting a root token request through
- * `connection.authorizeIndex` and minting a cookie that `connection.admit`
- * accepts; a dsh bump that moves either behavior must fail here.
- */
-async function mount(trustedHosts: string[] = []): Promise<{
-  ctx: Context;
-  routes: Map<
-    string,
-    (request: IncomingMessage, response: ServerResponse) => unknown
-  >;
-}> {
-  const ctx = new Context();
-  const store = new Map<string, unknown>();
-  const routes = new Map<
-    string,
-    (request: IncomingMessage, response: ServerResponse) => unknown
-  >();
-  ctx.provide("credentials", {
-    async modifyRecord(
-      key: unknown,
-      update: (current: unknown) => Promise<unknown>,
-    ): Promise<unknown> {
-      const name = JSON.stringify(key);
-      const next = await update(store.get(name));
-      if (next !== undefined) {
-        store.set(name, next);
-      }
-      return store.get(name);
-    },
+async function login(): Promise<string> {
+  const mounted = await mount(passcodeAuth, {
+    passcode: PASSCODE,
   });
-  ctx.provide("webServer", {
-    protocol: "http:",
-    host: "127.0.0.1",
-    register(route: {
-      path: string;
-      handler: (request: IncomingMessage, response: ServerResponse) => unknown;
-    }) {
-      routes.set(route.path, route.handler);
-      return () => {
-        routes.delete(route.path);
-      };
-    },
-    on() {
-      return () => {};
-    },
-  });
-  await ctx.plugin(connectionPlugin, { trustedHosts });
-  await ctx.plugin(passcodeAuth, { passcode: PASSCODE });
-  return { ctx, routes };
+  try {
+    const out = await mounted.dispatch(
+      LOGIN_PATH,
+      request({
+        method: "POST",
+        url: LOGIN_PATH,
+        body: `passcode=${encodeURIComponent(PASSCODE)}`,
+      }),
+    );
+    expect(out.status).toBe(303);
+    const cookie = cookiePair(out.headers["set-cookie"]);
+    expect(cookie).toContain("dsh-yawn-auth=");
+    return cookie ?? "";
+  } finally {
+    await mounted.dispose();
+  }
 }
 
-describe("passcode auth against the pinned dsh connection", () => {
-  it("mints a cookie through dsh's own exchange and admits it", async () => {
-    const { ctx, routes } = await mount();
+describe("auth cookie key", () => {
+  it("survives a host restart through $DSH_HOME", async () => {
+    const home = await mkdtemp(join(tmpdir(), "dsh-yawn-auth-"));
+    const previous = process.env.DSH_HOME;
+    process.env.DSH_HOME = home;
     try {
-      const index = reply();
-      expect(
-        ctx.connection.authorizeIndex(request({}), response(index) as never),
-      ).toBe(false);
-      expect(index.status).toBe(303);
-      expect(index.headers.location).toBe("/login");
+      const cookie = await login();
 
-      const login = reply();
-      await routes.get("/login")?.(
-        request({
-          method: "POST",
-          url: "/login",
-          body: `passcode=${encodeURIComponent(PASSCODE)}`,
-        }),
-        response(login),
-      );
-      expect(login.status).toBe(303);
-      expect(login.headers.location).toBe("/");
-      const cookie = login.headers["set-cookie"]?.split(";")[0];
-      expect(cookie).toBeDefined();
-
-      const admission = ctx.connection.admit({
-        headers: { host: "localhost:3000", cookie: cookie ?? "" },
+      // A fresh row and Connection, as after a host restart, must accept the
+      // cookie signed by the key the first process wrote.
+      const restarted = await mount(passcodeAuth, {
+        passcode: PASSCODE,
       });
-      expect("peer" in admission).toBe(true);
+      try {
+        const admission = restarted.ctx.connection.admit({
+          headers: { host: "localhost:3000", cookie },
+        });
+        expect("peer" in admission).toBe(true);
+      } finally {
+        await restarted.dispose();
+      }
     } finally {
-      await ctx.fiber.dispose();
+      process.env.DSH_HOME = previous;
+      await rm(home, { recursive: true, force: true });
     }
   });
 
-  it("reopens a cross-site navigation only on a host dsh trusts", async () => {
-    // `trustedHosts` is how the chart names the public host.
-    const { ctx, routes } = await mount(["dsh.example.com"]);
-    const crossSite = {
-      "sec-fetch-site": "cross-site",
-      "sec-fetch-mode": "navigate",
-    };
+  it("rejects a cookie from another $DSH_HOME", async () => {
+    const firstHome = await mkdtemp(join(tmpdir(), "dsh-yawn-auth-"));
+    const secondHome = await mkdtemp(join(tmpdir(), "dsh-yawn-auth-"));
+    const previous = process.env.DSH_HOME;
     try {
-      for (const host of ["localhost:3000", "dsh.example.com"]) {
-        const index = reply();
-        ctx.connection.authorizeIndex(
-          request({ url: "/", host, headers: crossSite }),
-          response(index),
-        );
-        expect(index.status).toBe(200);
-        expect(index.body).toContain('content="0;url=/"');
+      process.env.DSH_HOME = firstHome;
+      const cookie = await login();
 
-        const login = reply();
-        await routes.get("/login")?.(
-          request({ url: "/login", host, headers: crossSite }),
-          response(login),
-        );
-        expect(login.status).toBe(200);
-        expect(login.body).toContain('content="0;url=/login"');
+      process.env.DSH_HOME = secondHome;
+      const other = await mount(passcodeAuth, {
+        passcode: PASSCODE,
+      });
+      try {
+        const admission = other.ctx.connection.admit({
+          headers: { host: "localhost:3000", cookie },
+        });
+        expect("rejection" in admission).toBe(true);
+      } finally {
+        await other.dispose();
       }
-
-      const foreign = reply();
-      await routes.get("/login")?.(
-        request({ url: "/login", host: "evil.example", headers: crossSite }),
-        response(foreign),
-      );
-      expect(foreign.status).toBe(403);
     } finally {
-      await ctx.fiber.dispose();
+      process.env.DSH_HOME = previous;
+      await rm(firstHome, { recursive: true, force: true });
+      await rm(secondHome, { recursive: true, force: true });
     }
   });
 });

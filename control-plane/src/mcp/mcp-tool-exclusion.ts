@@ -493,7 +493,7 @@ export function apply(ctx: Context, config: Config): void {
         );
       },
       agents: () => scope.agents.list(),
-      toolNames: () => scope.tools.schemas().map((schema) => schema.name),
+      toolNames: () => scope.tools.getAll().map((tool) => tool.name),
       warn,
     });
     policy = exclusion;

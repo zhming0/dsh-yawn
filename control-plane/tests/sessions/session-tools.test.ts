@@ -86,6 +86,7 @@ function makeDeps(
   } = {},
 ): SessionToolDeps {
   return {
+    models: { catalog: async () => modelCatalog },
     sessions: {
       list: overrides.list ?? (async () => ({ items: [] as SessionSummary[] })),
       create:
@@ -97,7 +98,6 @@ function makeDeps(
       follow: async function* () {
         yield emptySnapshot();
       },
-      modelCatalog: async () => modelCatalog,
       selectModel: async (request: {
         provider: string;
         model: string;
@@ -214,6 +214,14 @@ describe("list_workspaces", () => {
         scratch: true,
       },
     ]);
+  });
+});
+
+describe("tool host declarations", () => {
+  it("marks every session tool as independent of the execution machine", () => {
+    for (const tool of createSessionTools(makeDeps())) {
+      expect(tool.host, tool.name).toBe("independent");
+    }
   });
 });
 
@@ -692,6 +700,7 @@ function makeHarness(
   ctx.provide("agents", { list: () => agents });
   ctx.provide("tools", {});
   ctx.provide("sessionController", {});
+  ctx.provide("modelController", { catalog: async () => modelCatalog });
   ctx.provide("workspaceRegistry", {
     list: () => [repoWorkspace, scratchWorkspace],
   });

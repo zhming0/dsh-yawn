@@ -1,3 +1,4 @@
+import { createVolatile } from "@deepseek-ai/cosmokit";
 import { Context } from "@deepseek-ai/cordis";
 import { SystemPrompt, renderPrompt } from "@deepseek-ai/dsh-system-prompt";
 import { describe, expect, it } from "vitest";
@@ -190,6 +191,8 @@ describe("against the pinned dsh-system-prompt service", () => {
   it("resolves the sandbox variables in a real assembly", async () => {
     const ctx = new Context();
     const systemPrompt = new SystemPrompt(ctx, {
+      personaPrefix: createVolatile(""),
+      personaSuffix: createVolatile(""),
       includeHarnessIdentity: false,
       includeRuntimeContext: false,
     });
