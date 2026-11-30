@@ -412,6 +412,10 @@ function buildConfig(
     closeTimeoutMs: 5_000,
     expandTemplates: false,
     failOnStartupError,
+    // The manager's own UI loads whole tool sets; our pool keeps every tool
+    // eager so the session switches and prompt sections stay unchanged.
+    toolLoading: "eager",
+    catalogDescriptionMaxLength: 160,
     reconnect: {
       enabled: true,
       initialDelayMs: 500,

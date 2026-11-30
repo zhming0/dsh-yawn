@@ -1,5 +1,5 @@
-import { readFile } from "node:fs/promises";
-import { posix } from "node:path";
+import { readFile, realpath } from "node:fs/promises";
+import { posix, resolve as resolvePath } from "node:path";
 import { pathToFileURL } from "node:url";
 
 import { Code, ConnectError } from "@connectrpc/connect";
@@ -65,8 +65,16 @@ export class SandboxFileSystem extends FileSystem {
     if (path.trim().length === 0) {
       throw new FsError("file path must not be empty", "FS_NOT_FOUND");
     }
-    const sessionWorkspace =
-      this.ctx.agents.requireInitiator().session.header.cwd;
+    const initiator = this.ctx.agents.currentInitiator();
+    if (initiator === undefined) {
+      // dsh canonicalizes a new Session's header cwd before any Agent exists
+      // (SessionController.createAgent -> canonical -> fs.resolve). There is no
+      // sandbox to reach yet, and the header must keep the host anchor, so this
+      // one call runs in the host world. Reads and later resolves still need an
+      // initiator; only the pre-Agent canonicalization takes this branch.
+      return this.resolveHostPath(path, options);
+    }
+    const sessionWorkspace = initiator.session.header.cwd;
     const sandboxWorkspace = this.ctx.sandboxManager.workspace;
     const client = await this.runner(options?.signal);
     try {
@@ -88,6 +96,32 @@ export class SandboxFileSystem extends FileSystem {
     } catch (error) {
       throw mapFileError(error, "resolve", path, options?.signal);
     }
+  }
+
+  /**
+   * Canonicalize a path in the host world for the pre-Agent session-creation
+   * call. The path does not have to exist yet: a missing directory keeps its
+   * absolute spelling, because the Session header records what the caller
+   * chose and the sandbox maps that anchor later.
+   */
+  private async resolveHostPath(
+    path: string,
+    options?: { cwd?: string; signal?: AbortSignal },
+  ): Promise<FsTarget> {
+    const cwd = options?.cwd ?? process.cwd();
+    const absolute = resolvePath(cwd, path);
+    options?.signal?.throwIfAborted();
+    let canonical: string;
+    try {
+      canonical = await realpath(absolute);
+    } catch {
+      canonical = absolute;
+    }
+    options?.signal?.throwIfAborted();
+    return {
+      targetKey: FsTargetKey(canonical),
+      displayPath: canonical,
+    };
   }
 
   processPath(target: FsTarget): string {

@@ -5,10 +5,10 @@ packages:
   - '!control-plane/image/dsh-cli'
 
 overrides:
-  react-dom: 18.2.0
+  react-dom: 19.3.1
   # One cosmokit everywhere: schemastery's peer otherwise resolves its own
   # copy, and the duplicate leaks into emitted declaration types.
-  '@deepseek-ai/cosmokit': 1.9.0
+  '@deepseek-ai/cosmokit': 1.10.0-alpha.4
 
 allowBuilds:
   '@bufbuild/buf': true

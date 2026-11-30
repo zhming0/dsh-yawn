@@ -1,7 +1,9 @@
 # Applied as a --patch overlay by dsh-yawn-entrypoint when the OIDC settings
-# are present. It runs the authorization code flow in the control plane and
-# mints dsh's browser cookie through dsh's own exchange; no oauth2-proxy and no
-# launch-token route are involved.
+# are present. It disables dsh's launch-token provider and mounts our OIDC row,
+# which runs the authorization-code flow with PKCE and registers its own cookie
+# provider with ConnectionAuthentication.
+- id: authentication-token
+  disabled: true
 - insert:
     - id: sandbox-oidc-auth
       name: '@zhming0/dsh-yawn/oidc-auth'

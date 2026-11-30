@@ -11,6 +11,8 @@
 
 # Keep the Node version equal to mise.toml, which pins it for CI and local
 # development and records why it stays below 24.20.0 (nodejs/node#65677).
+# Deliberately older than dsh 0.2.3's Node floor: see mise.toml and
+# nodejs/node#65677. The image is prepared, not released, on this pin.
 FROM node:24.19.0-bookworm-slim AS build
 ARG VERSION=0.0.0-dev
 WORKDIR /build
@@ -43,6 +45,8 @@ RUN mkdir -p /out/meta \
     && node -p "require('./package.json').packageManager" >/out/meta/package-manager \
     && printf '%s\n' "$VERSION" >/out/meta/version
 
+# Keep equal to mise.toml; dsh 0.2.3 declares a newer floor, but that floor
+# still carries the HTTP/2 regression (nodejs/node#65677).
 FROM node:24.19.0-bookworm-slim
 ENV COREPACK_ENABLE_DOWNLOAD_PROMPT=0
 

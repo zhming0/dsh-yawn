@@ -29,10 +29,12 @@ import { randomUUID } from "node:crypto";
 import type { Context } from "@deepseek-ai/cordis";
 import type { Agent } from "@deepseek-ai/dsh-agent";
 import type {} from "@deepseek-ai/dsh-api-session-controller";
+import type {} from "@deepseek-ai/dsh-api-settings-controller";
 import type {
   SessionRequestId,
   SessionSummary,
 } from "@deepseek-ai/dsh-api-session-controller";
+import type { ModelCatalog } from "@deepseek-ai/dsh-api-settings-controller/types";
 import type { WorkspaceId } from "@deepseek-ai/dsh-api-workspace-controller";
 import type { ContentBlock } from "@deepseek-ai/dsh-llm";
 import type { SessionId } from "@deepseek-ai/dsh-session";
@@ -66,15 +68,11 @@ export const Config = z.object({
 /** The session-controller methods these tools use. */
 type SessionControl = Pick<
   Context["sessionController"],
-  | "list"
-  | "create"
-  | "rename"
-  | "prompt"
-  | "cancel"
-  | "follow"
-  | "selectModel"
-  | "modelCatalog"
+  "list" | "create" | "rename" | "prompt" | "cancel" | "follow" | "selectModel"
 >;
+
+/** The model-catalog face these tools use. */
+type ModelControl = Pick<Context["modelController"], "catalog">;
 
 /** The sandbox-manager methods these tools use. */
 interface SandboxControl {
@@ -99,6 +97,7 @@ interface WorkspaceLike {
 
 export interface SessionToolDeps {
   sessions: SessionControl;
+  models: ModelControl;
   sandbox: SandboxControl;
   workspaces: WorkspaceRegistryLike;
   /** Host directory of the Scratch workspace, used when no workspace is named. */
@@ -115,6 +114,7 @@ type JsonRecord = { [key: string]: JsonValue };
 export function createSessionTools(deps: SessionToolDeps): ToolDefinition[] {
   const listWorkspaces = defineTool({
     name: "list_workspaces",
+    host: "independent",
     description:
       "List DSH workspaces with their ids, titles, paths, and session counts. Use a workspace_id with create_session.",
     parameters: {},
@@ -135,6 +135,7 @@ export function createSessionTools(deps: SessionToolDeps): ToolDefinition[] {
 
   const listModels = defineTool({
     name: "list_models",
+    host: "independent",
     description:
       "List routable provider/model routes and the deployment default. Use a provider and model id as the model argument of create_session.",
     parameters: {},
@@ -143,12 +144,13 @@ export function createSessionTools(deps: SessionToolDeps): ToolDefinition[] {
       render: (_args, value) => textValue(value),
     },
     async execute() {
-      return (await deps.sessions.modelCatalog()) as unknown as JsonValue;
+      return (await deps.models.catalog()) as unknown as JsonValue;
     },
   });
 
   const listSandboxProfiles = defineTool({
     name: "list_sandbox_profiles",
+    host: "independent",
     description:
       "List sandbox profile names and backends, plus the deployment default. Use a name as the sandbox_profile argument of create_session.",
     parameters: {},
@@ -163,6 +165,7 @@ export function createSessionTools(deps: SessionToolDeps): ToolDefinition[] {
 
   const createSession = defineTool({
     name: "create_session",
+    host: "independent",
     description:
       "Create a new top-level DSH session in a workspace (Scratch by default). The session runs in its own sandbox and appears in the Web UI. Optionally send a first message; without one the session stays idle until message_session. Returns the new session_id.",
     parameters: {
@@ -249,7 +252,7 @@ export function createSessionTools(deps: SessionToolDeps): ToolDefinition[] {
         }
       }
       if (args.model !== undefined) {
-        const catalog = await deps.sessions.modelCatalog();
+        const catalog: ModelCatalog = await deps.models.catalog();
         const provider = catalog.groups.find(
           (group) => group.id === args.model?.provider,
         );
@@ -359,6 +362,7 @@ export function createSessionTools(deps: SessionToolDeps): ToolDefinition[] {
 
   const messageSessionTool = defineTool({
     name: "message_session",
+    host: "independent",
     description:
       "Send a message to another top-level session. mode=queue adds it to the target's inbox for its next turn; mode=steer interrupts its current turn. The message carries the calling session id so the target can reply.",
     parameters: {
@@ -403,6 +407,7 @@ export function createSessionTools(deps: SessionToolDeps): ToolDefinition[] {
 
   const waitSession = defineTool({
     name: "wait_session",
+    host: "independent",
     description:
       "Wait up to timeout_seconds for a session to become idle. It waits briefly after a prompt so a just-started turn is not mistaken for idle. When the session is idle, the result includes its last assistant message as untrusted text, so the caller can collect the child's answer without reading its transcript. If it reports running=true with timed_out=true, call wait_session again.",
     parameters: {
@@ -463,6 +468,7 @@ export function createSessionTools(deps: SessionToolDeps): ToolDefinition[] {
 
   const interruptSession = defineTool({
     name: "interrupt_session",
+    host: "independent",
     description:
       "Interrupt the session's active turn: the current model response and any tool calls it is running. Queued and steering messages are kept, and the session stays alive and can run again. This does not delete or stop the session.",
     parameters: {
@@ -504,7 +510,13 @@ interface AgentPresetsLike {
 
 export function apply(ctx: Context, config: Config): void {
   ctx.inject(
-    ["agents", "sessionController", "workspaceRegistry", "sandboxManager"],
+    [
+      "agents",
+      "sessionController",
+      "workspaceRegistry",
+      "sandboxManager",
+      "modelController",
+    ],
     (scope) => {
       const workspaces = scope.get("workspaceRegistry") as
         | WorkspaceRegistryLike
@@ -514,6 +526,7 @@ export function apply(ctx: Context, config: Config): void {
       }
       const tools = createSessionTools({
         sessions: scope.sessionController,
+        models: scope.modelController,
         sandbox: scope.sandboxManager,
         workspaces,
         scratchWorkspace: scope.sandboxManager.scratchWorkspace,

@@ -141,6 +141,8 @@ describe("MCP pool", () => {
       expandTemplates: false,
       // A live mount rejects on a failed handshake so the row can say so.
       failOnStartupError: true,
+      toolLoading: "eager",
+      catalogDescriptionMaxLength: 160,
       reconnect: {
         enabled: true,
         initialDelayMs: 500,

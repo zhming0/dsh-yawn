@@ -168,6 +168,17 @@ async function profileWithLink(home: string, version: string): Promise<string> {
   return profile;
 }
 
+describe("plugin_source host", () => {
+  it("declares the tool independent of the execution machine", () => {
+    const tools = createPluginSourceTools({
+      home: "/tmp",
+      profileDir: "/tmp",
+      sandbox: {} as never,
+    });
+    expect(tools.every((tool) => tool.host === "independent")).toBe(true);
+  });
+});
+
 describe("plugin_source list", () => {
   it("reports the stored versions and the profile's installed version", async () => {
     const home = await temporary();
