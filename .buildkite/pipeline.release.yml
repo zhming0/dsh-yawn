@@ -24,7 +24,7 @@ steps:
       - GITHUB_TOKEN
     plugins:
       # Pins mise itself; keep equal to pipeline.yml.
-      - mise#v1.2.0:
+      - mise#v1.2.1:
           version: &mise_version 2026.8.16
           install_args: helm
     command: .buildkite/steps/package-and-push-chart
@@ -37,7 +37,7 @@ steps:
     secrets:
       - GITHUB_TOKEN
     plugins:
-      - mise#v1.2.0:
+      - mise#v1.2.1:
           version: *mise_version
           install_args: github:cli/cli
     command: .buildkite/steps/create-github-release
