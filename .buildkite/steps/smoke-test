@@ -1,8 +1,9 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-source "$(dirname "$0")/lib/mise.bash"
-ensure_tools node
+# mise.toml leaves pnpm to package.json's `packageManager` field, which
+# corepack, bundled with Node, reads.
+corepack enable pnpm
 
 echo "--- :docker: Building the runner image"
 docker buildx bake dev --load

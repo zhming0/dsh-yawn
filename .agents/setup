@@ -8,15 +8,45 @@ ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 # through corepack, which uses fetch. An explicit value still wins.
 export NODE_USE_ENV_PROXY="${NODE_USE_ENV_PROXY:-1}"
 
-# Same bootstrap CI uses, so an agent and a build get identical tool versions.
-source "${ROOT_DIR}/.buildkite/steps/lib/mise.bash"
-ensure_tools
+# corepack asks before downloading a package manager, which would hang setup.
+export COREPACK_ENABLE_DOWNLOAD_PROMPT=0
+
+# mise.toml holds every tool version. Only mise itself is pinned here, because
+# something has to exist before mise can read its own config. Keep the version
+# and checksums equal to runner/Dockerfile, and the version equal to the mise
+# plugin's in .buildkite/, so agents, sandboxes, and CI run the same mise.
+MISE_VERSION="2026.8.16"
+MISE_SHA256_x64="1445289f35e1a5a7216e1ffee5b34c5b9bd46793224e7e6c335503de9d9df0b2"
+MISE_SHA256_arm64="21a03117d27028b1b4602bc83d9aefdccd55325ac3da45f7e28c9320627dcdc6"
+
+mkdir -p "$HOME/.local/bin"
+PATH="$HOME/.local/bin:$PATH"
+
+if ! command -v mise >/dev/null 2>&1; then
+  case "$(uname -m)" in
+    x86_64)        arch="linux-x64-musl";   sha="$MISE_SHA256_x64" ;;
+    aarch64|arm64) arch="linux-arm64-musl"; sha="$MISE_SHA256_arm64" ;;
+    *) echo "Unsupported architecture: $(uname -m)" >&2; exit 1 ;;
+  esac
+  curl -fsSL "https://github.com/jdx/mise/releases/download/v${MISE_VERSION}/mise-v${MISE_VERSION}-${arch}.tar.gz" -o /tmp/mise.tar.gz
+  echo "${sha}  /tmp/mise.tar.gz" | sha256sum -c -
+  tar -xzf /tmp/mise.tar.gz -C "$HOME/.local/bin" --strip-components=2 mise/bin/mise
+  rm /tmp/mise.tar.gz
+fi
+
+mise trust "${ROOT_DIR}/mise.toml"
+mise install --cd "$ROOT_DIR"
+eval "$(mise activate bash --shims)"
+
+# The `packageManager` field in package.json pins pnpm and corepack reads it,
+# so no version belongs here. This has to be a real binary rather than a shell
+# function, because pnpm scripts call pnpm again in a child process.
+corepack enable pnpm --install-directory "$HOME/.local/bin"
 
 # Later shells in this sandbox get ~/.local/bin on PATH but not the mise shims
 # directory, so link the shims across. Amp owns its gh wrapper; replacing it
 # with a mise shim lets a later wrapper refresh overwrite the mise executable
 # that every shim shares.
-mkdir -p "$HOME/.local/bin"
 shim_dir="${MISE_DATA_DIR:-$HOME/.local/share/mise}/shims"
 for shim in "$shim_dir/"*; do
   [[ "${shim##*/}" == "gh" ]] || ln -sf "$shim" "$HOME/.local/bin/"

@@ -1,9 +1,6 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-source "$(dirname "$0")/lib/mise.bash"
-ensure_tools "github:cli/cli"
-
 VERSION="$(buildkite-agent meta-data get release-version)"
 TAG="$VERSION"
 # package-and-push-chart recorded the commit the build started from. No release
