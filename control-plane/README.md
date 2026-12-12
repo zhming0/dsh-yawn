@@ -20,9 +20,8 @@ For dsh plugin internals and implementation notes, see
 
 ## What the package changes
 
-- `read`, `write`, `edit`, `present`, `bash`, `glob`, `grep`, and
-  `working_directory` run in the session's sandbox instead of on the
-  control-plane host.
+- `read`, `write`, `edit`, `apply_patch`, `present`, `bash`, `glob`, and
+  `grep` run in the session's sandbox instead of on the control-plane host.
 - Sessions can provision sandboxes through Docker, Kubernetes
   agent-sandbox, or a Buildkite pipeline. A **sandbox profile** names one
   backend and its settings; a session picks a profile on its first prompt.
@@ -128,11 +127,11 @@ On Kubernetes the `docker` tool uses a rootless `dockerd` sidecar; see
 [Docker inside a sandbox](../docs/runners/kubernetes.md#docker-inside-a-sandbox) for
 the security trade it makes and how to remove it.
 
-dsh 0.2.2 adds an `apply_patch` tool and disables the file observation policy
-by default. The stock presets leave `apply_patch` off; enabling it uses this
-bundle's remote `patchText`, `deleteFile`, and `moveFile` implementations.
-Read-before-write and external-change checks stay off unless the profile
-re-enables `fs-observation-policy`.
+dsh 0.2.3 enables `apply_patch` by default (it follows the `edit` setting),
+and the stock presets keep `edit` on. The tool uses this bundle's remote
+`patchText`, `deleteFile`, and `moveFile` implementations, so file edits run
+inside the sandbox. Read-before-write and external-change checks stay off
+unless the profile re-enables `fs-observation-policy`.
 
 ## Plugins
 

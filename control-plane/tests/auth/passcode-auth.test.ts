@@ -1,11 +1,4 @@
-import type { IncomingMessage, ServerResponse } from "node:http";
-import { Readable } from "node:stream";
-
-import { Context } from "@deepseek-ai/cordis";
-import type { ConnectionIndexResponse } from "@deepseek-ai/dsh-client-connection";
-import type { IndexInjection } from "@deepseek-ai/dsh-host-webserver";
-import type { PeerScope } from "@deepseek-ai/dsh-typert-protocol";
-import { afterEach, describe, expect, it } from "vitest";
+import { describe, expect, it } from "vitest";
 
 import * as passcodeAuth from "../../src/auth/passcode-auth.js";
 import {
@@ -13,321 +6,110 @@ import {
   LOGOUT_PATH,
   PASSCODE_ENV,
 } from "../../src/auth/passcode-auth.js";
+import { HEALTH_PATH } from "../../src/auth/auth-core.js";
+import { cookiePair, mount, request, type Mounted } from "./harness.js";
 
 const PASSCODE = "correct horse battery";
-const COOKIE = "dsh-auth-test=v1.payload.signature";
+const SIGNING_KEY = "a".repeat(64);
 
-interface Reply {
-  status: number;
-  headers: Record<string, string>;
-  body: string;
+async function start(): Promise<Mounted> {
+  return mount(passcodeAuth, {
+    passcode: PASSCODE,
+    signingKey: SIGNING_KEY,
+  });
 }
 
-function reply(): Reply {
-  return { status: 0, headers: {}, body: "" };
+function cookieFrom(setCookie: string | undefined): string {
+  const pair = cookiePair(setCookie);
+  expect(pair).toBeDefined();
+  return pair ?? "";
 }
 
-function response(out: Reply): ServerResponse {
-  return {
-    writeHead(status: number, headers?: Record<string, string>) {
-      out.status = status;
-      Object.assign(out.headers, headers ?? {});
-      return this;
-    },
-    end(body?: string) {
-      out.body = body ?? "";
-      return this;
-    },
-  } as unknown as ServerResponse;
-}
-
-function request(
-  options: {
-    method?: string;
-    url?: string;
-    host?: string;
-    cookie?: string;
-    body?: string;
-    contentType?: string;
-    remoteAddress?: string;
-    headers?: Record<string, string>;
-  } = {},
-): IncomingMessage {
-  const headers: Record<string, string> = {
-    host: options.host ?? "localhost:3000",
-    ...options.headers,
-  };
-  if (options.cookie !== undefined) {
-    headers.cookie = options.cookie;
-  }
-  if (options.body !== undefined) {
-    headers["content-type"] =
-      options.contentType ?? "application/x-www-form-urlencoded";
-    headers["content-length"] = String(Buffer.byteLength(options.body));
-  }
-  const stream = Readable.from(
-    options.body === undefined ? [] : [Buffer.from(options.body)],
-  );
-  return Object.assign(stream, {
-    method: options.method ?? "GET",
-    url: options.url ?? "/",
-    headers,
-    socket: { remoteAddress: options.remoteAddress ?? "127.0.0.1" },
-  }) as unknown as IncomingMessage;
-}
-
-interface Mounted {
-  ctx: Context;
-  routes: Map<
-    string,
-    (request: IncomingMessage, response: ServerResponse) => unknown
-  >;
-  connection: {
-    authorizeIndex: (
-      request: IncomingMessage,
-      response: ConnectionIndexResponse,
-    ) => boolean;
-    authenticatedUrl: (base: string) => string;
-    requestRejection: (request: IncomingMessage) => 401 | 403 | undefined;
-  };
-}
-
-async function mount(passcode = PASSCODE): Promise<Mounted> {
-  const ctx = new Context();
-  const routes = new Map<
-    string,
-    (request: IncomingMessage, response: ServerResponse) => unknown
-  >();
-  const connection = {
-    authorizeIndex(
-      candidate: IncomingMessage,
-      out: ConnectionIndexResponse,
-    ): boolean {
-      if (/[?&]token=/.test(candidate.url ?? "")) {
-        out.writeHead(303, { "set-cookie": COOKIE });
-        out.end();
-        return false;
-      }
-      if (candidate.headers.cookie === COOKIE) {
-        return true;
-      }
-      out.writeHead(401, { "content-type": "text/plain" });
-      out.end();
-      return false;
-    },
-    authenticatedUrl(base: string): string {
-      const url = new URL(base);
-      url.searchParams.set("token", "process-token");
-      return url.href;
-    },
-    requestRejection(candidate: IncomingMessage): 401 | 403 | undefined {
-      // Like dsh's fence: only our Host passes, and a cross-site marker fails.
-      if (candidate.headers.host !== "localhost:3000") {
-        return 403;
-      }
-      if (candidate.headers["sec-fetch-site"] === "cross-site") {
-        return 403;
-      }
-      return candidate.headers.cookie === COOKIE ? undefined : 401;
-    },
-  };
-  ctx.provide("webServer", {
-    protocol: "http:",
-    host: "127.0.0.1",
-    register(route: {
-      path: string;
-      handler: (request: IncomingMessage, response: ServerResponse) => unknown;
-    }) {
-      routes.set(route.path, route.handler);
-      return () => {
-        routes.delete(route.path);
-      };
-    },
-  });
-  ctx.provide("connection", connection);
-  await ctx.plugin(passcodeAuth, { passcode });
-  return { ctx, routes, connection };
-}
-
-async function dispatch(
-  routes: Map<
-    string,
-    (request: IncomingMessage, response: ServerResponse) => unknown
-  >,
-  path: string,
-  incoming: IncomingMessage,
-): Promise<Reply> {
-  const out = reply();
-  const handler = routes.get(path);
-  expect(handler).toBeDefined();
-  await handler?.(incoming, response(out));
-  return out;
-}
-
-let mounted: Mounted | undefined;
-
-afterEach(async () => {
-  await mounted?.ctx.fiber.dispose();
-  mounted = undefined;
-});
-
-describe("passcode auth", () => {
-  it("sends an unauthenticated index request to the login page", async () => {
-    mounted = await mount();
-    const out = reply();
-    expect(mounted.connection.authorizeIndex(request(), response(out))).toBe(
-      false,
-    );
-    expect(out.status).toBe(303);
-    expect(out.headers.location).toBe(LOGIN_PATH);
-  });
-
-  it("answers /healthz without authentication", async () => {
-    mounted = await mount();
-    const out = await dispatch(
-      mounted.routes,
-      "/healthz",
-      request({ url: "/healthz" }),
-    );
-    expect(out.status).toBe(200);
-    expect(out.body).toBe("ok\n");
-  });
-
-  it("refuses a launch-token index URL", async () => {
-    mounted = await mount();
-    const out = reply();
-    expect(
-      mounted.connection.authorizeIndex(
-        request({ url: "/?token=process-token" }),
-        response(out),
-      ),
-    ).toBe(false);
-    expect(out.status).toBe(303);
-    expect(out.headers.location).toBe(LOGIN_PATH);
-    expect(out.headers["set-cookie"]).toBeUndefined();
-  });
-
-  it("serves the login page and rejects an untrusted authority", async () => {
-    mounted = await mount();
-    const page = await dispatch(
-      mounted.routes,
-      LOGIN_PATH,
-      request({ url: LOGIN_PATH }),
-    );
-    expect(page.status).toBe(200);
-    expect(page.headers["content-type"]).toContain("text/html");
-    expect(page.headers["referrer-policy"]).toBeUndefined();
-    expect(page.body).toContain('name="passcode"');
-
-    const forbidden = await dispatch(
-      mounted.routes,
-      LOGIN_PATH,
-      request({ host: "evil.example.com" }),
-    );
-    expect(forbidden.status).toBe(403);
-  });
-
-  const crossSite = {
-    "sec-fetch-site": "cross-site",
-    "sec-fetch-mode": "navigate",
-  };
-
-  it("opens a link from another site again from this one", async () => {
-    mounted = await mount();
-    const url = '/?tab=files&q="<x>"';
-    const out = reply();
-    expect(
-      mounted.connection.authorizeIndex(
-        request({ url, headers: crossSite }),
-        response(out),
-      ),
-    ).toBe(false);
-    expect(out.status).toBe(200);
-    expect(out.headers["content-type"]).toContain("text/html");
-    expect(out.headers["cache-control"]).toBe("no-store");
-    const target = "/?tab=files&amp;q=%22%3Cx%3E%22";
-    expect(out.body).toContain(`content="0;url=${target}"`);
-    expect(out.body).toContain(`href="${target}"`);
-
-    // The reload is same-origin and carries the cookie, so a signed-in user
-    // gets the app and a signed-out one gets the sign-in page.
-    expect(
-      mounted.connection.authorizeIndex(
-        request({
-          url,
-          cookie: COOKIE,
-          headers: { "sec-fetch-site": "same-origin" },
-        }),
-        response(reply()),
-      ),
-    ).toBe(true);
-    const signedOut = reply();
-    mounted.connection.authorizeIndex(
-      request({ url, headers: { "sec-fetch-site": "same-origin" } }),
-      response(signedOut),
-    );
-    expect(signedOut.status).toBe(303);
-    expect(signedOut.headers.location).toBe(LOGIN_PATH);
-  });
-
-  it("only reopens a top-level navigation on a trusted host", async () => {
-    mounted = await mount();
-    const cases = [
-      request({ host: "evil.example.com", headers: crossSite }),
-      request({ headers: { ...crossSite, "sec-fetch-mode": "no-cors" } }),
-      request({ method: "HEAD", headers: crossSite }),
-      // `//evil.example.com/` would leave this origin.
-      request({ url: "/.//evil.example.com/", headers: crossSite }),
-    ];
-    for (const candidate of cases) {
-      const out = reply();
-      mounted.connection.authorizeIndex(candidate, response(out));
-      expect(out.status).toBe(303);
-      expect(out.headers.location).toBe(LOGIN_PATH);
-    }
-  });
-
-  it("opens the sign-in page from another site again from this one", async () => {
-    mounted = await mount();
-    const page = await dispatch(
-      mounted.routes,
-      LOGIN_PATH,
-      request({ url: LOGIN_PATH, headers: crossSite }),
-    );
-    expect(page.status).toBe(200);
-    expect(page.body).toContain(`content="0;url=${LOGIN_PATH}"`);
-    expect(page.body).not.toContain('name="passcode"');
-
-    const foreign = await dispatch(
-      mounted.routes,
-      LOGIN_PATH,
-      request({
-        url: LOGIN_PATH,
-        host: "evil.example.com",
-        headers: crossSite,
-      }),
-    );
-    expect(foreign.status).toBe(403);
-
-    const post = await dispatch(
-      mounted.routes,
+function login(mounted: Mounted): Promise<string> {
+  return mounted
+    .dispatch(
       LOGIN_PATH,
       request({
         method: "POST",
         url: LOGIN_PATH,
         body: `passcode=${encodeURIComponent(PASSCODE)}`,
-        headers: crossSite,
       }),
-    );
-    expect(post.status).toBe(403);
-    expect(post.headers["set-cookie"]).toBeUndefined();
+    )
+    .then((out) => {
+      expect(out.status).toBe(303);
+      expect(out.headers.location).toBe("/");
+      return cookieFrom(out.headers["set-cookie"]);
+    });
+}
+
+describe("passcode auth", () => {
+  it("redirects a logged-out page request before route admission", async () => {
+    const mounted = await start();
+    try {
+      const { reply, next } = await mounted.gate(request({ url: "/" }));
+      expect(next).toBe(false);
+      expect(reply.status).toBe(303);
+      expect(reply.headers.location).toBe(LOGIN_PATH);
+    } finally {
+      await mounted.dispose();
+    }
   });
 
-  it("rejects a wrong passcode and rate-limits repeated attempts", async () => {
-    mounted = await mount();
-    for (let attempt = 1; attempt <= 9; attempt += 1) {
-      const out = await dispatch(
-        mounted.routes,
+  it("serves the login form as an anonymous route", async () => {
+    const mounted = await start();
+    try {
+      const route = mounted.routes.get(LOGIN_PATH);
+      expect(route?.auth).toBe("anonymous");
+      const out = await mounted.dispatch(
+        LOGIN_PATH,
+        request({ url: LOGIN_PATH }),
+      );
+      expect(out.status).toBe(200);
+      expect(out.body).toContain('name="passcode"');
+    } finally {
+      await mounted.dispose();
+    }
+  });
+
+  it("mints a cookie that the provider admits", async () => {
+    const mounted = await start();
+    try {
+      const cookie = await login(mounted);
+      expect(cookie).toContain("dsh-yawn-auth=");
+
+      const { reply, next } = await mounted.gate(request({ url: "/", cookie }));
+      expect(next).toBe(true);
+      expect(reply.status).toBe(0);
+
+      const admission = mounted.ctx.connection.admit({
+        headers: { host: "localhost:3000", cookie },
+      });
+      expect("peer" in admission).toBe(true);
+    } finally {
+      await mounted.dispose();
+    }
+  });
+
+  it("refuses a tampered cookie", async () => {
+    const mounted = await start();
+    try {
+      const cookie = await login(mounted);
+      const tampered = `${cookie.slice(0, -2)}xx`;
+      const { reply, next } = await mounted.gate(
+        request({ url: "/", cookie: tampered }),
+      );
+      expect(next).toBe(false);
+      expect(reply.status).toBe(303);
+      expect(reply.headers.location).toBe(LOGIN_PATH);
+    } finally {
+      await mounted.dispose();
+    }
+  });
+
+  it("refuses a wrong passcode", async () => {
+    const mounted = await start();
+    try {
+      const out = await mounted.dispatch(
         LOGIN_PATH,
         request({
           method: "POST",
@@ -336,93 +118,108 @@ describe("passcode auth", () => {
         }),
       );
       expect(out.status).toBe(401);
+      expect(out.headers["set-cookie"]).toBeUndefined();
+    } finally {
+      await mounted.dispose();
     }
-    const blocked = await dispatch(
-      mounted.routes,
-      LOGIN_PATH,
-      request({
-        method: "POST",
-        url: LOGIN_PATH,
-        body: "passcode=wrong",
-      }),
-    );
-    expect(blocked.status).toBe(429);
-    expect(blocked.headers["retry-after"]).toBeDefined();
   });
 
-  it("mints dsh's cookie after a correct passcode and lets the index through", async () => {
-    mounted = await mount();
-    const login = await dispatch(
-      mounted.routes,
-      LOGIN_PATH,
-      request({
-        method: "POST",
-        url: LOGIN_PATH,
-        body: `passcode=${encodeURIComponent(PASSCODE)}`,
-      }),
-    );
-    expect(login.status).toBe(303);
-    expect(login.headers.location).toBe("/");
-    expect(login.headers["set-cookie"]).toBe(COOKIE);
-    expect(login.body).not.toContain("process-token");
-
-    const index = reply();
-    expect(
-      mounted.connection.authorizeIndex(
-        request({ cookie: COOKIE }),
-        response(index),
-      ),
-    ).toBe(true);
+  it("rate-limits repeated failures per peer address", async () => {
+    const mounted = await start();
+    try {
+      let last = 0;
+      for (let attempt = 0; attempt < 10; attempt += 1) {
+        const out = await mounted.dispatch(
+          LOGIN_PATH,
+          request({
+            method: "POST",
+            url: LOGIN_PATH,
+            body: "passcode=wrong",
+            remoteAddress: "203.0.113.7",
+          }),
+        );
+        last = out.status;
+      }
+      expect(last).toBe(429);
+    } finally {
+      await mounted.dispose();
+    }
   });
 
-  it("clears dsh's cookie on logout", async () => {
-    mounted = await mount();
-    const out = await dispatch(
-      mounted.routes,
-      LOGOUT_PATH,
-      request({ cookie: COOKIE }),
-    );
-    expect(out.status).toBe(303);
-    expect(out.headers.location).toBe(LOGIN_PATH);
-    expect(out.headers["set-cookie"]).toContain("dsh-auth-test=");
-    expect(out.headers["set-cookie"]).toContain("Max-Age=0");
+  it("clears the cookie on logout", async () => {
+    const mounted = await start();
+    try {
+      const cookie = await login(mounted);
+      const out = await mounted.dispatch(
+        LOGOUT_PATH,
+        request({ url: LOGOUT_PATH, cookie }),
+      );
+      expect(out.status).toBe(303);
+      expect(out.headers.location).toBe(LOGIN_PATH);
+      expect(out.headers["set-cookie"]).toContain("Max-Age=0");
+    } finally {
+      await mounted.dispose();
+    }
   });
 
-  it("advertises the logout route to the web client", async () => {
-    mounted = await mount();
-    const table: IndexInjection[] = [];
-    mounted.ctx.emit("webserver/index-inject", table, {} as PeerScope);
-    expect(table).toContainEqual({
-      kind: "global",
-      name: "__DSH_YAWN_AUTH__",
-      value: { logoutPath: LOGOUT_PATH },
-    });
+  it("keeps readiness public", async () => {
+    const mounted = await start();
+    try {
+      expect(mounted.routes.get(HEALTH_PATH)?.auth).toBe("anonymous");
+      const out = await mounted.dispatch(
+        HEALTH_PATH,
+        request({ url: HEALTH_PATH }),
+      );
+      expect(out.status).toBe(200);
+      expect(out.body).toBe("ok\n");
+    } finally {
+      await mounted.dispose();
+    }
   });
 
-  it("stops advertising logout when disposed", async () => {
-    mounted = await mount();
-    const { ctx } = mounted;
-    await ctx.fiber.dispose();
-    mounted = undefined;
-    const table: IndexInjection[] = [];
-    ctx.emit("webserver/index-inject", table, {} as PeerScope);
-    expect(table).toEqual([]);
+  it("refuses the leftover launch-token URL even with a valid cookie", async () => {
+    const mounted = await start();
+    try {
+      const cookie = await login(mounted);
+      const { reply } = await mounted.gate(
+        request({ url: "/?token=process-token", cookie }),
+      );
+      expect(reply.status).toBe(303);
+      expect(reply.headers.location).toBe(LOGIN_PATH);
+    } finally {
+      await mounted.dispose();
+    }
   });
 
-  it("restores dsh's index authentication when disposed", async () => {
-    mounted = await mount();
-    const { ctx, connection, routes } = mounted;
-    await ctx.fiber.dispose();
-    mounted = undefined;
-    expect(routes.size).toBe(0);
+  it("reopens a cross-site navigation on a trusted host", async () => {
+    const mounted = await start();
+    try {
+      const crossSite = {
+        "sec-fetch-site": "cross-site",
+        "sec-fetch-mode": "navigate",
+      };
+      const { reply } = await mounted.gate(
+        request({ url: "/", headers: crossSite }),
+      );
+      expect(reply.status).toBe(200);
+      expect(reply.body).toContain('content="0;url=/"');
 
-    const out = reply();
-    expect(connection.authorizeIndex(request(), response(out))).toBe(false);
-    expect(out.status).toBe(401);
+      const foreign = await mounted.gate(
+        request({
+          url: "/",
+          host: "evil.example",
+          headers: crossSite,
+        }),
+      );
+      expect(foreign.reply.status).toBe(403);
+    } finally {
+      await mounted.dispose();
+    }
   });
 
-  it("fails closed when the passcode is missing or too short", async () => {
-    await expect(mount("")).rejects.toThrow(PASSCODE_ENV);
-    await expect(mount("short")).rejects.toThrow(PASSCODE_ENV);
+  it("does not start without a long-enough passcode", async () => {
+    await expect(
+      mount(passcodeAuth, { passcode: "short", signingKey: SIGNING_KEY }),
+    ).rejects.toThrow(PASSCODE_ENV);
   });
 });

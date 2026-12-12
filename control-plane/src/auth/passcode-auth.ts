@@ -2,18 +2,12 @@
  * Replaces dsh's launch-token login with a passcode the operator sets at
  * deployment time.
  *
- * dsh authenticates a browser by exchanging a per-process launch token for a
- * signed cookie. That token is printed to the host log, so a deployment that
- * wants a stable front door either hands it out (`/launch-token`) or asks the
- * user to read it. Both are bypasses: they turn "knows the token" into "can
- * reach the port".
- *
- * This row keeps dsh's cookie as the only session credential but puts a
- * passcode in front of the exchange. A logged-out browser is sent to `/login`;
- * a correct passcode makes this row perform dsh's own token exchange
- * server-side, so the launch token never reaches the browser. Login responses
- * carry no token, and `?token=` on the index is refused while the row is
- * mounted.
+ * dsh 0.2.3 authenticates through a `ConnectionAuthentication` provider, so
+ * this row no longer hooks dsh's token exchange. It owns the browser cookie
+ * itself (see `auth-core.ts`), registers a provider that accepts it, and
+ * disables the stock `authentication-token` row through the image's overlay.
+ * A logged-out browser is sent to `/login`; a correct passcode mints the
+ * cookie and redirects to the app.
  *
  * The passcode comes from `DSH_YAWN_PASSCODE`. It is compared by digest in
  * constant time and failed attempts are rate-limited per peer address. The
@@ -29,23 +23,24 @@ import { createHash, timingSafeEqual } from "node:crypto";
 import type { IncomingMessage, ServerResponse } from "node:http";
 
 import type { Context } from "@deepseek-ai/cordis";
-import type { HostConnectionHandle } from "@deepseek-ai/dsh-client-connection";
 
 import {
+  AuthCookies,
   LOGIN_PATH,
   LOGOUT_PATH,
   hasLaunchToken,
   header,
+  installAuthCore,
   installHealth,
-  installIndexGate,
+  installLoginRoute,
   installLogout,
-  loggedIn,
-  mintDshCookie,
+  isAuthenticated,
+  loadSigningKey,
   redirect,
-  reopenCrossSiteNavigation,
+  secureRequest,
   sendHtml,
   sendText,
-  untrusted,
+  type AuthConfig,
 } from "./auth-core.js";
 
 export { LOGIN_PATH, LOGOUT_PATH, hasLaunchToken };
@@ -60,9 +55,9 @@ const MAX_TRACKED_PEERS = 1024;
 const MAX_FORM_BYTES = 4096;
 
 export const name = "sandbox-passcode-auth";
-export const inject = ["webServer", "connection"];
+export const inject = ["webServer", "connection", "connection.authentication"];
 
-export interface PasscodeAuthConfig {
+export interface PasscodeAuthConfig extends AuthConfig {
   /** Overrides the environment variable. Tests use this. */
   passcode?: string;
 }
@@ -185,20 +180,13 @@ ${message}
 
 function handleLogin(
   ctx: Context,
-  connection: HostConnectionHandle,
-  authorizeIndex: HostConnectionHandle["authorizeIndex"],
+  cookies: AuthCookies,
   passcode: string,
   attempts: Attempts,
   request: IncomingMessage,
   response: ServerResponse,
 ): Promise<void> | void {
-  if (reopenCrossSiteNavigation(connection, request, response)) {
-    return;
-  }
-  if (untrusted(connection, request, response)) {
-    return;
-  }
-  if (loggedIn(connection, request)) {
+  if (isAuthenticated(ctx, request)) {
     redirect(response, "/");
     return;
   }
@@ -232,12 +220,9 @@ function handleLogin(
         return;
       }
       attempts.clear(peerOf(request));
-      const cookie = mintDshCookie(connection, authorizeIndex, request);
-      if (cookie === undefined) {
-        sendText(response, 500, "sign-in failed\n");
-        return;
-      }
-      redirect(response, "/", { "set-cookie": cookie });
+      redirect(response, "/", {
+        "set-cookie": cookies.mint(secureRequest(ctx, request)),
+      });
     })
     .catch((error: unknown) => {
       if (error instanceof RangeError) {
@@ -252,42 +237,29 @@ function handleLogin(
 }
 
 /**
- * Put the passcode in front of dsh's browser login and keep dsh's cookie as
- * the session it mints.
+ * Put the passcode in front of the app and keep our signed cookie as the only
+ * browser session.
  */
-export function apply(ctx: Context, config?: PasscodeAuthConfig): void {
+export async function apply(
+  ctx: Context,
+  config?: PasscodeAuthConfig,
+): Promise<void> {
   const passcode = config?.passcode ?? process.env[PASSCODE_ENV] ?? "";
   if (passcode.length < MIN_PASSCODE_LENGTH) {
     throw new Error(
       `${PASSCODE_ENV} must be set to at least ${String(MIN_PASSCODE_LENGTH)} characters`,
     );
   }
-
-  const connection = ctx.connection;
-  const authorizeIndex = connection.authorizeIndex.bind(connection);
+  const cookies = new AuthCookies(
+    await loadSigningKey(ctx, config?.signingKey),
+    config?.cookieMaxAgeDays,
+  );
   const attempts = new Attempts();
 
-  installIndexGate(ctx, LOGIN_PATH, authorizeIndex);
+  installAuthCore(ctx, { cookies, loginPath: LOGIN_PATH });
   installHealth(ctx);
-
-  ctx.effect(
-    () =>
-      ctx.webServer.register({
-        kind: "exact",
-        path: LOGIN_PATH,
-        handler: (request, response) =>
-          handleLogin(
-            ctx,
-            connection,
-            authorizeIndex,
-            passcode,
-            attempts,
-            request,
-            response,
-          ),
-      }),
-    `${name}: ${LOGIN_PATH} route`,
+  installLoginRoute(ctx, LOGIN_PATH, (request, response) =>
+    handleLogin(ctx, cookies, passcode, attempts, request, response),
   );
-
-  installLogout(ctx, LOGIN_PATH, authorizeIndex);
+  installLogout(ctx, LOGIN_PATH, cookies);
 }

@@ -59,6 +59,33 @@ world runs against the sandbox whether the Web surface mounts it from a shipped
 agent preset, a copied one, or the [`examples/`](../examples/agent.cordis.yml)
 preset.
 
+### Execution hosts are a separate, opt-in path
+
+dsh 0.3.0-alpha.1 adds a second way to move tool work. The optional Exec Host
+bundle mounts `exec-host`, `exec-host-ssh-config`, `tool-exec-host`, and its
+client row; the stock file, search, shell, and PTC tools declare
+`host: 'bound'`. Once a `tool-exec-host` registry is composed, the session's
+recorded host selection runs those calls through `ctx.execHosts` on an SSH or
+local host instead of through `ctx.fs` and `ctx.subprocess`. A tool that
+targets another host without declaring `host: 'bound'` fails as
+`HOST_UNSUPPORTED` before policy.
+
+The base and Web bundles do not mount the Exec Host bundle, and this package
+does not either. Composing it would move bound tools off the session's sandbox
+while the file tree, terminals, diffs, and this package's working-directory and
+workspace wrappers still describe the local anchor: two machines in one
+session, with model tool calls outside the containment. Our own control-plane
+tools declare `host: 'independent'`, because they act on the control plane or
+other sessions and must not be refused or moved by a host selection.
+
+The upstream SSH provider family (`dsh-ssh` with `fs-ssh`, `subprocess-ssh`,
+and `sandbox-ssh`) is a lifecycle-less remote implementation of the same three
+seams this package replaces. It is a useful reference — `fs-ssh` implements
+`writeBytes`, for example, and `sandbox-ssh` forwards each call's policy to the
+remote host for enforcement — but it assumes an existing SSH host and helper,
+not provisioning, hibernation, or a workspace volume, so it is not a
+replacement for this control plane.
+
 Subagent sessions share the root session's sandbox. Every sandbox lookup keys
 on the agent's top-level session — resolved from the durable `parentSession`
 lineage of a child session header that carries `origin: subagent` — so
@@ -403,8 +430,10 @@ answering full access is what keeps the preset working. The shell still runs in
 the sandbox, through this seam, like every other command.
 
 The shipped `ptc` agent preset replaces direct tool calls with programs the
-model writes, and `@deepseek-ai/dsh-ptc-runtime-node` runs each program in a
-fresh Node child. That child has to be a process in the sandbox, and the
+model writes. `@deepseek-ai/dsh-ptc-runtime-node` keeps one scoped REPL Node
+child per live agent by default, retaining top-level bindings across `run_code`
+calls and turns; `per-call` remains available but this deployment follows the
+upstream default. That child has to be a process in the sandbox, and the
 provider speaks its protocol over the extra byte channel dsh's subprocess
 interface offers as `stdio.control: 'pipe'` — a socket at the child's file
 descriptor 7, which no caller on the dsh host can create inside a sandbox. The
@@ -432,11 +461,14 @@ fails at its first control message), and the `ptc-runtime` row's `launch`
 names that copy as `bootstrapPath` and asks for the bare `node` on the
 sandbox's own `PATH`. Since dsh 0.2.1 those fields sit under `launch`; the
 provider ignores unknown top-level keys, so a stale row would silently fall
-back to the control-plane paths. The row keeps the default `per-call` mode:
-`persistent-in-memory` needs a second bootstrap the image does not ship. The trade is deliberate: the runner image carries one dsh file and
-follows dsh's release, and in exchange the runtime keeps no version to
-reconcile. The Docker smoke test drives a real run through the channel, because
-only a sandbox proves the descriptor and the marker.
+back to the control-plane paths. The row leaves dsh 0.2.3's
+`persistent-in-memory` default in place: a hibernation kills the child and
+clears its variables, which is acceptable because PTC state is best-effort and
+never saved. The runner image's `process.js` carrier serves both modes. The
+bootstrap is protocol 6 in 0.3, so the version pin in `runner/Dockerfile`
+moves with the dsh pin. The Docker smoke test drives a
+real run through the channel, because only a sandbox proves the descriptor and
+the marker.
 
 The header's **Open in...** button (`open-in-app`, `ui-open-in-app`) is off:
 it launches a desktop application on the host against the session `cwd`.
@@ -444,17 +476,24 @@ That `cwd` is the anchor, and the application probe would run through the
 sandbox subprocess seam and report programs installed in the sandbox.
 
 Since dsh 0.2.1 one service, `workingDirectory`, owns each session's current
-directory. Tools take their cwd from it, every model request carries it as a
-"Current working directory" line, and the `working_directory` tool changes it.
-It starts from the session `cwd`, which is the anchor, so the model would be
-told a host path that a shell `cd` cannot reach. The bundle keeps the stock
-row and adds `sandbox-working-directory`, which wraps the live service: `get`
-maps the anchor and anything under it onto the sandbox workspace, so the
-prompt line, the tool, the shells, and the Terminal tab all name sandbox paths.
+directory. Tools take their cwd from it and every model request carries it as a
+"Current working directory" line. dsh 0.2.3 removed the model-facing
+`working_directory` tool: the directory now changes only through Host
+operations such as `enter_worktree`, which this deployment does not mount.
+The service still starts from the session `cwd`, which is the anchor, so the
+model would be told a host path that a shell `cd` cannot reach. The bundle
+keeps the stock row and adds `sandbox-working-directory`, which wraps the live
+service: `get` maps the anchor and anything under it onto the sandbox
+workspace, so the prompt line, the shells, and the Terminal tab all name
+sandbox paths.
 Its checks read the sandbox filesystem, so they run as the agent they serve.
 The composer's skill list also asks for the directory of an open session,
 from a plain browser request; there the wrapper answers the recorded directory
 without checking it, so viewing a session does not wake its sandbox.
+Session creation spends one `fs.resolve` on the header cwd before an Agent
+exists (dsh canonicalizes it for the header). The sandbox filesystem answers
+that one call in the host world so the header keeps the anchor; every later
+resolve, read, or write still needs an initiating agent.
 
 The bundle also corrects the model-facing system prompt. Since dsh 0.2.1 the
 Web bundle's `harness-dev-context` row tells the model the host's dsh
@@ -510,40 +549,44 @@ provides.
 Two authentication modules are not part of the bundle patch.
 
 `@zhming0/dsh-yawn/passcode-auth` and `@zhming0/dsh-yawn/oidc-auth` are the
-product's two sign-in modes; `src/auth/auth-core.ts` holds what they share. Both rows
-serve `/login` and `/logout`, and wrap `ctx.connection.authorizeIndex`: a
-browser without dsh's cookie is sent to `/login`; a successful sign-in makes the
-row call dsh's own `authenticatedUrl()` and `authorizeIndex()` on the server, so
-the launch token never reaches the browser and dsh still mints the cookie. They
-use only dsh's public connection surface — no cookie signing, no private fields
-— and refuse `?token=` on the index while mounted. The dsh seam this rides on (a
-root token request through `authorizeIndex` mints a cookie `admit` accepts) is
-pinned by `tests/auth/passcode-auth-dsh.test.ts`.
+product's two sign-in modes; `src/auth/auth-core.ts` holds what they share.
+Since dsh 0.2.3 authentication is a `ConnectionAuthentication` provider
+registry and every route requires authentication by default. Both rows
+therefore own the browser session themselves: one HMAC-signed cookie
+(`dsh-yawn-auth`, `HttpOnly`, `SameSite=Strict`) is verified synchronously by a
+provider that returns a single owner Peer. The signing key lives in
+`$DSH_HOME/.yawn-auth-key`, so a host restart keeps existing sessions; deleting
+that file signs everyone out. The image's sign-in overlay disables the stock
+`authentication-token` row, so no launch-token URL exists and `?token=` on the
+index is refused by the page gate.
 
-A navigation that starts on another site — a link in a pull request, or an
-identity provider on another registrable domain returning to the OIDC callback
-— carries `Sec-Fetch-Site: cross-site`. dsh's request fence refuses it with
-403, and dsh's `SameSite=Strict` cookie is not sent on it, so a signed-in
-browser looks signed out. For a top-level GET on a Host dsh trusts, the index
-gate, `/login`, and the OIDC callback answer with a page that opens the same
-path and query again from this origin (`reopenCrossSiteNavigation`). That
-request is same-origin, so the cookie and every check apply as usual; on the
-callback, only the reload exchanges the code and sets the cookie. The Host
-check is dsh's own: the row asks `requestRejection` with only the cross-site
-marker removed, so an untrusted Host or a bad `Origin` still gets 403, and so
-does every non-navigation request, including a cross-site POST.
+The shared core also owns the public routes, because `webServer.register` now
+defaults to `auth: 'required'`: `/login`, `/logout`, and `/healthz` are
+explicitly anonymous. A `webserver/request` listener handles `GET /` before
+route admission: a valid cookie passes; a missing or expired one redirects to
+`/login`; an untrusted Host gets 403. A navigation that starts on another site
+carries `Sec-Fetch-Site: cross-site`, which dsh's fence refuses; for such a
+top-level GET on a Host `connection.admit()` trusts (checked with only the
+cross-site marker removed), the gate answers with a page that opens the same
+path again from this origin. The real request is then same-origin, so the
+cookie and every check apply as usual.
 
-This makes these GETs behave as if dsh's cookie were `SameSite=Lax`: any site
-can make a signed-in browser load them. For the index and `/login` that is
-safe because loading does nothing on its own — dsh serves the index only at
-`/` and its configured index path, the client reads no state from the URL, and
-every API call meets the fence itself. The callback does act on load: a valid
-code and state complete sign-in, so another site that holds a callback URL can
-sign a browser in to the control plane. Only the state ties a callback to the
-browser that began it; that is accepted because everyone the allowlist admits
-shares one owner identity. Two rules keep this safe: the app must not act on
-load from the URL's path, query, or fragment, and no other route that changes
-state, such as `/logout`, may call this helper.
+The OIDC callback is a cross-site navigation too, and Connection refuses every
+route that reaches it. `auth-core` therefore handles the configured callback
+path in the same `webserver/request` listener, before route dispatch, after the
+Host check above; it exchanges the code, verifies state/PKCE/nonce and the
+email allowlist, then mints the cookie. The MCP OAuth callback follows the same
+pattern in `sandbox-manager.ts`; its client-metadata document stays an ordinary
+anonymous route because the authorization server fetches it server-to-server.
+
+The passcode row reads `DSH_YAWN_PASSCODE`; the OIDC row reads
+`DSH_YAWN_OIDC_*` and runs the authorization code flow with PKCE, state, and a
+nonce in the control-plane process. Both rows register `/healthz`, which
+reports whether the configuration is valid without contacting the identity
+provider. The image entrypoint mounts exactly one row and refuses to start
+without a sign-in mode. `tests/auth/passcode-auth-dsh.test.ts` pins cookie
+survival across a simulated host restart; `tests/auth/oidc-auth.test.ts` pins
+the callback-before-admission behavior.
 
 The client bundle takes dsh's generic `settings.launcher` seat, so the sidebar
 foot offers a **More** menu with Settings and Sign out. `installLogout`

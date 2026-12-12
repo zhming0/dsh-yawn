@@ -40,8 +40,7 @@ function makeHarness(
   ];
   const restrictions: RestrictCall[] = [];
   const tools = {
-    schemas: () =>
-      schemaNames.map((name) => ({ name, description: "", parameters: {} })),
+    getAll: () => schemaNames.map((name) => ({ name })),
     restrict: vi.fn((filter: { deny: string[] }) => {
       const call: RestrictCall = {
         deny: [...filter.deny],
@@ -435,11 +434,12 @@ Use list_mcp_resources, list_mcp_resource_templates, or read_mcp_resource with o
     name: "mcp-resource-servers",
     text: resourceText(names),
     interpolate: false,
+    order: 0,
   });
   const sections = [
-    { name: "tool:bash", text: "bash" },
-    { name: "mcp:buildkite", text: "### MCP server: buildkite" },
-    { name: "mcp:notion", text: "### MCP server: notion" },
+    { name: "tool:bash", text: "bash", order: 0 },
+    { name: "mcp:buildkite", text: "### MCP server: buildkite", order: 0 },
+    { name: "mcp:notion", text: "### MCP server: notion", order: 0 },
     resource(["buildkite", "notion"]),
   ];
   const noWarning = () => {
@@ -450,8 +450,8 @@ Use list_mcp_resources, list_mcp_resource_templates, or read_mcp_resource with o
     expect(
       withoutHiddenMcpSections(sections, hiding(["notion"]), noWarning),
     ).toEqual([
-      { name: "tool:bash", text: "bash" },
-      { name: "mcp:buildkite", text: "### MCP server: buildkite" },
+      { name: "tool:bash", text: "bash", order: 0 },
+      { name: "mcp:buildkite", text: "### MCP server: buildkite", order: 0 },
       resource(["buildkite"]),
     ]);
   });
@@ -463,7 +463,7 @@ Use list_mcp_resources, list_mcp_resource_templates, or read_mcp_resource with o
         hiding(["buildkite", "notion"]),
         noWarning,
       ),
-    ).toEqual([{ name: "tool:bash", text: "bash" }]);
+    ).toEqual([{ name: "tool:bash", text: "bash", order: 0 }]);
   });
 
   it("drops the resource section when every server is hidden", () => {
@@ -477,7 +477,11 @@ Use list_mcp_resources, list_mcp_resource_templates, or read_mcp_resource with o
   });
 
   it("keeps a resource section it cannot read, and says so", () => {
-    const odd = { name: "mcp-resource-servers", text: "servers: notion" };
+    const odd = {
+      name: "mcp-resource-servers",
+      text: "servers: notion",
+      order: 0,
+    };
     const warn = vi.fn();
     expect(withoutHiddenMcpSections([odd], hiding(["notion"]), warn)).toEqual([
       odd,
@@ -524,9 +528,9 @@ describe("apply with a session choice", () => {
   it("projects the registry once for every agent in one reconcile", async () => {
     const ctx = new Context();
     const schemaNames = ["bash", "mcp__notion__search"];
-    const schemas = vi.fn(() => schemaNames.map((name) => ({ name })));
+    const getAll = vi.fn(() => schemaNames.map((name) => ({ name })));
     const restrict = vi.fn(() => () => undefined);
-    const tools = { schemas, restrict };
+    const tools = { getAll, restrict };
     const agents = Array.from({ length: 5 }, (_, index) => {
       const id = `session-${index}`;
       return {
@@ -549,11 +553,11 @@ describe("apply with a session choice", () => {
     await flush();
     expect(restrict).toHaveBeenCalledTimes(5);
 
-    schemas.mockClear();
+    getAll.mockClear();
     ctx.emit("tools/change");
 
     // Five live agents used to mean five deep clones of every tool schema.
-    expect(schemas).toHaveBeenCalledTimes(1);
+    expect(getAll).toHaveBeenCalledTimes(1);
   });
 
   it("hides a turned-off server's tools again after it reconnects", async () => {
@@ -599,8 +603,8 @@ describe("apply with a session choice", () => {
 
     const assembly = {
       sections: [
-        { name: "mcp:buildkite", text: "buildkite" },
-        { name: "mcp:notion", text: "notion" },
+        { name: "mcp:buildkite", text: "buildkite", order: 0 },
+        { name: "mcp:notion", text: "notion", order: 0 },
       ],
       contexts: [],
       tools: [],
