@@ -5,12 +5,17 @@ import type { SettingsSectionOwnerProps } from "@deepseek-ai/dsh-client-ui-setti
 import type { JsonValue } from "@deepseek-ai/dsh-util-values";
 
 import type { SandboxSettingsView } from "../../sandbox/sandbox-settings-remote.js";
+import { describeError } from "../shared/errors.js";
+import {
+  introStyle,
+  sectionStyle,
+  titleStyle,
+} from "../shared/settings-page-style.js";
 import { DefaultsCard } from "./settings-defaults.js";
 import { ProfileForm } from "./settings-form.js";
 import { ProfileCard } from "./settings-profile-card.js";
 import {
   cardStyle,
-  describeError,
   effectiveTokenCredential,
   type TimerKey,
   sectionHeadingStyle,
@@ -114,17 +119,21 @@ export function SandboxesSettings({
     setError(undefined);
     setNotice(undefined);
     try {
-      await action(revision);
-    } catch (reason) {
-      setError(describeError(reason));
+      try {
+        await action(revision);
+      } catch (reason) {
+        setError(describeError(reason));
+        await load().catch(() => {});
+        return false;
+      }
+      // The write landed; a failed re-read only leaves the last view in place.
       await load().catch(() => {});
-      return false;
+      return true;
     } finally {
+      // Pending holds through the re-read, so a second action cannot send the
+      // revision this write already moved past.
       setPending(false);
     }
-    // The write landed; a failed re-read only leaves the last view in place.
-    await load().catch(() => {});
-    return true;
   };
 
   const profileNames = view?.profiles.map((profile) => profile.name) ?? [];
@@ -352,21 +361,11 @@ export function SandboxesSettings({
       view.profiles.some((profile) => !profile.locked));
 
   return (
-    <section style={{ maxWidth: 760, color: "var(--dsw-alias-label-primary)" }}>
-      <h2 style={{ margin: "0 0 8px", fontSize: 22 }}>Sandboxes</h2>
-      <p
-        style={{
-          margin: "0 0 24px",
-          color: "var(--dsw-alias-label-secondary)",
-          lineHeight: 1.5,
-        }}
-      >
+    <section style={sectionStyle}>
+      <h2 style={titleStyle}>Sandboxes</h2>
+      <p style={introStyle}>
         Sandbox profiles and lifecycle timers. Changes apply on the host without
-        a restart; sessions that already have a sandbox keep it. Profiles the
-        deployment configures are locked; profiles added here can be edited,
-        renamed, or deleted. A rename keeps a Buildkite profile's stored token.
-        A reset on a timer or the default profile returns it to the deployment's
-        value.
+        a restart; sessions that already have a sandbox keep it.
       </p>
 
       {view === undefined && error === undefined ? (
@@ -383,7 +382,7 @@ export function SandboxesSettings({
               alignItems: "center",
               justifyContent: "space-between",
               gap: 12,
-              margin: "0 0 12px",
+              margin: 0,
             }}
           >
             <h3 style={{ ...sectionHeadingStyle, margin: 0 }}>Profiles</h3>
@@ -487,7 +486,7 @@ export function SandboxesSettings({
           />
 
           {anyOverride ? (
-            <p style={{ margin: "16px 0 0" }}>
+            <p style={{ margin: 0 }}>
               <Button
                 type="button"
                 size="sm"
@@ -516,7 +515,7 @@ export function SandboxesSettings({
         <p
           role="status"
           style={{
-            margin: "12px 0 0",
+            margin: 0,
             color: "var(--dsw-alias-state-success-primary)",
           }}
         >
@@ -527,7 +526,7 @@ export function SandboxesSettings({
         <p
           role="alert"
           style={{
-            margin: "12px 0 0",
+            margin: 0,
             color: "var(--dsw-alias-state-error-primary)",
           }}
         >
@@ -537,18 +536,16 @@ export function SandboxesSettings({
 
       <p
         style={{
-          margin: "28px 0 0",
+          margin: 0,
           color: "var(--dsw-alias-label-secondary)",
           fontSize: 13,
           lineHeight: 1.5,
         }}
       >
         Deployment profiles come from{" "}
-        <code>/etc/dsh-yawn/sandbox-settings.yaml</code> and are locked here;
-        this page can add, edit, rename, and delete its own profiles and change
-        the default and timers. Edits persist into the profile patch,{" "}
-        <code>$DSH_HOME/profiles/web/cordis.patch.yml</code>, which is also
-        editable by hand.
+        <code>/etc/dsh-yawn/sandbox-settings.yaml</code>. Edits persist into the
+        profile patch, <code>$DSH_HOME/profiles/web/cordis.patch.yml</code>,
+        which is also editable by hand.
       </p>
     </section>
   );

@@ -46,6 +46,29 @@ func TestDiskUsageAnswersForAnExistingDirectory(t *testing.T) {
 	}
 }
 
+func TestSandboxStatusMeasuresTheWorkspaceSetupPrepared(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+	if got := New("box").workspacePath(); got != defaultWorkspace {
+		t.Fatalf("workspace before setup = %q, want %q", got, defaultWorkspace)
+	}
+	workspace := t.TempDir()
+	service := newSetupService(t)
+	if _, err := service.Setup(context.Background(), connect.NewRequest(&v1.SetupRequest{Workspace: workspace})); err != nil {
+		t.Fatal(err)
+	}
+	if got := service.workspacePath(); got != workspace {
+		t.Fatalf("workspace after setup = %q, want %q", got, workspace)
+	}
+	status, err := service.SandboxStatus(context.Background(), connect.NewRequest(&v1.SandboxStatusRequest{}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, total := diskUsage(workspace)
+	if status.Msg.GetWorkspaceDiskTotalBytes() != total {
+		t.Fatalf("workspace disk total = %d, want %d", status.Msg.GetWorkspaceDiskTotalBytes(), total)
+	}
+}
+
 func TestCharsToStringStopsAtTheFirstNUL(t *testing.T) {
 	if got := charsToString([]int8{'6', '.', '8', '.', '0', 0, 'x'}); got != "6.8.0" {
 		t.Errorf("charsToString = %q, want 6.8.0", got)

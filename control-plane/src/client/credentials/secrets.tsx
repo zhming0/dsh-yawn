@@ -10,6 +10,7 @@ import type { SettingsSectionOwnerProps } from "@deepseek-ai/dsh-client-ui-setti
 
 import { gitHostsForSecret } from "../../credentials/git-hosts.js";
 import type { SecretSettingsView } from "../../credentials/secrets-remote.js";
+import { describeError } from "../shared/errors.js";
 import { GLOBAL_SCOPE, ScopeSelector } from "../shared/scope-selector.js";
 import {
   actionsStyle,
@@ -81,7 +82,7 @@ export function SecretsSettings({
   const [error, setError] = useState<string>();
 
   useEffect(() => {
-    getSecrets().then(setSettings, (reason) => setError(describe(reason)));
+    getSecrets().then(setSettings, (reason) => setError(describeError(reason)));
   }, [getSecrets]);
 
   /** Run one write; the caller decides where a failure shows. */
@@ -111,7 +112,7 @@ export function SecretsSettings({
       );
       setConfirming(undefined);
     } catch (reason) {
-      setError(describe(reason));
+      setError(describeError(reason));
     }
   };
 
@@ -379,7 +380,7 @@ function SecretDialog({
       await onSave(scope, trimmed, value);
       onClose();
     } catch (reason) {
-      setError(describe(reason));
+      setError(describeError(reason));
     }
   };
 
@@ -469,10 +470,6 @@ function SecretDialog({
       </form>
     </Modal>
   );
-}
-
-function describe(reason: unknown): string {
-  return reason instanceof Error ? reason.message : String(reason);
 }
 
 const cardHeadStyle: CSSProperties = {

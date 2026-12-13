@@ -211,6 +211,42 @@ describe("sandbox lifecycle", () => {
     expect(backend.hibernations).toBe(2);
   });
 
+  it("suspends a sandbox whose runner could not be set up", async () => {
+    const backend = new FakeBackend();
+    const ctx = new Context();
+    const manager = new SandboxManager(
+      ctx,
+      {
+        profiles: { standard: { backend: "docker" } },
+        stateDir: directory,
+        repository: "https://github.com/example/public.git",
+        idleMs: 10,
+        expiresAfterMs: 60_000,
+      },
+      { backends: { standard: backend }, gateway: gatewayFor(backend) },
+    );
+    const agent = {
+      id: "session-one",
+      session: { header: {} },
+    } as unknown as Agent;
+    // The sandbox is provisioned and its record written, then attaching its
+    // runner fails. The turn fails, and nothing else looks at the sandbox.
+    backend.client.setup = async () => {
+      throw new Error("runner setup failed");
+    };
+
+    await expect(manager.ensureRunning(agent)).rejects.toThrow(
+      "runner setup failed",
+    );
+
+    // The running record still carries a countdown, so the sandbox hibernates.
+    await sleep(100);
+    expect(backend.hibernations).toBe(1);
+    const store = new SessionStore(join(directory, "sessions.json"));
+    await store.initialize();
+    expect(store.get("session-one")?.state).toBe("hibernated");
+  });
+
   it("uses the profile's own idle delay over the top-level one", async () => {
     const backend = new FakeBackend();
     const manager = new SandboxManager(
@@ -589,8 +625,15 @@ describe("sandbox lifecycle", () => {
   it("runs a preset without a sandbox without provisioning one", async () => {
     const backend = new FakeBackend();
     const ctx = new Context();
+    // A subagent is read through its own context, so the fake answers per
+    // agent the way dsh's preset registry does.
+    const subagentCtx = new Context();
     let preset: string | undefined = "chat";
-    ctx.provide("agentPresets", { composedPreset: () => preset });
+    let subagentPreset: string | undefined = "chat";
+    ctx.provide("agentPresets", {
+      composedPreset: (agentCtx: Context) =>
+        agentCtx === subagentCtx ? subagentPreset : preset,
+    });
     const manager = new SandboxManager(
       ctx,
       {
@@ -665,16 +708,20 @@ describe("sandbox lifecycle", () => {
     // runs no preset keeps the default.
     const subagent = {
       id: "child",
-      ctx,
+      ctx: subagentCtx,
       session: { header: { origin: "subagent" } },
     } as unknown as Agent;
     preset = "chat";
+    subagentPreset = "standard";
     expect(manager.needsSandbox(agent)).toBe(false);
-    expect(manager.needsSandbox(subagent)).toBe(false);
+    expect(manager.needsSandbox(subagent)).toBe(true);
     preset = "standard";
+    subagentPreset = "chat";
+    expect(manager.needsSandbox(agent)).toBe(true);
+    expect(manager.needsSandbox(subagent)).toBe(false);
+    subagentPreset = undefined;
     expect(manager.needsSandbox(subagent)).toBe(true);
     preset = undefined;
-    expect(manager.needsSandbox(subagent)).toBe(true);
     expect(manager.needsSandbox(agent)).toBe(true);
   });
 

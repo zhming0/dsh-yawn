@@ -173,6 +173,9 @@ func (s *Service) Setup(ctx context.Context, request *connect.Request[v1.SetupRe
 	if err != nil {
 		return nil, cerr(connect.CodeInvalidArgument, err)
 	}
+	s.mu.Lock()
+	s.workspace = workspace
+	s.mu.Unlock()
 	if err := os.MkdirAll(workspace, 0755); err != nil {
 		return nil, cerr(connect.CodeInternal, err)
 	}

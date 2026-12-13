@@ -239,28 +239,31 @@ class RemoteProcess implements SubprocessHandle {
   private async run(
     pendingClient: Promise<RunnerClient>,
   ): Promise<{ exitCode: number | null; signal: NodeJS.Signals | null }> {
-    const client = await pendingClient;
-    const environment = Object.fromEntries(
-      Object.entries(this.spec.env ?? {}).filter(
-        (entry): entry is [string, string] => entry[1] !== undefined,
-      ),
-    );
-    const stdin =
-      typeof this.spec.stdio.stdin === "object"
-        ? new TextEncoder().encode(this.spec.stdio.stdin.data)
-        : new Uint8Array();
-    const argv = await this.canonicalExecutable(
-      this.translatedArgv(),
-      client,
-      environment,
-    );
-    const request: Omit<ExecRequest, "$typeName"> = {
-      argv,
-      cwd: this.translatedWorkdir(),
-      env: environment,
-      stdin,
-    };
     try {
+      // The runner client is inside the try: a sandbox that cannot be reached
+      // rejects here, and a consumer reading the pipes to their end must not
+      // wait forever for output that will never come.
+      const client = await pendingClient;
+      const environment = Object.fromEntries(
+        Object.entries(this.spec.env ?? {}).filter(
+          (entry): entry is [string, string] => entry[1] !== undefined,
+        ),
+      );
+      const stdin =
+        typeof this.spec.stdio.stdin === "object"
+          ? new TextEncoder().encode(this.spec.stdio.stdin.data)
+          : new Uint8Array();
+      const argv = await this.canonicalExecutable(
+        this.translatedArgv(),
+        client,
+        environment,
+      );
+      const request: Omit<ExecRequest, "$typeName"> = {
+        argv,
+        cwd: this.translatedWorkdir(),
+        env: environment,
+        stdin,
+      };
       // A PTC run keeps its request half open for channel bytes; a plain command
       // sends its one request message and ends the stream. Starting one can fail
       // — a bootstrap that cannot be placed, a channel the caller closed — and

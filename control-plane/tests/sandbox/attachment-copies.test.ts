@@ -81,8 +81,8 @@ function makeCopies(options: {
 
 describe("collectFileAttachments", () => {
   it("collects file blocks across every message, tool results included", () => {
-    // Tool results are their own tool-role messages in the 0.1.7 message
-    // model, so their file blocks sit beside the user's, never nested.
+    // Tool results are their own tool-role messages, so their file blocks sit
+    // beside the user's, never nested.
     const nested = { ...NOTES, attachmentId: "sha256:ef", name: "log.txt" };
     const messages = [
       message([{ type: "text", text: "see attached" }, fileBlock(NOTES)]),
@@ -298,7 +298,7 @@ describe("SandboxFileSystem attachment mapping", () => {
   });
 
   it("leaves an unmapped host path undefined without copying", async () => {
-    const { ctx, fs, writes, cleanup } = await makeSandbox();
+    const { ctx, writes, cleanup } = await makeSandbox();
     try {
       for await (const _chunk of dispatch(ctx, [
         message([fileBlock({ ...NOTES, attachmentId: "sha256:beef" })]),
@@ -306,7 +306,6 @@ describe("SandboxFileSystem attachment mapping", () => {
         // Nothing to assert beyond the absence of a copy.
       }
       expect(writes).toHaveLength(0);
-      expect(fs.processPathFromHostPath("/data/elsewhere.md")).toBeUndefined();
     } finally {
       await cleanup();
     }

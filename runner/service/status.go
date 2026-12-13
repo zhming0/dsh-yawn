@@ -16,12 +16,23 @@ import (
 	v1 "github.com/zhming0/dsh-yawn/runner/gen/dsh/yawn/v1"
 )
 
+// workspacePath is the workspace the last Setup call prepared, or the image's
+// default before any Setup ran.
+func (s *Service) workspacePath() string {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	if s.workspace == "" {
+		return defaultWorkspace
+	}
+	return s.workspace
+}
+
 // The Sandbox tab's machine facts. Everything here is read from the sandbox
 // machine itself, so it holds whatever the backend gave this sandbox: a
 // container limit on Docker, a pod's resource limit on Kubernetes. The host
 // adds the lifecycle facts it owns around this response.
 func (s *Service) SandboxStatus(_ context.Context, _ *connect.Request[v1.SandboxStatusRequest]) (*connect.Response[v1.SandboxStatusResponse], error) {
-	workspaceUsed, workspaceTotal := diskUsage(defaultWorkspace)
+	workspaceUsed, workspaceTotal := diskUsage(s.workspacePath())
 	filesystemUsed, filesystemTotal := diskUsage("/")
 	return connect.NewResponse(&v1.SandboxStatusResponse{
 		SandboxId:                s.sandboxID,
@@ -66,11 +77,16 @@ func withoutPort(ports []int32, excluded int) []int32 {
 	return kept
 }
 
+// DefaultHealthAddress is the health listener's address when ADDR is unset.
+// SandboxStatus reads it too, so the runner's own port stays out of the
+// listening ports it reports.
+const DefaultHealthAddress = ":8080"
+
 // The port the health listener binds, from the same ADDR the process reads.
 func healthPort() int {
 	address := os.Getenv("ADDR")
 	if address == "" {
-		address = ":8080"
+		address = DefaultHealthAddress
 	}
 	_, port, err := net.SplitHostPort(address)
 	if err != nil {

@@ -219,14 +219,11 @@ export const BACKEND_LABELS: Record<string, string> = {
   buildkite: "Buildkite",
 };
 
-/**
- * One profile field. `number` parses as an integer; `minutes` is stored in
- * milliseconds and edited in minutes.
- */
+/** One profile field. `minutes` is stored in milliseconds and edited in minutes. */
 export interface ProfileField {
   key: string;
   label: string;
-  kind?: "number" | "minutes";
+  kind?: "minutes";
   optional?: boolean;
 }
 
@@ -293,6 +290,12 @@ export function formatDuration(ms: number): string {
   return `${ms} ms`;
 }
 
+/** Whether a timer field holds a positive whole number, the only text it saves. */
+export function isPositiveWholeNumber(text: string): boolean {
+  const trimmed = text.trim();
+  return /^\d+$/.test(trimmed) && Number(trimmed) > 0;
+}
+
 // The settings page's own vocabulary, matching the cards this package already
 // contributes: token-styled native controls, labels above them, and primitives
 // for action hierarchy.
@@ -314,7 +317,3 @@ export const sectionHeadingStyle: CSSProperties = {
   fontSize: 16,
   fontWeight: 600,
 };
-
-export function describeError(reason: unknown): string {
-  return reason instanceof Error ? reason.message : String(reason);
-}

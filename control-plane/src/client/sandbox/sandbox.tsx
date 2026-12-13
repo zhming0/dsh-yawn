@@ -16,6 +16,7 @@ import type {
   SandboxStatusView,
 } from "../../sandbox/sandbox-status-remote.js";
 
+import { describeError } from "../shared/errors.js";
 import { sandboxPhaseText } from "./sandbox-phase.js";
 
 export interface SandboxStatusActions {
@@ -56,7 +57,7 @@ export function SandboxStatusTab({
         },
         (reason: unknown) => {
           if (!cancelled) {
-            setError(describe(reason));
+            setError(describeError(reason));
           }
         },
       );
@@ -100,6 +101,7 @@ export function SandboxStatusTab({
 
         {error !== undefined && (
           <p
+            role="alert"
             style={{
               margin: "0 0 12px",
               color: "var(--dsw-alias-label-error)",
@@ -363,8 +365,4 @@ function uptimeText(seconds: number): string {
     return `${hours}h ${minutes}m`;
   }
   return `${minutes}m`;
-}
-
-function describe(reason: unknown): string {
-  return reason instanceof Error ? reason.message : String(reason);
 }

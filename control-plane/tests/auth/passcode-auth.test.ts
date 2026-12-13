@@ -127,20 +127,40 @@ describe("passcode auth", () => {
   it("rate-limits repeated failures per peer address", async () => {
     const mounted = await start();
     try {
-      let last = 0;
-      for (let attempt = 0; attempt < 10; attempt += 1) {
-        const out = await mounted.dispatch(
+      const wrong = (remoteAddress: string) =>
+        mounted.dispatch(
           LOGIN_PATH,
           request({
             method: "POST",
             url: LOGIN_PATH,
             body: "passcode=wrong",
-            remoteAddress: "203.0.113.7",
+            remoteAddress,
           }),
         );
-        last = out.status;
+      const statuses: number[] = [];
+      for (let attempt = 0; attempt < 10; attempt += 1) {
+        statuses.push((await wrong("203.0.113.7")).status);
       }
-      expect(last).toBe(429);
+      // The tenth failure from one address is refused; the nine before it
+      // still answer with the form.
+      expect(statuses).toEqual([
+        401, 401, 401, 401, 401, 401, 401, 401, 401, 429,
+      ]);
+      // The budget is spent, so even the right passcode is refused from that
+      // address until the window closes.
+      const correct = await mounted.dispatch(
+        LOGIN_PATH,
+        request({
+          method: "POST",
+          url: LOGIN_PATH,
+          body: `passcode=${encodeURIComponent(PASSCODE)}`,
+          remoteAddress: "203.0.113.7",
+        }),
+      );
+      expect(correct.status).toBe(429);
+      expect(correct.headers["set-cookie"]).toBeUndefined();
+      // Another address has its own budget.
+      expect((await wrong("203.0.113.8")).status).toBe(401);
     } finally {
       await mounted.dispose();
     }

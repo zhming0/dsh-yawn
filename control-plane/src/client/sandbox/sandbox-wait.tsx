@@ -6,19 +6,13 @@ import { StateDot } from "@deepseek-ai/dsh-client-ui-primitives";
 import type {} from "@deepseek-ai/dsh-client-ui-conversation/client";
 import type { PropsRuntime } from "@deepseek-ai/dsh-client-ui-slots";
 
-import type {
-  SandboxPhase,
-  SandboxStatusView,
-} from "../../sandbox/sandbox-status-remote.js";
+import type { SandboxPhase } from "../../sandbox/sandbox-status-remote.js";
 
+import type { SandboxStatusActions } from "./sandbox.js";
 import { sandboxPhaseText } from "./sandbox-phase.js";
 
-export interface SandboxWaitActions {
-  getSandboxStatus: (sessionId: string) => Promise<SandboxStatusView>;
-}
-
 type SandboxWaitProps = PropsRuntime<"conversation.input.dock"> &
-  SandboxWaitActions;
+  SandboxStatusActions;
 
 const POLL_MS = 1_000;
 
@@ -50,6 +44,11 @@ export function SandboxWait({
             return;
           }
           setPhase(view.phase);
+          // A session whose preset needs no sandbox never gets one, so there
+          // is nothing to wait for.
+          if (view.withoutSandbox === true) {
+            return;
+          }
           // Keep asking until the host reports a running sandbox whose
           // phase is gone. An empty answer before provisioning starts is not
           // the end of the wait yet.

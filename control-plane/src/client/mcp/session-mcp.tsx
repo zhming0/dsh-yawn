@@ -15,6 +15,7 @@ import type {
   SessionMcpView,
 } from "../../mcp/session-mcp-remote.js";
 
+import { describeError } from "../shared/errors.js";
 import { PlugIcon } from "../shared/icons.js";
 
 export interface SessionMcpActions {
@@ -91,7 +92,7 @@ export function SessionMcpChip({
     setSessionMcp(sessionId, next)
       .then(setView)
       .catch((reason: unknown) => {
-        setError(reason instanceof Error ? reason.message : String(reason));
+        setError(describeError(reason));
         return getSessionMcp(sessionId).then(setView, () => {});
       })
       .finally(() => setBusy(false));
@@ -140,6 +141,8 @@ export function SessionMcpChip({
           type="button"
           data-testid="dsh-yawn-session-mcp"
           aria-label={`MCP servers: ${enabled.length} of ${view.servers.length} on`}
+          aria-haspopup="menu"
+          aria-expanded={open}
           title={
             presetHides
               ? "This session's preset hides every MCP tool"

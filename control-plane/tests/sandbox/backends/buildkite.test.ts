@@ -5,7 +5,7 @@ import {
   testing as buildkiteTesting,
 } from "../../../src/sandbox/backends/buildkite.js";
 import { resolveBuildkiteToken } from "../../../src/credentials/buildkite-token.js";
-import { resolveConfig } from "../../../src/sandbox/config.js";
+import { resolveBootConfig } from "../../../src/sandbox/config.js";
 import { testing as managerTesting } from "../../../src/sandbox/manager/profile-registry.js";
 import { DEFAULT_RUNNER_IMAGE } from "../../../src/sandbox/runner-image.js";
 import { SandboxNotFoundError } from "../../../src/core/types.js";
@@ -334,7 +334,7 @@ describe("Buildkite backend", () => {
   });
 
   it("resolves a Buildkite profile and requires its token per request", async () => {
-    const config = resolveConfig({
+    const { config } = resolveBootConfig({
       profiles: {
         hosted: {
           backend: "buildkite",

@@ -452,8 +452,3 @@ export async function apply(ctx: Context) {
     void disposeRemote();
   };
 }
-
-export {
-  RepositoryDirectoryFlow,
-  type RepositoryDirectoryFlowProps,
-} from "./workspaces/repository-directory-flow.js";

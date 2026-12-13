@@ -17,7 +17,7 @@ describe("session state store", () => {
     await rm(directory, { recursive: true, force: true });
   });
 
-  it("persists session records atomically", async () => {
+  it("persists session records across a reopen", async () => {
     const path = join(directory, "sessions.json");
     const store = new SessionStore(path);
     await store.initialize();

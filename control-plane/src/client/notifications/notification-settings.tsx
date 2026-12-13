@@ -3,6 +3,12 @@ import { useState } from "react";
 import { Button, Switch } from "@deepseek-ai/dsh-client-ui-primitives";
 import type { SettingsSectionOwnerProps } from "@deepseek-ai/dsh-client-ui-settings/client";
 
+import { describeError } from "../shared/errors.js";
+import {
+  introStyle,
+  sectionStyle,
+  titleStyle,
+} from "../shared/settings-page-style.js";
 import {
   notificationBlockedReason,
   notificationPermission,
@@ -44,17 +50,17 @@ export function NotificationsSettings(_props: SettingsSectionOwnerProps) {
       setEnabled(result === "granted");
     } catch (reason) {
       setEnabled(false);
-      setError(reason instanceof Error ? reason.message : String(reason));
+      setError(describeError(reason));
     }
   };
 
   return (
-    <section style={{ maxWidth: 760, color: "var(--dsw-alias-label-primary)" }}>
-      <h2 style={{ margin: "0 0 8px", fontSize: 22 }}>Notifications</h2>
-      <p style={{ ...messageStyle, margin: "0 0 24px" }}>
+    <section style={sectionStyle}>
+      <h2 style={titleStyle}>Notifications</h2>
+      <p style={introStyle}>
         Shows a browser notification when a turn finishes while you are looking
-        at another tab or window. Clicking the notification opens that session.
-        The choice is stored in this browser, not on the control plane.
+        at another tab or window. The choice is stored in this browser, not on
+        the control plane.
       </p>
 
       {blocked === "insecure" ? (
@@ -80,14 +86,14 @@ export function NotificationsSettings(_props: SettingsSectionOwnerProps) {
       )}
 
       {permission === "denied" ? (
-        <p role="alert" style={{ margin: "12px 0 0", ...messageStyle }}>
+        <p role="alert" style={{ margin: 0, ...messageStyle }}>
           This browser has blocked notifications for this site. Allow them in
           the browser's site settings, then reload this page.
         </p>
       ) : null}
 
       {active ? (
-        <div style={{ marginTop: 20 }}>
+        <div>
           <Button variant="outline" onClick={showTestNotification}>
             Send test notification
           </Button>
@@ -98,7 +104,7 @@ export function NotificationsSettings(_props: SettingsSectionOwnerProps) {
         <p
           role="alert"
           style={{
-            margin: "12px 0 0",
+            margin: 0,
             color: "var(--dsw-alias-state-error-primary)",
           }}
         >
@@ -108,7 +114,7 @@ export function NotificationsSettings(_props: SettingsSectionOwnerProps) {
 
       <p
         style={{
-          margin: "24px 0 0",
+          margin: 0,
           color: "var(--dsw-alias-label-tertiary)",
           fontSize: 13,
           lineHeight: 1.5,

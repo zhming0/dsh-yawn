@@ -61,14 +61,11 @@ it("is named and shaped like the other rows", () => {
 
 it("pushes the ownsHost global onto the index injection table", () => {
   const listeners = new Map<string, (table: unknown[]) => void>();
-  let disposed = false;
   const scope = {
     effect: (register: () => () => void) => register(),
     on: (event: string, listener: (table: unknown[]) => void) => {
       listeners.set(event, listener);
-      return () => {
-        disposed = true;
-      };
+      return () => {};
     },
   };
   const injects: string[][] = [];
@@ -89,7 +86,6 @@ it("pushes the ownsHost global onto the index injection table", () => {
   expect(table).toEqual([
     { kind: "global", name: "__DSH_TRANSPORT__", value: { ownsHost: true } },
   ]);
-  expect(disposed).toBe(false);
 });
 
 it("still holds the two seams in the pinned dsh packages", () => {

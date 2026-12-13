@@ -2,7 +2,7 @@ import { sleep } from "../support/fakes.js";
 import { ArchiveRelease } from "../../src/sandbox/manager/archive-release.js";
 import type { SandboxLifecycle } from "../../src/sandbox/manager/sandbox-lifecycle.js";
 import type { SessionRecord } from "../../src/core/types.js";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 
 function record(sessionId: string): SessionRecord {
   return {
@@ -75,9 +75,9 @@ describe("ArchiveRelease", () => {
     });
 
     archive.reconcile();
-    await sleep(20);
-
-    expect(released).toEqual(["root"]);
+    await vi.waitFor(() => {
+      expect(released).toEqual(["root"]);
+    });
   });
 
   it("refuses to cut a live turn and releases once the turn closes", async () => {
@@ -95,8 +95,9 @@ describe("ArchiveRelease", () => {
     // turn/end flips the guard and the facade re-triggers the reconcile.
     turnLive = false;
     archive.reconcile();
-    await sleep(20);
-    expect(released).toEqual(["root"]);
+    await vi.waitFor(() => {
+      expect(released).toEqual(["root"]);
+    });
   });
 
   it("waits for the stores before a boot reconcile reads them", async () => {
@@ -117,7 +118,8 @@ describe("ArchiveRelease", () => {
     expect(released).toEqual([]);
 
     storesLoaded();
-    await sleep(20);
-    expect(released).toEqual(["root"]);
+    await vi.waitFor(() => {
+      expect(released).toEqual(["root"]);
+    });
   });
 });

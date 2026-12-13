@@ -8,7 +8,11 @@ import {
 import { parsePreviewHost } from "./preview.js";
 import { PreviewRelay, type PreviewGateway } from "./preview-relay.js";
 
-/** Answers 200 so an HTTP load balancer can health-check the port. */
+/**
+ * Answers 200 so an HTTP load balancer can health-check the port. Only a host
+ * that is not a preview host gets this answer, so a previewed app's own
+ * `/healthz` reaches the sandbox.
+ */
 export const PREVIEW_HEALTH_PATH = "/healthz";
 
 export interface PreviewServerOptions {
@@ -59,13 +63,13 @@ export class PreviewServer {
     request: IncomingMessage,
     response: ServerResponse,
   ): Promise<void> {
-    if (request.url === PREVIEW_HEALTH_PATH) {
-      response.writeHead(200, { "content-type": "text/plain" });
-      response.end("ok\n");
-      return;
-    }
     const target = parsePreviewHost(this.options.domain, request.headers.host);
     if (target === undefined) {
+      if (request.url === PREVIEW_HEALTH_PATH) {
+        response.writeHead(200, { "content-type": "text/plain" });
+        response.end("ok\n");
+        return;
+      }
       response.writeHead(404, { "content-type": "text/plain" });
       response.end("not found\n");
       return;

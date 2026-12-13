@@ -125,6 +125,8 @@ export function SandboxProfileChip({
           type="button"
           data-testid="dsh-yawn-profile"
           aria-label={`Sandbox profile: ${view.selected}`}
+          aria-haspopup="menu"
+          aria-expanded={open}
           title={
             view.locked
               ? "This session already has a sandbox"

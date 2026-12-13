@@ -4,6 +4,12 @@ import { Button } from "@deepseek-ai/dsh-client-ui-primitives";
 import type { SettingsSectionOwnerProps } from "@deepseek-ai/dsh-client-ui-settings/client";
 
 import type { InstructionSettingsView } from "../../instructions/instructions-remote.js";
+import { describeError } from "../shared/errors.js";
+import {
+  introStyle,
+  sectionStyle,
+  titleStyle,
+} from "../shared/settings-page-style.js";
 import { GLOBAL_SCOPE, ScopeSelector } from "../shared/scope-selector.js";
 
 interface InstructionActions {
@@ -27,22 +33,20 @@ export function InstructionsSettings({
 }: InstructionsSettingsProps) {
   const [settings, setSettings] = useState<InstructionSettingsView>();
   const [scope, setScope] = useState(GLOBAL_SCOPE);
-  const [draft, setDraft] = useState("");
+  /** One draft per scope, so switching away keeps unsaved text. */
+  const [drafts, setDrafts] = useState<Record<string, string>>({});
   const [pending, setPending] = useState(false);
   const [status, setStatus] = useState<string>();
   const [error, setError] = useState<string>();
 
   useEffect(() => {
-    getInstructions().then(
-      (loaded) => {
-        setSettings(loaded);
-        setDraft(loaded.global);
-      },
-      (reason) => setError(describe(reason)),
+    getInstructions().then(setSettings, (reason) =>
+      setError(describeError(reason)),
     );
   }, [getInstructions]);
 
   const saved = contentFor(settings, scope);
+  const draft = drafts[scope] ?? saved;
   const save = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
     if (pending || settings === undefined) {
@@ -57,25 +61,22 @@ export function InstructionsSettings({
           ? await setGlobalInstructions(draft)
           : await setWorkspaceInstructions(scope, draft);
       setSettings(updated);
-      setDraft(contentFor(updated, scope));
+      setDrafts((current) => ({
+        ...current,
+        [scope]: contentFor(updated, scope),
+      }));
       setStatus("Saved");
     } catch (reason) {
-      setError(describe(reason));
+      setError(describeError(reason));
     } finally {
       setPending(false);
     }
   };
 
   return (
-    <section style={{ maxWidth: 760, color: "var(--dsw-alias-label-primary)" }}>
-      <h2 style={{ margin: "0 0 8px", fontSize: 22 }}>AGENTS.md</h2>
-      <p
-        style={{
-          margin: "0 0 24px",
-          color: "var(--dsw-alias-label-secondary)",
-          lineHeight: 1.5,
-        }}
-      >
+    <section style={sectionStyle}>
+      <h2 style={titleStyle}>Instructions</h2>
+      <p style={introStyle}>
         Add instructions without changing a repository. Global instructions
         apply everywhere; workspace instructions add guidance for one
         repository.
@@ -102,7 +103,6 @@ export function InstructionsSettings({
             disabled={pending}
             onScopeChange={(nextScope) => {
               setScope(nextScope);
-              setDraft(contentFor(settings, nextScope));
               setStatus(undefined);
               setError(undefined);
             }}
@@ -125,7 +125,8 @@ export function InstructionsSettings({
                 : "Instructions for this repository…"
             }
             onChange={(event) => {
-              setDraft(event.currentTarget.value);
+              const value = event.currentTarget.value;
+              setDrafts((current) => ({ ...current, [scope]: value }));
               setStatus(undefined);
             }}
             style={{
@@ -189,7 +190,7 @@ export function InstructionsSettings({
         <p
           role="alert"
           style={{
-            margin: "12px 0 0",
+            margin: 0,
             color: "var(--dsw-alias-state-error-primary)",
           }}
         >
@@ -199,7 +200,7 @@ export function InstructionsSettings({
 
       <p
         style={{
-          margin: "24px 0 0",
+          margin: 0,
           color: "var(--dsw-alias-label-secondary)",
           fontSize: 13,
           lineHeight: 1.5,
@@ -228,8 +229,4 @@ function contentFor(
     settings.workspaces.find((workspace) => workspace.repositoryUrl === scope)
       ?.content ?? ""
   );
-}
-
-function describe(reason: unknown): string {
-  return reason instanceof Error ? reason.message : String(reason);
 }

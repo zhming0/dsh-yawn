@@ -13,7 +13,10 @@ import {
   type SandboxProfile,
   type SessionRecord,
 } from "../../core/types.js";
-import type { ProfileRegistry } from "./profile-registry.js";
+import {
+  orphanedRecordMessage,
+  type ProfileRegistry,
+} from "./profile-registry.js";
 import type { RunnerAttachment } from "./runner-attachment.js";
 
 const tracer = trace.getTracer("dsh-yawn-control-plane");
@@ -710,7 +713,11 @@ export class SandboxLifecycle {
     );
     const profile = this.deps.registry.profile(record.profile);
     if (profile === undefined) {
-      throw new Error("unreachable: no profile");
+      // A profile deleted on the Sandboxes page while the session was
+      // checkpointed leaves nothing to restore it under.
+      throw new Error(
+        `sandbox profile ${record.profile} is no longer configured`,
+      );
     }
     const replacement = await this.claimSandbox(
       record.sessionId,
@@ -804,8 +811,4 @@ export class SandboxLifecycle {
     });
     return result;
   }
-}
-
-function orphanedRecordMessage(record: SessionRecord): string {
-  return `session ${record.sessionId} has a ${record.backend} sandbox from profile ${record.profile}, which is no longer configured on that backend`;
 }

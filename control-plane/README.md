@@ -83,7 +83,7 @@ new one starts.
 Every top-level session outside the excluded presets (`minimal` and `chat`)
 can also manage other sessions with seven native tools: `list_workspaces`,
 `list_models`, `list_sandbox_profiles`, `create_session`, `message_session`,
-`wait_session`, and `cancel_session`. They act on ordinary top-level sessions
+`wait_session`, and `interrupt_session`. They act on ordinary top-level sessions
 — each has its own sandbox and appears in the Web UI — not on subagents,
 which stay inside the parent's turn and sandbox. The tools do not delete or
 archive sessions, and they never return another session's transcript:

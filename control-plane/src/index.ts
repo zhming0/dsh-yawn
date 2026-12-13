@@ -1,4 +1,3 @@
-import { resolveConfig } from "./sandbox/config.js";
 import SandboxManager from "./sandbox/manager/index.js";
 
 /**
@@ -27,6 +26,3 @@ export { TunnelServer } from "./core/tunnel.js";
 export type { RunnerGateway } from "./core/tunnel.js";
 export { SandboxNotFoundError } from "./core/types.js";
 export type { SandboxBackend } from "./core/types.js";
-
-/** Internals the test suite reaches into. */
-export const testing = { resolveConfig };

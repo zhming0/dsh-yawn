@@ -56,8 +56,7 @@ sandbox's own build of the same tool name (`rg` on the runner image). Anything
 else in argv passes through unchanged. This is the same translation the shell
 and filesystem seams apply to their paths, so a stock row that assumes the host
 world runs against the sandbox whether the Web surface mounts it from a shipped
-agent preset, a copied one, or the [`examples/`](../examples/agent.cordis.yml)
-preset.
+agent preset or a copied one.
 
 ### Execution hosts are a separate, opt-in path
 
@@ -622,25 +621,19 @@ anonymous route because the authorization server fetches it server-to-server.
 
 The passcode row reads `DSH_YAWN_PASSCODE`; the OIDC row reads
 `DSH_YAWN_OIDC_*` and runs the authorization code flow with PKCE, state, and a
-nonce in the control-plane process. Both rows register `/healthz`, which
-reports whether the configuration is valid without contacting the identity
-provider. The image entrypoint mounts exactly one row and refuses to start
-without a sign-in mode. `tests/auth/passcode-auth-dsh.test.ts` pins cookie
-survival across a simulated host restart; `tests/auth/oidc-auth.test.ts` pins
-the callback-before-admission behavior.
+nonce in the control-plane process. Both rows register `/healthz`, which never
+contacts the identity provider: the passcode row always answers 200, and the
+OIDC row answers 503 until its settings are valid. The image entrypoint mounts
+exactly one row and refuses to start without a sign-in mode; it replaces the
+former oauth2-proxy sidecar and `/launch-token` shortcut, both of which are
+gone. `tests/auth/passcode-auth-dsh.test.ts` pins cookie survival across a
+simulated host restart; `tests/auth/oidc-auth.test.ts` pins the
+callback-before-admission behavior.
 
 The client bundle takes dsh's generic `settings.launcher` seat, so the sidebar
 foot offers a **More** menu with Settings and Sign out. `installLogout`
 advertises `/logout` as the `__DSH_YAWN_AUTH__` index global; a profile with no
 sign-in row keeps dsh's plain Settings trigger.
-
-The passcode row reads `DSH_YAWN_PASSCODE`. The OIDC row reads
-`DSH_YAWN_OIDC_*`, runs the authorization code flow with PKCE, state, and a
-nonce in the control-plane process, and accepts only the configured emails or
-domains. Both rows also register `/healthz`, which reports the
-row is mounted without contacting the identity provider. It replaces the former oauth2-proxy sidecar and `/launch-token`
-shortcut, both of which are gone. The image entrypoint mounts exactly one row
-and refuses to start without a sign-in mode.
 
 A second module rides in the bundle patch itself: `@zhming0/dsh-yawn/owns-host`.
 It injects `__DSH_TRANSPORT__ = { ownsHost: true }` into the served index, which

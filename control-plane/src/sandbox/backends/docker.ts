@@ -59,8 +59,10 @@ export class DockerBackend implements SandboxBackend {
         `DSH_YAWN_SANDBOX_ID=${sandboxId}`,
         "--env",
         `DSH_YAWN_CONTROL_PLANE_URL=${this.options.controlPlaneUrl}`,
+        // Docker reads a bare --env NAME from the environment command() gives
+        // it, so the token stays out of the host process table.
         "--env",
-        `DSH_YAWN_REGISTRATION_TOKEN=${this.options.registrationToken}`,
+        "DSH_YAWN_REGISTRATION_TOKEN",
         this.options.image,
       ]);
       return {
@@ -183,7 +185,15 @@ export class DockerBackend implements SandboxBackend {
   }
 
   private command(arguments_: string[]) {
-    return run(this.binary, arguments_, { maxBuffer: 4 * 1024 * 1024 });
+    return run(this.binary, arguments_, {
+      maxBuffer: 4 * 1024 * 1024,
+      // The token must not ride argv: a failed `docker run` puts the whole
+      // command line in Node's "Command failed: …" message.
+      env: {
+        ...process.env,
+        DSH_YAWN_REGISTRATION_TOKEN: this.options.registrationToken,
+      },
+    });
   }
 }
 

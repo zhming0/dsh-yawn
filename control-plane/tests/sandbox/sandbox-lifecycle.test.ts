@@ -36,6 +36,7 @@ describe("sandbox lifecycle engine", () => {
   let store: SessionStore;
   let backend: FakeBackend;
   let engine: SandboxLifecycle;
+  let warnings: string[];
 
   /** A new engine over the same store and backend: what a host restart sees. */
   async function engineFor(
@@ -73,7 +74,10 @@ describe("sandbox lifecycle engine", () => {
     directory = await mkdtemp(join(tmpdir(), "dsh-lifecycle-"));
     store = new SessionStore(join(directory, "sessions.json"));
     backend = new FakeBackend();
-    engine = await engineFor(store, backend);
+    warnings = [];
+    engine = await engineFor(store, backend, (message) =>
+      warnings.push(message),
+    );
   });
 
   afterEach(async () => {
@@ -349,10 +353,6 @@ describe("sandbox lifecycle engine", () => {
     });
 
     it("leaves the artifacts folder behind without failing the checkpoint", async () => {
-      const warnings: string[] = [];
-      engine = await engineFor(store, backend, (message) =>
-        warnings.push(message),
-      );
       const client = backend.client;
       await engine.initialize();
       await engine.ensureRunning("session-one", async () => REPOSITORY);

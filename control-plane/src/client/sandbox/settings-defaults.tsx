@@ -6,6 +6,7 @@ import {
   DAY,
   MINUTE,
   cardStyle,
+  isPositiveWholeNumber,
   sectionHeadingStyle,
   type TimerKey,
 } from "./settings-shared.js";
@@ -45,10 +46,10 @@ export function DefaultsCard({
   const disabled = pending || !writable;
   return (
     <>
-      <h3 style={{ ...sectionHeadingStyle, margin: "28px 0 4px" }}>Defaults</h3>
+      <h3 style={{ ...sectionHeadingStyle, margin: 0 }}>Defaults</h3>
       <p
         style={{
-          margin: "0 0 12px",
+          margin: 0,
           color: "var(--dsw-alias-label-secondary)",
           fontSize: 13,
         }}
@@ -179,7 +180,7 @@ function TimerRow({
         >
           {rounded === undefined
             ? (unsetText ?? "—")
-            : `${rounded} ${unit} · ${overridden ? "custom" : "deployment"}`}
+            : `${rounded} ${unit} · ${overridden ? "custom" : "default"}`}
         </div>
       </div>
       <Input
@@ -195,9 +196,7 @@ function TimerRow({
         type="button"
         size="sm"
         variant="outline"
-        disabled={
-          disabled || text === "" || Number.isNaN(Number.parseInt(text, 10))
-        }
+        disabled={disabled || !isPositiveWholeNumber(text)}
         onClick={() => {
           onSave(Number.parseInt(text, 10));
           setText("");

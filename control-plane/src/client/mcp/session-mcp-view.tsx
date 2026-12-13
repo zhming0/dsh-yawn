@@ -15,6 +15,7 @@ import type { PropsRuntime } from "@deepseek-ai/dsh-client-ui-slots";
 
 import type { SessionMcpView } from "../../mcp/session-mcp-remote.js";
 
+import { describeError } from "../shared/errors.js";
 import type { SessionMcpActions } from "./session-mcp.js";
 
 type SessionMcpViewProps = PropsRuntime<"conversation.view"> &
@@ -52,7 +53,7 @@ export function McpServersView({
         },
         (reason: unknown) => {
           if (!cancelled) {
-            setError(describe(reason));
+            setError(describeError(reason));
           }
         },
       );
@@ -70,7 +71,11 @@ export function McpServersView({
   if (view === undefined) {
     return (
       <Page>
-        {error === undefined ? null : <p style={errorStyle}>{error}</p>}
+        {error === undefined ? null : (
+          <p role="alert" style={errorStyle}>
+            {error}
+          </p>
+        )}
       </Page>
     );
   }
@@ -91,7 +96,7 @@ export function McpServersView({
     setSessionMcp(sessionId, next)
       .then(setView)
       .catch((reason: unknown) => {
-        setError(describe(reason));
+        setError(describeError(reason));
         // The switch is controlled by `view`, which the failed write never
         // changed; re-read so a concurrent change elsewhere is reflected.
         return getSessionMcp(sessionId).then(setView, () => {});
@@ -142,7 +147,11 @@ export function McpServersView({
           </p>
         </div>
       )}
-      {error === undefined ? null : <p style={errorStyle}>{error}</p>}
+      {error === undefined ? null : (
+        <p role="alert" style={errorStyle}>
+          {error}
+        </p>
+      )}
       {view.servers.length === 0 ? null : (
         <ul style={serverListStyle}>
           {view.servers.map((server, index) => {
@@ -263,10 +272,6 @@ function serverDetail(
     default:
       return "Unavailable";
   }
-}
-
-function describe(error: unknown): string {
-  return error instanceof Error ? error.message : String(error);
 }
 
 const captionColor = "var(--dsw-alias-label-caption)";
