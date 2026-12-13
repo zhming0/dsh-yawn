@@ -73,6 +73,12 @@ export interface SandboxStatusView {
    * missing before anything is provisioned.
    */
   previewDomain?: string;
+  /**
+   * The session's preset mounts no file or shell tool, so no sandbox is ever
+   * coming for it. Present only while the session has none; the tab then says
+   * so instead of promising one at the first prompt.
+   */
+  withoutSandbox?: boolean;
 }
 
 /** The namespace map declaration lives in remote-contributions.ts. */
@@ -168,6 +174,12 @@ const viewSchema: TypertSchema<SandboxStatusView> = {
     if (
       view.previewDomain !== undefined &&
       typeof view.previewDomain !== "string"
+    ) {
+      throw new TypeError("expected a sandbox status view");
+    }
+    if (
+      view.withoutSandbox !== undefined &&
+      typeof view.withoutSandbox !== "boolean"
     ) {
       throw new TypeError("expected a sandbox status view");
     }

@@ -37,6 +37,11 @@ export interface SandboxStatusDependencies {
    * server's real port.
    */
   previewHost?: (sandboxId: string) => string | undefined;
+  /**
+   * Whether the session's preset mounts no file or shell tool, so no sandbox
+   * is ever coming for it. A pure lookup, like the rest: it never provisions.
+   */
+  withoutSandbox?: (sessionId: string) => boolean;
 }
 
 /**
@@ -80,6 +85,13 @@ export class SandboxStatus {
         ? {}
         : { previewDomain: this.deps.previewDomain };
     const record = this.deps.store.get(sessionId);
+    if (
+      record === undefined &&
+      this.deps.withoutSandbox?.(sessionId) === true
+    ) {
+      // Nothing is starting, now or during a turn, so there is no phase.
+      return { ...previewDomain, withoutSandbox: true };
+    }
     // Only a running sandbox can have an attached runner, and asking for one
     // never wakes anything.
     const client =

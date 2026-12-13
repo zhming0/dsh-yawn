@@ -161,6 +161,34 @@ describe("sandbox status", () => {
     expect(ready.sandbox?.state).toBe("running");
   });
 
+  it("reports a session whose preset runs without a sandbox, with no wait during a turn", async () => {
+    const backend = new FakeBackend();
+    const ctx = new Context();
+    const chatAgent = {
+      id: "session-one",
+      ctx,
+      session: { header: {} },
+    } as unknown as Agent;
+    ctx.provide("agents", { get: () => chatAgent });
+    ctx.provide("agentPresets", { composedPreset: () => "chat" });
+    const manager = newManager(directory, backend, ctx);
+    ctx.emit(
+      "session/event",
+      { id: "session-one" } as unknown as Session,
+      {
+        type: "turn/start",
+        data: { turn: 1 },
+      } as unknown as SessionEvent,
+    );
+
+    // The first prompt is running, but no sandbox is coming: no phase, and
+    // the flag that tells the tab why.
+    expect(await manager.getSandboxStatus("session-one")).toEqual({
+      withoutSandbox: true,
+    });
+    expect(backend.provisions).toBe(0);
+  });
+
   it("answers for a record written before createdAt existed", async () => {
     // A sessions.json from a release that predates the createdAt field.
     const legacy = {

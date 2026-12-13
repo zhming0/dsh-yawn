@@ -118,8 +118,9 @@ export function SandboxStatusTab({
         {view?.sandbox === undefined ? (
           view?.phase === undefined ? (
             <p style={{ margin: 0, color: captionColor }}>
-              This session has no sandbox yet. It is provisioned when you send
-              the first prompt.
+              {view?.withoutSandbox
+                ? "This session runs without a sandbox: its preset has no file or shell tool."
+                : "This session has no sandbox yet. It is provisioned when you send the first prompt."}
             </p>
           ) : null
         ) : (

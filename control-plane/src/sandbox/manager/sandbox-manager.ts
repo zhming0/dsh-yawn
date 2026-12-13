@@ -103,6 +103,13 @@ import { SandboxStatus } from "./sandbox-status.js";
 
 const execute = promisify(execFile);
 
+/**
+ * What a browser read of a session whose preset mounts no file or shell tool
+ * says: no prompt will start a sandbox for it, so the usual advice is wrong.
+ */
+const NO_SANDBOX_BY_PRESET =
+  "This session runs without a sandbox: its preset has no file or shell tool.";
+
 export interface ManagerDependencies {
   /** Replacement backends by profile name; a profile missing here gets one built from its settings. */
   backends?: Record<string, SandboxBackend>;
@@ -345,6 +352,10 @@ export class SandboxManager extends TypertRemoteService {
       profiles: () => this.runtime.profiles,
       runnerFor: (sessionId) => attachment.clientFor(sessionId),
       turnLive: (sessionId) => this.idle.isTurnLive(sessionId),
+      withoutSandbox: (sessionId) => {
+        const agent = this.agentLookup(sessionId);
+        return agent !== undefined && !this.needsSandbox(agent);
+      },
       ...(previewDomain === undefined
         ? {}
         : {
@@ -687,13 +698,17 @@ export class SandboxManager extends TypertRemoteService {
     const agent = this.ctx.agents.requireInitiator();
     await this.ready;
     const sessionId = this.rootSessionId(agent);
-    if (
-      this.engine.record(sessionId) === undefined &&
-      !this.idle.isTurnLive(sessionId)
-    ) {
-      throw new SandboxNotStartedError(
-        "This session has no sandbox yet. Send a prompt to start one.",
-      );
+    if (this.engine.record(sessionId) === undefined) {
+      // A preset without file tools never gets a sandbox from a read, live
+      // turn or not; the message says why instead of asking for a prompt.
+      if (!this.needsSandbox(agent)) {
+        throw new SandboxNotStartedError(NO_SANDBOX_BY_PRESET);
+      }
+      if (!this.idle.isTurnLive(sessionId)) {
+        throw new SandboxNotStartedError(
+          "This session has no sandbox yet. Send a prompt to start one.",
+        );
+      }
     }
     return this.ensureRunning(agent);
   }
