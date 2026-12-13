@@ -586,6 +586,75 @@ describe("sandbox lifecycle", () => {
     expect(store.get("session-one")?.state).toBe("hibernated");
   });
 
+  it("runs a preset without a sandbox without provisioning one", async () => {
+    const backend = new FakeBackend();
+    const ctx = new Context();
+    let preset: string | undefined = "chat";
+    ctx.provide("agentPresets", { composedPreset: () => preset });
+    const manager = new SandboxManager(
+      ctx,
+      {
+        profiles: { standard: { backend: "docker" } },
+        stateDir: directory,
+        repository: "https://github.com/example/public.git",
+        idleMs: 60_000,
+        expiresAfterMs: 60_000,
+      },
+      { backends: { standard: backend }, gateway: gatewayFor(backend) },
+    );
+    const agent = {
+      id: "session-one",
+      ctx,
+      session: { header: {}, events: [], surface: { nodes: [] } },
+    } as unknown as Agent;
+    const prompt = createUserMessage({
+      content: [{ type: "text", text: "Summarize this image." }],
+      source: { kind: "user" },
+    });
+    const preStep = () =>
+      agentEvents(ctx, agent).waterfall(
+        "agent/pre-step",
+        {
+          messages: [prompt],
+          turn: 1,
+          step: 1,
+          signal: new AbortController().signal,
+          modelSelection: { provider: "test", model: "test" },
+        },
+        () => Promise.resolve({ kind: "enter" as const, messages: [prompt] }),
+      );
+
+    // The chat preset has no file or shell tool, so its first prompt runs
+    // without a sandbox and carries no notice about one.
+    expect(await preStep()).toEqual({ kind: "enter", messages: [prompt] });
+    expect(backend.provisions).toBe(0);
+    expect(await manager.hasSandbox(agent)).toBe(false);
+
+    // The Web UI moves the session to a preset that needs one; the next
+    // prompt provisions, as a first prompt always did.
+    preset = "standard";
+    expect(manager.needsSandbox(agent)).toBe(true);
+    await preStep();
+    expect(backend.provisions).toBe(1);
+
+    // A subagent is judged by its own composition, which joins the parent's
+    // preset unless the delegation tool selected another; a session that
+    // runs no preset keeps the default.
+    const subagent = {
+      id: "child",
+      ctx,
+      session: { header: { origin: "subagent" } },
+    } as unknown as Agent;
+    preset = "chat";
+    expect(manager.needsSandbox(agent)).toBe(false);
+    expect(manager.needsSandbox(subagent)).toBe(false);
+    preset = "standard";
+    expect(manager.needsSandbox(subagent)).toBe(true);
+    preset = undefined;
+    expect(manager.needsSandbox(subagent)).toBe(true);
+    expect(manager.needsSandbox(agent)).toBe(true);
+  });
+
   it("refuses a browser read before the first prompt creates a sandbox", async () => {
     const backend = new FakeBackend();
     const ctx = new Context();

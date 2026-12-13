@@ -11,10 +11,10 @@
  * transcript, because that would merge untrusted context into the caller.
  *
  * The tools are registered per agent rather than globally, so subagents and
- * preset-excluded agents (the stock `minimal` preset by default) never see
- * them. Registering through `agent.ctx` is what makes the tool set follow an
- * agent's live preset; `tools/change` re-reads the preset after the Web UI
- * rebinds a blank session.
+ * preset-excluded agents (the stock `minimal` and `chat` presets by default)
+ * never see them. Registering through `agent.ctx` is what makes the tool set
+ * follow an agent's live preset; `tools/change` re-reads the preset after the
+ * Web UI rebinds a blank session.
  *
  * The calling agent is taken from the tool execution, not from an argument:
  * `message_session` and `create_session` prepend `[from session <id>]` so the
@@ -49,14 +49,17 @@ import {
 } from "@deepseek-ai/dsh-tools";
 import z from "@deepseek-ai/schemastery";
 
-/** Presets excluded unless the row config names another list. */
-export const DEFAULT_EXCLUDED_PRESETS = ["minimal"] as const;
+/**
+ * Presets excluded unless the row config names another list: the stock
+ * shell-only `minimal` preset and the tool-less `chat` preset.
+ */
+export const DEFAULT_EXCLUDED_PRESETS = ["minimal", "chat"] as const;
 
 export interface Config {
   /**
    * Agent preset ids that must not see the session tools. The default is the
-   * stock shell-only preset; an empty list gives every top-level session the
-   * tools.
+   * stock shell-only and chat presets; an empty list gives every top-level
+   * session the tools.
    */
   excludedPresets: string[];
 }

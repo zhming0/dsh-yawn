@@ -28,6 +28,17 @@ describe("sandbox provider settings", () => {
     });
   });
 
+  it("names chat as the preset that runs without a sandbox", () => {
+    expect(resolveConfig({}).noSandboxPresets).toEqual(["chat"]);
+    expect(
+      resolveConfig({ noSandboxPresets: ["chat", "review"] }).noSandboxPresets,
+    ).toEqual(["chat", "review"]);
+    // The schema default and the resolver default must agree.
+    expect(
+      configSchema({ stateDir: "/state", repository: "r" }).noSandboxPresets,
+    ).toEqual(["chat"]);
+  });
+
   it("resolves each sandbox profile with its own backend settings", () => {
     const single = resolveConfig({
       profiles: { standard: { backend: "kas" } },

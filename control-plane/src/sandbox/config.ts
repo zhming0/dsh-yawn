@@ -13,6 +13,13 @@ import type { SandboxProfile } from "../core/types.js";
 export const DEFAULT_BUILDKITE_READY_TIMEOUT_MS = 10 * 60_000;
 export const DEFAULT_KAS_READY_TIMEOUT_MS = 3 * 60_000;
 
+/**
+ * Agent presets whose sessions never need a sandbox. The stock `chat` preset
+ * mounts no file or shell tool, so a sandbox for it would only sit idle.
+ * `SandboxManager.needsSandbox` reads the list.
+ */
+export const DEFAULT_NO_SANDBOX_PRESETS = ["chat"] as const;
+
 /** A profile as written in the settings file: a backend plus its settings. */
 export type ProfileConfig =
   | {
@@ -94,6 +101,12 @@ export interface Config {
     bind?: string;
   };
   /**
+   * Agent preset ids whose sessions run without a sandbox. Read at boot. A
+   * session's preset is read live at each step, so moving a session onto or
+   * off one of these presets takes effect at its next prompt.
+   */
+  noSandboxPresets?: string[];
+  /**
    * Previews: each sandbox port is served at its own origin,
    * `<sandboxId>-p<port>.<domain>`. Without a domain the preview listener
    * does not start and the Preview tab explains what is missing.
@@ -121,6 +134,7 @@ export interface ResolvedConfig {
   expiresAfterMs: number;
   readyTimeoutMs: number | undefined;
   tunnel: { port: number; bind: string };
+  noSandboxPresets: string[];
   preview: { domain: string | undefined; port: number; bind: string };
 }
 
@@ -231,6 +245,9 @@ export const configSchema = z.object({
     port: z.natural().min(1).max(65_535).default(8081),
     bind: z.string().default("0.0.0.0"),
   }),
+  noSandboxPresets: z
+    .array(z.string())
+    .default([...DEFAULT_NO_SANDBOX_PRESETS]),
   preview: z.object({
     domain: z.string(),
     port: z.natural().min(1).max(65_535).default(8082),
@@ -514,6 +531,9 @@ function assembleConfig(
       port: tunnelPort,
       bind: config.tunnel?.bind ?? "0.0.0.0",
     },
+    noSandboxPresets: config.noSandboxPresets ?? [
+      ...DEFAULT_NO_SANDBOX_PRESETS,
+    ],
     preview: {
       domain: checkPreviewDomain(config.preview?.domain),
       port: config.preview?.port ?? 8082,

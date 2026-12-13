@@ -568,7 +568,9 @@ export class SandboxFileSystem extends FileSystem {
 
   /**
    * Copy the request's attachments into the sandbox before request assembly
-   * resolves their handle text. The generator defers the copy to first
+   * resolves their handle text. A preset without file tools never reads the
+   * copy, so its requests skip this and keep dsh's unmapped handle rather than
+   * start a sandbox for the copy. The generator defers the copy to first
    * iteration, which still runs before `next()` and so before the projection
    * that asks `processPathFromHostPath` for each reference.
    */
@@ -576,10 +578,13 @@ export class SandboxFileSystem extends FileSystem {
     options: GenerateOptions,
     next: () => AsyncIterable<StreamChunk>,
   ): AsyncGenerator<StreamChunk> {
-    await this.attachmentCopies.ensure(
-      collectFileAttachments(options.messages),
-      options.signal,
-    );
+    const agent = this.ctx.agents.currentInitiator();
+    if (agent === undefined || this.ctx.sandboxManager.needsSandbox(agent)) {
+      await this.attachmentCopies.ensure(
+        collectFileAttachments(options.messages),
+        options.signal,
+      );
+    }
     yield* next();
   }
 }

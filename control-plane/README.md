@@ -32,8 +32,10 @@ For dsh plugin internals and implementation notes, see
 - The Web UI does not offer DeepSeek account sign-in. Model access uses API
   keys; the account provider, its `deepseek-account` model route, and the
   account settings and notification rows are disabled.
-- Uploaded attachments and `@` file references are copied from or resolved in
-  the sandbox workspace.
+- Uploaded attachments are copied into the sandbox workspace, and `@` file
+  references resolve there. A session whose preset mounts no file tool (the
+  stock `chat` preset) runs without a sandbox at all; the model still receives
+  its images, straight from the control plane's attachment store.
 - Sessions can install plugins from the Web Plugins page, but those run in the
   control-plane process with the control plane's access to sessions and
   credentials.
@@ -75,17 +77,17 @@ new one starts.
 
 ### Session tools
 
-Every top-level session outside the excluded presets can also manage other
-sessions with seven native tools: `list_workspaces`, `list_models`,
-`list_sandbox_profiles`, `create_session`, `message_session`, `wait_session`,
-and `cancel_session`. They act on ordinary top-level sessions — each has its
-own sandbox and appears in the Web UI — not on subagents, which stay inside
-the parent's turn and sandbox. The tools do not delete or archive sessions,
-and they never return another session's transcript: `wait_session` returns
-only the session's last assistant message once it is idle, capped and marked
-untrusted, while `message_session` remains for follow-ups and proactive
-reports. Cross-session context for the user stays a bounded, read-only
-snapshot through the existing `@` reference.
+Every top-level session outside the excluded presets (`minimal` and `chat`)
+can also manage other sessions with seven native tools: `list_workspaces`,
+`list_models`, `list_sandbox_profiles`, `create_session`, `message_session`,
+`wait_session`, and `cancel_session`. They act on ordinary top-level sessions
+— each has its own sandbox and appears in the Web UI — not on subagents,
+which stay inside the parent's turn and sandbox. The tools do not delete or
+archive sessions, and they never return another session's transcript:
+`wait_session` returns only the session's last assistant message once it is
+idle, capped and marked untrusted, while `message_session` remains for
+follow-ups and proactive reports. Cross-session context for the user stays a
+bounded, read-only snapshot through the existing `@` reference.
 
 There is deliberately no list-all-sessions tool: a parent already has the ids
 of the children it created. If discovery is needed later, the right shape is
@@ -99,13 +101,13 @@ profile and the default model. Selecting a model also updates the deployment
 default, exactly as the Web UI model picker does. The two list tools expose
 the available names first.
 
-The tools are registered per agent, so subagents and the `minimal` preset do
-not carry their schemas; the `session-tools` row's `excludedPresets` list
-(default `[minimal]`) chooses the presets that go without them. The calling
-session is taken from the tool execution: `create_session` and `message_session`
-prefix the target's message with `[from session <id>]`, and a session cannot
-message, wait for, or interrupt itself. Because they are native tools, they are
-visible only inside dsh; MCP clients cannot call them.
+The tools are registered per agent, so subagents and the `minimal` and `chat`
+presets do not carry their schemas; the `session-tools` row's `excludedPresets`
+list (default `[minimal, chat]`) chooses the presets that go without them. The
+calling session is taken from the tool execution: `create_session` and
+`message_session` prefix the target's message with `[from session <id>]`, and
+a session cannot message, wait for, or interrupt itself. Because they are
+native tools, they are visible only inside dsh; MCP clients cannot call them.
 
 ## What changes for the agent
 
@@ -281,22 +283,23 @@ the intended state while installing the control plane before its sandbox
 backend exists, and it keeps a mistyped profile map from stopping the host from
 starting, so the settings can still be corrected.
 
-| Setting           | When | Default                 | Meaning                                                                                     |
-| ----------------- | ---- | ----------------------- | ------------------------------------------------------------------------------------------- |
-| `profiles.<name>` | live | none                    | One sandbox profile; its fields are listed in the next table                                |
-| `defaultProfile`  | live | first profile           | Profile used when a session does not pick one                                               |
-| `idleMs`          | live | 10 minutes              | Idle delay after the last turn or wake before hibernating                                   |
-| `expiresAfterMs`  | live | 7 days                  | How long a hibernated workspace is retained                                                 |
-| `readyTimeoutMs`  | live | per backend             | Ready timeout for `kas` and `buildkite` profiles that do not set their own                  |
-| `repository`      | boot | session repository      | Fallback repository for non-anchor sessions                                                 |
-| `revision`        | boot | repository default      | Optional branch, tag, or commit to check out                                                |
-| `workspace`       | boot | `/workspace/repository` | Repository checkout and working directory                                                   |
-| `stateDir`        | boot | `~/.dsh-yawn`           | Records, secret store, registration token, instructions, MCP servers, and Workspace anchors |
-| `tunnel.port`     | boot | `8081`                  | Port the host listens on for runner tunnels (see Tunnel)                                    |
-| `tunnel.bind`     | boot | `0.0.0.0`               | Address the tunnel listener binds to                                                        |
-| `preview.domain`  | boot | none                    | Domain serving previews (see Previews); unset disables them                                 |
-| `preview.port`    | boot | `8082`                  | Port the preview listener binds to                                                          |
-| `preview.bind`    | boot | `0.0.0.0`               | Address the preview listener binds to                                                       |
+| Setting            | When | Default                 | Meaning                                                                                     |
+| ------------------ | ---- | ----------------------- | ------------------------------------------------------------------------------------------- |
+| `profiles.<name>`  | live | none                    | One sandbox profile; its fields are listed in the next table                                |
+| `defaultProfile`   | live | first profile           | Profile used when a session does not pick one                                               |
+| `idleMs`           | live | 10 minutes              | Idle delay after the last turn or wake before hibernating                                   |
+| `expiresAfterMs`   | live | 7 days                  | How long a hibernated workspace is retained                                                 |
+| `readyTimeoutMs`   | live | per backend             | Ready timeout for `kas` and `buildkite` profiles that do not set their own                  |
+| `noSandboxPresets` | boot | `[chat]`                | Agent presets whose sessions run without a sandbox                                          |
+| `repository`       | boot | session repository      | Fallback repository for non-anchor sessions                                                 |
+| `revision`         | boot | repository default      | Optional branch, tag, or commit to check out                                                |
+| `workspace`        | boot | `/workspace/repository` | Repository checkout and working directory                                                   |
+| `stateDir`         | boot | `~/.dsh-yawn`           | Records, secret store, registration token, instructions, MCP servers, and Workspace anchors |
+| `tunnel.port`      | boot | `8081`                  | Port the host listens on for runner tunnels (see Tunnel)                                    |
+| `tunnel.bind`      | boot | `0.0.0.0`               | Address the tunnel listener binds to                                                        |
+| `preview.domain`   | boot | none                    | Domain serving previews (see Previews); unset disables them                                 |
+| `preview.port`     | boot | `8082`                  | Port the preview listener binds to                                                          |
+| `preview.bind`     | boot | `0.0.0.0`               | Address the preview listener binds to                                                       |
 
 Each profile carries the settings of its own backend. Profiles do not share
 settings with each other, so two Kubernetes profiles in one namespace both
@@ -451,10 +454,15 @@ fails, and its error names the missing setting. Add a profile — in the
 `sandbox-manager` settings layer or through the Web Sandboxes page — then
 send the prompt again.
 
-A session's first sandbox is provisioned by its first prompt. Until then, a
-browser-side file or command read is refused with "This session has no sandbox
-yet. Send a prompt to start one." instead of provisioning one, so a UI plugin
-cannot start a sandbox by inspecting the checkout. Once a record exists, a read
+A session's first sandbox is provisioned by its first prompt, unless the
+session's preset is in `noSandboxPresets`: the stock `chat` preset mounts no
+file or shell tool, so its sessions never start one, and nothing is copied
+into a sandbox for them. The preset is read at each step, so a session moved
+onto or off such a preset in the Web UI changes at its next prompt. Until a
+session has a sandbox, a browser-side file or command read is refused with
+"This session has no sandbox yet. Send a prompt to start one." instead of
+provisioning one, so a UI plugin cannot start a sandbox by inspecting the
+checkout. Once a record exists, a read
 reuses a running sandbox or wakes a hibernated one. While the first prompt
 waits, the conversation shows "Starting sandbox…" until the record exists and
 "Running .agents/setup…" while the runner is not ready; both come from the

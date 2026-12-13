@@ -23,7 +23,10 @@
  *   they were given. Outside one, such as the composer's skill list for an
  *   open session, `ensure` answers the recorded directory without checking
  *   it, so loading a page does not wake a hibernated sandbox; the next turn
- *   checks it. `set` always runs as its agent, because it must validate.
+ *   checks it. A session whose preset needs no sandbox is answered the same
+ *   way inside a turn: dsh validates the directory before every request, and
+ *   that read would otherwise start the sandbox the session is meant not to
+ *   have. `set` always runs as its agent, because it must validate.
  *
  * The wrappers are own properties on the service instance, so disposing the
  * row restores the stock methods.
@@ -58,11 +61,13 @@ type StockSet = (
  * reaches the sandbox as the agent it serves. Returns the undo.
  * @param directories - the service instance, with any cordis proxy removed.
  * @param sandboxWorkspace - the session workspace's path inside the sandbox.
+ * @param needsSandbox - whether the agent's preset gives it a sandbox at all.
  */
 export function useSandboxFrame(
   directories: WorkingDirectoryService,
   agents: Initiators,
   sandboxWorkspace: () => string,
+  needsSandbox: (agent: Agent) => boolean,
 ): () => void {
   const stockGet: StockGet = Reflect.get(directories, "get");
   const stockEnsure: StockEnsure = Reflect.get(directories, "ensure");
@@ -81,7 +86,7 @@ export function useSandboxFrame(
       agent: Agent,
       signal?: AbortSignal,
     ): Promise<string> {
-      if (agents.currentInitiator() === undefined) {
+      if (agents.currentInitiator() === undefined || !needsSandbox(agent)) {
         return Promise.resolve(this.get(agent.session));
       }
       return agents.withInitiator(agent, () =>
@@ -133,6 +138,7 @@ export function apply(ctx: Context): void {
         directories,
         scope.agents,
         () => scope.sandboxManager.workspace,
+        (agent) => scope.sandboxManager.needsSandbox(agent),
       ),
     );
   });

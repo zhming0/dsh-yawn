@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { Context } from "@deepseek-ai/cordis";
 import { Code, ConnectError } from "@connectrpc/connect";
 import type { ContentBlock, StreamChunk } from "@deepseek-ai/dsh-llm";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 
 import {
   ATTACHMENT_COPY_DIRECTORY,
@@ -223,18 +223,24 @@ describe("AttachmentCopies", () => {
 describe("SandboxFileSystem attachment mapping", () => {
   // The copy reads the stored bytes from the host, so the test gives it a real
   // file and lets the production dependency do the read.
-  async function makeSandbox() {
+  async function makeSandbox(needsSandbox = true) {
     const directory = await mkdtemp(join(tmpdir(), "dsh-attachments-"));
     const hostPath = join(directory, "notes.md");
     await writeFile(hostPath, "hello");
     const ctx = new Context();
     const writes: Write[] = [];
+    const clientForCurrentAgent = vi.fn(async () => fakeClient(writes));
     ctx.provide("sandboxManager", {
       workspace: "/workspace",
-      clientForCurrentAgent: async () => fakeClient(writes),
+      needsSandbox: () => needsSandbox,
+      clientForCurrentAgent,
       rootSessionIdForCurrentAgent: () => "session-one",
     });
-    ctx.provide("agents", { requireInitiator: () => ({ id: "session-one" }) });
+    const agent = { id: "session-one" };
+    ctx.provide("agents", {
+      currentInitiator: () => agent,
+      requireInitiator: () => agent,
+    });
     ctx.provide("attachments", {
       fileHostPath: (ref: FileAttachmentRef) =>
         ref.attachmentId === NOTES.attachmentId ? hostPath : undefined,
@@ -244,6 +250,7 @@ describe("SandboxFileSystem attachment mapping", () => {
       ctx,
       fs,
       writes,
+      clientForCurrentAgent,
       hostPath,
       cleanup: () => rm(directory, { recursive: true, force: true }),
     };
@@ -268,6 +275,23 @@ describe("SandboxFileSystem attachment mapping", () => {
       expect(writes.map((write) => write.path)).toEqual([SANDBOX_PATH]);
       expect(new TextDecoder().decode(writes[0]?.content)).toBe("hello");
       expect(fs.processPathFromHostPath(hostPath)).toBe(SANDBOX_PATH);
+    } finally {
+      await cleanup();
+    }
+  });
+
+  it("does not copy for a preset without a sandbox", async () => {
+    const { ctx, fs, writes, clientForCurrentAgent, hostPath, cleanup } =
+      await makeSandbox(false);
+    try {
+      for await (const _chunk of dispatch(ctx, [message([fileBlock(NOTES)])])) {
+        // The downstream stream is empty; iteration drains the copy step.
+      }
+      // Not even attempted: a copy would start a sandbox for a session that
+      // has no tool to read it.
+      expect(clientForCurrentAgent).not.toHaveBeenCalled();
+      expect(writes).toHaveLength(0);
+      expect(fs.processPathFromHostPath(hostPath)).toBeUndefined();
     } finally {
       await cleanup();
     }
@@ -298,6 +322,7 @@ describe("SandboxFileSystem attachment mapping", () => {
       },
     });
     ctx.provide("agents", {
+      currentInitiator: () => undefined,
       requireInitiator: () => {
         throw new Error("no initiator");
       },

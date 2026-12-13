@@ -182,7 +182,7 @@ afterEach(() => {
 });
 
 describe("Config", () => {
-  it("defaults the excluded preset list to minimal", () => {
+  it("defaults the excluded preset list to minimal and chat", () => {
     expect(Config(undefined)).toEqual({
       excludedPresets: [...DEFAULT_EXCLUDED_PRESETS],
     });
