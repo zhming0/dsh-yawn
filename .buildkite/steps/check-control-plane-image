@@ -59,9 +59,9 @@ echo "container address bind ($address)"
 echo "+++ :mag: Checking the passcode login"
 docker run -d --name dsh-yawn-check-passcode -e DSH_YAWN_PASSCODE=correct-horse-battery dsh-yawn-control-plane:dev >/dev/null
 wait_for_listener dsh-yawn-check-passcode
-# dsh 0.2.2-rc.2 starts its listener before every row has registered its
-# routes, so the first request can still see 404. Retry until the passcode row
-# answers instead of racing the boot.
+# dsh starts its listener before every row has registered its routes, so the
+# first request can still see 404. Retry until the passcode row answers instead
+# of racing the boot.
 require_passcode() {
   for _ in $(seq 1 60); do
     if docker exec dsh-yawn-check-passcode node -e "$1"; then

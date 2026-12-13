@@ -54,14 +54,25 @@
 - id: ui-account-notifications
   disabled: true
 
-# dsh 0.2.2-rc.2 ships a second, global MCP fleet: `mcp-manager` mounts servers
+# dsh 0.2.3 ships a second, global MCP fleet: `mcp-manager` mounts servers
 # from its own Settings config and from plugins that register them. This
 # deployment already mounts one MCP fleet from its own store, with per-session
 # switches and OAuth renewal. Running both splits the server inventory, lets a
 # managed server bypass the session switches, and turns a shared server name
 # into a load failure for one side, so keep the stock row off until we decide
-# whether to converge on it.
+# whether to converge on it. dsh 0.2.3 also routes the experimental Connectors
+# tab and the official connector bundles through this manager; while it is off
+# those bundles may load but their servers never mount, so do not enable the
+# Connectors bundle on this deployment yet.
 - id: mcp-manager
+  disabled: true
+
+# The connector-account service waits for the stock MCP manager, so leaving it
+# mounted while the manager is off logs a failed entry on every boot. The
+# Connectors tab is an experimental bundle this deployment does not mount;
+# turn the account service off with the manager. Its client row stays mounted
+# (it is inert without accounts) so the Web shell's module table is unchanged.
+- id: mcp-account
   disabled: true
 
 # dsh's sandbox policy describes the host's own file sandbox: a per-session
@@ -85,6 +96,11 @@
 - id: ptc-runtime
   name: '@deepseek-ai/dsh-ptc-runtime-node'
   config:
+    # dsh 0.2.3 defaults to `persistent-in-memory`: one scoped REPL Node child
+    # per live agent, retaining top-level bindings across calls and turns. Keep
+    # the upstream default. The runner image's `process.js` serves both modes,
+    # and a hibernation kills the child and clears the variables; PTC state is
+    # best-effort and never saved, so wake starts from an empty REPL.
     launch:
       kind: node-script
       executable: node
@@ -96,6 +112,18 @@
 # sandbox-context row inserted below keeps the one still-true sentence, that
 # "this page" means the Web UI. Web-only, like directory-picker.
 - id: harness-dev-context
+  disabled: true
+
+# dsh 0.2.3's standard and PTC presets expose document_render/convert/recalculate
+# and activate them from the office skill. The Office kit runs on the control
+# plane, parses workspace files outside the sandbox, and writes conversions
+# under $DSH_HOME; a sandbox cannot copy those host paths back with shell.
+# Keep both the converter and its activating skill off. The preset tool rows
+# stay as they are and remain inactive without the skill.
+- id: office-kit
+  disabled: true
+
+- id: skill-office
   disabled: true
 
 # The Web right sidebar's Files and Preview tabs, and the deliverables cards
