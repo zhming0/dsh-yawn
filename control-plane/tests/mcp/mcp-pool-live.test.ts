@@ -13,27 +13,31 @@ import {
   WebStandardStreamableHTTPServerTransport,
 } from "@modelcontextprotocol/server";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import tools from "@deepseek-ai/dsh-tools";
+import { NativeToolRegistry } from "@deepseek-ai/dsh-tools/pipeline";
 
 import { McpPool } from "../../src/mcp/mcp-pool.js";
 import { McpServerStore } from "../../src/mcp/mcp-store.js";
-import type { ToolSchema } from "@deepseek-ai/dsh-llm";
 
 /**
  * End-to-end coverage with the real `@deepseek-ai/dsh-mcp-client`: a local
- * Streamable HTTP server, the real dynamic mount, and the real tools registry
- * shape. The unit tests cover the reconcile logic with a fake mount; this one
- * proves the seam between them actually connects and publishes tools.
+ * Streamable HTTP server, the real dynamic mount, and the real tool registry
+ * dsh runs. The unit tests cover the reconcile logic with a fake mount and a
+ * registry stand-in; this one proves the seam between them actually connects
+ * and publishes tools, so it fails when the registry API the pool reads moves.
  */
-function toolsPlugin(ctx: Context) {
-  const registered = new Map<string, unknown>();
-  ctx.provide("tools", {
-    register(definition: { name: string }) {
-      registered.set(definition.name, definition);
-      return () => void registered.delete(definition.name);
-    },
-    schemas: (): ToolSchema[] =>
-      [...registered.keys()].map((name) => ({ name }) as ToolSchema),
+async function toolsContext(): Promise<Context> {
+  const ctx = new Context();
+  // dsh-tools renders tool availability through the prompt service. This test
+  // never assembles a prompt, so the calls registration makes are all it needs.
+  ctx.provide("systemPrompt", {
+    tools: () => () => undefined,
+    section: () => () => undefined,
+    getSectionOrder: () => 0,
   });
+  await ctx.plugin(tools);
+  ctx.tools.setRoot(new NativeToolRegistry());
+  return ctx;
 }
 
 function toWebRequest(req: IncomingMessage, body: string): Request {
@@ -92,7 +96,13 @@ async function startMcpServer(): Promise<{
   }
   return {
     url: `http://127.0.0.1:${address.port}/mcp`,
-    close: () => new Promise<void>((resolve) => server.close(() => resolve())),
+    close: () =>
+      new Promise<void>((resolve) => {
+        // A failed assertion leaves the client connected and `close()` would
+        // then wait for it, hiding the failure behind the test timeout.
+        server.closeAllConnections();
+        server.close(() => resolve());
+      }),
   };
 }
 
@@ -123,8 +133,7 @@ describe("MCP pool against a real server", () => {
     directory = await mkdtemp(join(tmpdir(), "dsh-yawn-mcp-live-"));
     store = new McpServerStore({ path: join(directory, "mcp.json") });
     await store.initialize();
-    const ctx = new Context();
-    await ctx.plugin(toolsPlugin);
+    const ctx = await toolsContext();
     pool = new McpPool({ ctx, store, warn: () => {} });
   });
 

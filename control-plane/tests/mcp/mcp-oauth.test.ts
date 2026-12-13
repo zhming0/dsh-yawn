@@ -12,7 +12,6 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 
 import { Context } from "@deepseek-ai/cordis";
-import type { ToolSchema } from "@deepseek-ai/dsh-llm";
 import {
   McpServer,
   WebStandardStreamableHTTPServerTransport,
@@ -260,6 +259,7 @@ function port(server: Server): number {
   return address.port;
 }
 
+/** A tool registry stand-in shaped like the service the pool reads. */
 function toolsPlugin(ctx: Context) {
   const registered = new Map<string, unknown>();
   ctx.provide("tools", {
@@ -267,8 +267,7 @@ function toolsPlugin(ctx: Context) {
       registered.set(definition.name, definition);
       return () => void registered.delete(definition.name);
     },
-    schemas: (): ToolSchema[] =>
-      [...registered.keys()].map((name) => ({ name }) as ToolSchema),
+    getAll: () => [...registered.keys()].map((name) => ({ name })),
   });
 }
 

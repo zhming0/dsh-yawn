@@ -55,25 +55,25 @@ function tick(): Promise<void> {
 }
 
 /**
- * A tools registry the test drives directly. `schemas()` is the pool's only
+ * A tools registry the test drives directly. `getAll()` is the pool's only
  * view of what a mount published, so tests add and remove names to stand for
  * a client registering and unregistering its tools.
  */
 function registryContext(): {
   ctx: Context;
   tools: Set<string>;
-  schemaCalls: () => number;
+  registryReads: () => number;
 } {
   const tools = new Set<string>();
-  let schemaCalls = 0;
+  let registryReads = 0;
   const ctx = new Context();
   ctx.provide("tools", {
-    schemas: () => {
-      schemaCalls += 1;
+    getAll: () => {
+      registryReads += 1;
       return [...tools].map((name) => ({ name }));
     },
   });
-  return { ctx, tools, schemaCalls: () => schemaCalls };
+  return { ctx, tools, registryReads: () => registryReads };
 }
 
 describe("MCP pool", () => {
@@ -82,7 +82,7 @@ describe("MCP pool", () => {
   let pool: McpPool;
   let mounts: FakeMount[];
   let tools: Set<string>;
-  let schemaCalls: () => number;
+  let registryReads: () => number;
   let now: number;
 
   beforeEach(async () => {
@@ -97,7 +97,7 @@ describe("MCP pool", () => {
     mounts = recorder.mounts;
     const registry = registryContext();
     tools = registry.tools;
-    schemaCalls = registry.schemaCalls;
+    registryReads = registry.registryReads;
     pool = new McpPool({
       ctx: registry.ctx,
       store,
@@ -184,7 +184,7 @@ describe("MCP pool", () => {
     ]);
   });
 
-  it("projects the tool registry once for every server row", async () => {
+  it("reads the tool registry once for every server row", async () => {
     for (const serverName of ["alpha", "beta", "gamma"]) {
       await store.upsert({
         serverName,
@@ -200,10 +200,10 @@ describe("MCP pool", () => {
     tools.add("mcp__gamma__one");
     tools.add("mcp__gamma__two");
 
-    const before = schemaCalls();
+    const before = registryReads();
     const views = pool.views();
 
-    expect(schemaCalls() - before).toBe(1);
+    expect(registryReads() - before).toBe(1);
     expect(views.map((view) => view.toolCount)).toEqual([1, 1, 2]);
   });
 
