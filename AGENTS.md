@@ -11,16 +11,17 @@ The authoritative documentation is each npm package's own README, and those
 READMEs are unusually detailed and precise. Read them directly:
 
 ```sh
+dsh_version="$(node -p "require('./control-plane/image/dsh-cli/package.json').dependencies['@deepseek-ai/dsh']")"
 cd "$(mktemp -d)"
-npm pack @deepseek-ai/dsh-base@0.2.2-rc.2
+npm pack "@deepseek-ai/dsh-base@$dsh_version"
 tar xzf *.tgz
 # package/README.md is the spec. package/lib/*.js is the built source, which is
 # readable and worth grepping when a README leaves a detail open. A bundle also
 # carries package/cordis.patch.yml, the rows it contributes.
 ```
 
-This repository pins `0.2.2-rc.2`. Match it, because the surface moves between
-releases.
+The dsh version is pinned in `control-plane/image/dsh-cli/package.json`. Match
+it, because the surface moves between releases.
 
 ### The model
 
