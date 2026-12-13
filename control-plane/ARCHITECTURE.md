@@ -117,6 +117,13 @@ its first prompt. The model gives up nothing: dsh sends an
 uploaded image's bytes from the control plane's attachment store, and the
 copy exists only so file tools can read it later.
 
+A browser read of such a session (`clientForCurrentAgent`, behind the Files,
+Preview, and terminal tabs) refuses with a message naming the preset rather
+than "send a prompt", live turn or not, so no read provisions a sandbox the
+session is meant not to have. `SandboxStatus` reports `withoutSandbox` for it
+and no phase, so the Sandbox tab explains instead of promising a sandbox and
+a turn never shows "Starting sandbox…" while nothing is starting.
+
 A Fork is not a subagent. dsh records a fork's source in the same
 `parentSession` field, but a fork is a top-level session that owns a fresh
 working copy, so it never shares the source's sandbox: starting a fork wakes

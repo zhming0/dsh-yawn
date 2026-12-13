@@ -462,7 +462,10 @@ onto or off such a preset in the Web UI changes at its next prompt. Until a
 session has a sandbox, a browser-side file or command read is refused with
 "This session has no sandbox yet. Send a prompt to start one." instead of
 provisioning one, so a UI plugin cannot start a sandbox by inspecting the
-checkout. Once a record exists, a read
+checkout. For a session on a `noSandboxPresets` preset the same read says
+"This session runs without a sandbox: its preset has no file or shell tool.",
+the Sandbox tab says so instead of promising a sandbox, and a live turn shows
+no "Starting sandbox…" wait. Once a record exists, a read
 reuses a running sandbox or wakes a hibernated one. While the first prompt
 waits, the conversation shows "Starting sandbox…" until the record exists and
 "Running .agents/setup…" while the runner is not ready; both come from the

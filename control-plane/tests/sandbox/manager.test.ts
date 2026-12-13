@@ -630,6 +630,29 @@ describe("sandbox lifecycle", () => {
     expect(backend.provisions).toBe(0);
     expect(await manager.hasSandbox(agent)).toBe(false);
 
+    // A browser read says why instead of asking for a prompt, and a live
+    // turn no longer makes it provision one.
+    ctx.provide("agents", {
+      requireInitiator: () => agent,
+      get: () => agent,
+      list: () => [agent],
+    });
+    await expect(manager.clientForCurrentAgent()).rejects.toThrow(
+      "This session runs without a sandbox: its preset has no file or shell tool.",
+    );
+    ctx.emit(
+      "session/event",
+      { id: "session-one" } as unknown as Session,
+      {
+        type: "turn/start",
+        data: { turn: 1 },
+      } as unknown as SessionEvent,
+    );
+    await expect(manager.clientForCurrentAgent()).rejects.toThrow(
+      "runs without a sandbox",
+    );
+    expect(backend.provisions).toBe(0);
+
     // The Web UI moves the session to a preset that needs one; the next
     // prompt provisions, as a first prompt always did.
     preset = "standard";
