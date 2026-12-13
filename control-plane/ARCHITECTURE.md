@@ -99,6 +99,24 @@ sandboxes when an ancestor is disposed mid-run; a child whose parent cannot be
 resolved at all (absent or disposed ancestor) falls back to its own sandbox,
 and the fallback is logged as a warning.
 
+A preset that mounts no file or shell tool gets no sandbox at all. The stock
+`chat` preset is one. `SandboxManager.needsSandbox` reads an agent's live
+composition against the sandbox-manager row's `noSandboxPresets` (default
+`[chat]`) the way `mcp-tool-exclusion` reads its `excludedPresets`: through
+`composedPreset`, never the session header, so a preset the Web UI picks later
+is honoured at the next step. Three stock paths would otherwise start a
+sandbox for such a session, and each asks `needsSandbox` first: the
+`agent/pre-step` listener that provisions for the first prompt, the `fs` row's
+attachment copy before each request, and `workingDirectory.ensure`, which
+`dsh-working-directory-context` calls before every request and whose stock
+method reads through `fs`. A subagent is read the same way, through its own
+composition: it joins its parent's preset unless the delegation tool selected
+another, and one that needs a sandbox still uses its root session's. A session
+that runs no preset keeps the default, so a blank session still provisions at
+its first prompt. The model gives up nothing: dsh sends an
+uploaded image's bytes from the control plane's attachment store, and the
+copy exists only so file tools can read it later.
+
 A Fork is not a subagent. dsh records a fork's source in the same
 `parentSession` field, but a fork is a top-level session that owns a fresh
 working copy, so it never shares the source's sandbox: starting a fork wakes

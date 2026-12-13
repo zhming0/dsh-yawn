@@ -24,6 +24,8 @@ interface WorkspaceRegistryLike {
 interface ManagedInstructionDependencies {
   store: InstructionStore;
   stateDir: string;
+  /** Whether the agent's preset needs a sandbox; see SandboxManager.needsSandbox. */
+  needsSandbox(agent: Agent): boolean;
   ensureRunning(agent: Agent): Promise<unknown>;
   repositoryForAgent(agent: Agent): string | undefined;
   workspaceRegistry(): WorkspaceRegistryLike | undefined;
@@ -42,7 +44,11 @@ export class ManagedInstructions {
 
   install(): void {
     this.ctx.on("agent/pre-step", async ({ agent, messages, step }, next) => {
-      await this.dependencies.ensureRunning(agent);
+      // A preset without file or shell tools runs no sandbox, so its first
+      // prompt must not provision one. The instructions still apply.
+      if (this.dependencies.needsSandbox(agent)) {
+        await this.dependencies.ensureRunning(agent);
+      }
       const decision = await next();
       if (
         decision.kind === "reject" ||

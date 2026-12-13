@@ -131,6 +131,12 @@ interface WorkspaceRegistryLike {
   readonly archivedSessionIds: readonly string[];
 }
 
+/** The agentPresets fields this module reads; dsh owns the service surface. */
+interface AgentPresetsLike {
+  /** The preset a live agent runs, or undefined when it runs none. */
+  composedPreset(ctx: Context): string | undefined;
+}
+
 declare module "@deepseek-ai/cordis" {
   interface Context {
     sandboxManager: SandboxManager;
@@ -391,6 +397,7 @@ export class SandboxManager extends TypertRemoteService {
         new InstructionStore(join(this.config.stateDir, "instructions.json")),
       stateDir: this.config.stateDir,
       ensureRunning: (agent) => this.ensureRunning(agent),
+      needsSandbox: (agent) => this.needsSandbox(agent),
       // The Scratch Workspace is no scope: global instructions only.
       repositoryForAgent: (agent) => {
         const record = this.engine.record(this.rootSessionId(agent));
@@ -1295,6 +1302,27 @@ export class SandboxManager extends TypertRemoteService {
   async hasSandbox(agent: Agent): Promise<boolean> {
     await this.ready;
     return this.engine.record(this.rootSessionId(agent)) !== undefined;
+  }
+
+  /**
+   * Whether the agent's preset gives it work that needs a sandbox. The
+   * presets in `noSandboxPresets` mount no file or shell tool, so their
+   * sessions never provision one: the first prompt's pre-step and the
+   * attachment copy both ask this first. It is read live at each step,
+   * because the Web UI can move a session onto another preset; the next
+   * prompt then provisions. A subagent is read the same way, through its own
+   * composition: it joins its parent's preset unless the delegation tool
+   * selected another, and one that needs a sandbox still uses its root
+   * session's. A session that runs no preset keeps the default.
+   */
+  needsSandbox(agent: Agent): boolean {
+    const presets = this.ctx.get("agentPresets") as
+      | AgentPresetsLike
+      | undefined;
+    const preset = presets?.composedPreset(agent.ctx);
+    return (
+      preset === undefined || !this.config.noSandboxPresets.includes(preset)
+    );
   }
 
   /**

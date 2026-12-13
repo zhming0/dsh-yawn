@@ -92,6 +92,16 @@ likely to mislead you.
   work against a remote filesystem; this repository's sandbox subprocess seam
   translates the workdir, session-frame argv paths, and host-only executables
   so the stock row runs inside the sandbox.
+- The stock `chat` preset (since dsh 0.3) mounts no file or shell tool, but
+  two stock paths still reach `fs` for it: `dsh-working-directory-context`
+  calls `workingDirectory.ensure` before every request and the stock method
+  reads through `fs`, and request assembly asks `fs` to map each attachment's
+  host path. Neither is what shows the model an image: dsh sends the bytes
+  from the control plane's attachment store and renders them in the chat
+  through `session.attachment`, never through `fs` or `/api/file`. The sandbox
+  copy exists only so file tools can read the attachment later. How this
+  repository keeps such sessions off a sandbox is in
+  control-plane/ARCHITECTURE.md.
 - On the Web surface, tool rows are mounted by agent presets, and a preset
   row's `name:` is the module that loads. Since dsh 0.1.7 presets are ordinary
   patch rows (`preset-standard` and friends, shipped as

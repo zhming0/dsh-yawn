@@ -72,7 +72,13 @@ async function drive() {
   await (service as unknown as { [Service.init](): Promise<void> })[
     Service.init
   ]();
-  const undo = useSandboxFrame(service, agents, () => SANDBOX_ROOT);
+  let needsSandbox = true;
+  const undo = useSandboxFrame(
+    service,
+    agents,
+    () => SANDBOX_ROOT,
+    () => needsSandbox,
+  );
 
   const session: FakeSession = {
     header: { cwd: HOST_ANCHOR },
@@ -87,7 +93,18 @@ async function drive() {
     ctx: { fiber: { assertActive: () => {} } },
     inject: (message: unknown) => notices.push(message),
   } as unknown as Agent;
-  return { agents, service, undo, agent, session, initiators, notices };
+  return {
+    agents,
+    service,
+    undo,
+    agent,
+    session,
+    initiators,
+    notices,
+    withoutSandbox: () => {
+      needsSandbox = false;
+    },
+  };
 }
 
 describe("working directory in sandbox paths", () => {
@@ -112,6 +129,20 @@ describe("working directory in sandbox paths", () => {
     const { service, agent, session, initiators } = await drive();
 
     await expect(service.ensure(agent)).resolves.toBe(SANDBOX_ROOT);
+    expect(initiators).toEqual([]);
+    expect(session.events).toEqual([]);
+  });
+
+  it("answers inside a turn without reaching the sandbox for a preset that needs none", async () => {
+    const { agents, service, agent, session, initiators, withoutSandbox } =
+      await drive();
+    withoutSandbox();
+
+    // dsh validates the directory before every request; for a session with
+    // no file tools that read must not start a sandbox.
+    const cwd = await agents.withInitiator(agent, () => service.ensure(agent));
+
+    expect(cwd).toBe(SANDBOX_ROOT);
     expect(initiators).toEqual([]);
     expect(session.events).toEqual([]);
   });

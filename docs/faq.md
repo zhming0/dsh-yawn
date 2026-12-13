@@ -54,7 +54,9 @@ follow-up <- wake with the same /workspace <- hibernate after idle
 ```
 
 The first prompt claims a sandbox, clones the repository into
-`/workspace/repository`, and runs the repository's `.agents/setup` hook. After
+`/workspace/repository`, and runs the repository's `.agents/setup` hook. (A
+session on the `chat` preset never claims one: it has no file or shell tool,
+so it runs on the control plane alone.) After
 ten idle minutes the sandbox hibernates: compute stops and `/workspace`
 survives. Docker restarts the container it stopped, so its whole filesystem is
 still there and setup does not run again. Kubernetes rebuilds the pod around
