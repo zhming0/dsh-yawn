@@ -209,8 +209,6 @@ const testResultSchema: TypertSchema<McpTestResult> = {
     if (
       typeof record.ok !== "boolean" ||
       typeof record.toolCount !== "number" ||
-      !Array.isArray(record.tools) ||
-      record.tools.some((name: unknown) => typeof name !== "string") ||
       (record.error !== undefined && typeof record.error !== "string")
     ) {
       throw new TypeError("expected an MCP test result");
