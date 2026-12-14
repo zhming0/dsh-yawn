@@ -425,9 +425,9 @@ export class McpToolExclusion {
     }
     this.reconciling = true;
     try {
-      // Project the registry once for the whole pass. `schemas()` deep-clones
-      // every tool definition, so computing it per agent made each new session
-      // and each MCP toggle cost (live agents x tool schemas).
+      // Project the registry once for the whole pass. Each read resolves every
+      // registration in the scope chain, so computing it per agent made each
+      // new session and each MCP toggle cost (live agents x registered tools).
       let projected: readonly string[] | undefined;
       const toolNames = () => (projected ??= this.options.toolNames());
       do {

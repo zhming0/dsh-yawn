@@ -1,5 +1,6 @@
 import type { Context } from "@deepseek-ai/cordis";
 import * as mcpClient from "@deepseek-ai/dsh-mcp-client";
+import type { ToolsService } from "@deepseek-ai/dsh-tools";
 
 import type { McpServerView, McpTestResult } from "./mcp-remote.js";
 import type { McpServerEntry, McpServerStore } from "./mcp-store.js";
@@ -133,10 +134,10 @@ export class McpPool {
   /** Browser-facing status for every stored server, sorted by name. */
   views(): McpServerView[] {
     const entries = this.store.list();
-    // One schema projection shared by every row: each call deep-clones all
-    // registered tool schemas, so asking per server multiplies that cost by
-    // the number of connected servers, and this runs on every New Session.
-    // No mount means no counts to project, which is the common case.
+    // One registry read shared by every row: each call resolves every
+    // registration in the scope chain, so asking per server multiplies that
+    // cost by the number of connected servers, and this runs on every New
+    // Session. No mount means no counts to project, which is the common case.
     const names = entries.some((entry) => this.mounts.has(entry.serverName))
       ? this.toolNames()
       : [];
@@ -375,14 +376,12 @@ export class McpPool {
 
   /** Every registered tool name, when the registry is reachable. */
   private toolNames(): string[] {
-    const tools = this.ctx.get("tools") as
-      | { schemas(): Array<{ name: string }> }
-      | undefined;
+    const tools: ToolsService | undefined = this.ctx.get("tools");
     if (tools === undefined) {
       return [];
     }
     try {
-      return tools.schemas().map((schema) => schema.name);
+      return tools.getAll().map((tool) => tool.name);
     } catch {
       return [];
     }

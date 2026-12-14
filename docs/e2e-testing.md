@@ -220,6 +220,14 @@ example `standard` and `large`, both with `image: dsh-yawn-runner:dev`.
    sandbox answers.
 5. Confirm the chip is now disabled and keeps showing the picked profile.
 
+### MCP servers
+
+For changes to the MCP pool, the per-session switches, or `mcp-tool-exclusion`. Run a Streamable HTTP MCP server that needs no authentication on `http://127.0.0.1:<port>/mcp` and exposes one or two tools; the control plane runs on the host, so it reaches loopback.
+
+1. Open **Settings → MCP**, add the server with **None** authentication, and press **Test connection**. It must report the server's tool count. Save it: the row must show that count, and the New Session row's MCP menu must list the server with it. A healthy server whose row says "no tools are registered" means the pool cannot read the tool registry.
+2. Start a session and ask the model to call one of the server's tools. The call must appear in the conversation with the server's result, and the server's own log must show it.
+3. Turn the server off in the session's **MCP** tab and ask again. The tool must fail as unknown, and the server must see no call.
+
 ### PTC mode
 
 For changes to the PTC channel, the `ptc-runtime` row, or the bootstrap the
