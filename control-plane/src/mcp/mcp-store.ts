@@ -135,7 +135,9 @@ export class McpServerStore {
 
   /** Pick up edits made outside the running host before the next reconcile. */
   async refresh(): Promise<void> {
-    await this.writeChain;
+    // A failed write reports only to its caller; a later refresh must still
+    // read the file instead of inheriting the rejected chain.
+    await this.writeChain.catch(() => undefined);
     try {
       this.state = parseMcpFile(
         JSON.parse(await readFile(this.options.path, "utf8")),
