@@ -2,13 +2,19 @@ import { mkdtemp, rm, stat } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
+import { Context } from "@deepseek-ai/cordis";
+import { agentEvents, type Agent } from "@deepseek-ai/dsh-agent";
+import { createUserMessage } from "@deepseek-ai/dsh-llm";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
 import {
   InstructionStore,
   MAX_INSTRUCTIONS_BYTES,
 } from "../../src/instructions/instruction-store.js";
-import { testing } from "../../src/instructions/managed-instructions.js";
+import {
+  ManagedInstructions,
+  testing,
+} from "../../src/instructions/managed-instructions.js";
 
 describe("UI-managed AGENTS.md instructions", () => {
   let directory: string;
@@ -68,5 +74,51 @@ describe("UI-managed AGENTS.md instructions", () => {
     expect(rendered).toContain("{{template}}");
     expect(rendered).toContain("<\\/system-reminder>");
     expect(rendered.match(/<\/system-reminder>/g)).toHaveLength(1);
+  });
+
+  it("preserves startsRequestSeries when inserting the managed baseline", async () => {
+    const store = new InstructionStore(join(directory, "instructions.json"));
+    await store.initialize();
+    await store.setGlobal("Use concise answers.");
+    const ctx = new Context();
+    const managed = new ManagedInstructions(ctx, {
+      store,
+      stateDir: directory,
+      needsSandbox: () => false,
+      ensureRunning: async () => undefined,
+      repositoryForAgent: () => undefined,
+      workspaceRegistry: () => undefined,
+    });
+    managed.install();
+    const agent = {
+      id: "session-one",
+      session: { header: {}, events: [], surface: { nodes: [] } },
+    } as unknown as Agent;
+    const prompt = createUserMessage({
+      content: [{ type: "text", text: "Hello." }],
+      source: { kind: "user" },
+    });
+    const decision = await agentEvents(ctx, agent).waterfall(
+      "agent/pre-step",
+      {
+        messages: [prompt],
+        turn: 1,
+        step: 1,
+        signal: new AbortController().signal,
+        modelSelection: { provider: "test", model: "test" },
+      },
+      () =>
+        Promise.resolve({
+          kind: "enter" as const,
+          messages: [prompt],
+          startsRequestSeries: true as const,
+        }),
+    );
+    expect(decision.kind).toBe("enter");
+    if (decision.kind !== "enter") {
+      throw new Error("expected the pre-step to enter");
+    }
+    expect(decision.startsRequestSeries).toBe(true);
+    expect(decision.messages).toHaveLength(2);
   });
 });

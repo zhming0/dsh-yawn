@@ -69,7 +69,7 @@ export class ManagedInstructions {
         messages.includes(message),
       );
       return {
-        kind: "enter" as const,
+        ...decision,
         messages: decision.messages.toSpliced(
           lastClaimedIndex + 1,
           0,
