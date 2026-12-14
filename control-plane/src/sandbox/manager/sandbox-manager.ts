@@ -352,10 +352,7 @@ export class SandboxManager extends TypertRemoteService {
       profiles: () => this.runtime.profiles,
       runnerFor: (sessionId) => attachment.clientFor(sessionId),
       turnLive: (sessionId) => this.idle.isTurnLive(sessionId),
-      withoutSandbox: (sessionId) => {
-        const agent = this.agentLookup(sessionId);
-        return agent !== undefined && !this.needsSandbox(agent);
-      },
+      withoutSandbox: (sessionId) => this.withoutSandbox(sessionId),
       ...(previewDomain === undefined
         ? {}
         : {
@@ -969,10 +966,19 @@ export class SandboxManager extends TypertRemoteService {
     return this.instructions.setWorkspace(repositoryUrl, content);
   }
 
-  /** Profile choices for the composer chip; `locked` once a sandbox exists. */
+  /**
+   * Profile choices for the composer chip; `locked` once a sandbox exists,
+   * `withoutSandbox` when the session's live preset never gets one, and the
+   * list of such presets, so the chip hides instead of offering a choice that
+   * cannot matter.
+   */
   async getSessionProfile(sessionId: string): Promise<SessionProfileView> {
     await this.ready;
-    return this.profileChoice.view(sessionId);
+    return {
+      ...this.profileChoice.view(sessionId),
+      withoutSandbox: this.withoutSandbox(sessionId),
+      noSandboxPresets: [...this.config.noSandboxPresets],
+    };
   }
 
   /**
@@ -990,7 +996,10 @@ export class SandboxManager extends TypertRemoteService {
     profile: string,
   ): Promise<SessionProfileView> {
     await this.ready;
-    return this.profileChoice.set(sessionId, profile);
+    return {
+      ...(await this.profileChoice.set(sessionId, profile)),
+      withoutSandbox: this.withoutSandbox(sessionId),
+    };
   }
 
   /** MCP server choices for this session, and whether its preset overrides them. */
@@ -1338,6 +1347,16 @@ export class SandboxManager extends TypertRemoteService {
     return (
       preset === undefined || !this.config.noSandboxPresets.includes(preset)
     );
+  }
+
+  /**
+   * Whether the session's live agent runs a preset that needs no sandbox. A
+   * session without a live agent cannot be asked, so it reads as false and the
+   * browser views keep their usual behaviour until it wakes.
+   */
+  private withoutSandbox(sessionId: string): boolean {
+    const agent = this.agentLookup(sessionId);
+    return agent !== undefined && !this.needsSandbox(agent);
   }
 
   /**
