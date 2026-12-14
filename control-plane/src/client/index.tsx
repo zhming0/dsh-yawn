@@ -165,7 +165,7 @@ export async function apply(ctx: Context) {
           {
             name: "settings.section",
             id: "dsh-yawn.git-credentials",
-            order: 33,
+            order: 32,
             label: "Git credentials",
             inject: injectedSecrets,
           },
@@ -175,7 +175,7 @@ export async function apply(ctx: Context) {
           {
             name: "settings.section",
             id: "dsh-yawn.mcp",
-            order: 35,
+            order: 34,
             label: "MCP",
             inject: injectedMcp,
           },
@@ -351,7 +351,7 @@ export async function apply(ctx: Context) {
             {
               name: "settings.section",
               id: "dsh-yawn.sandboxes",
-              order: 32,
+              order: 33,
               label: "Sandboxes",
               inject: () => ({
                 updateSettings: async (
@@ -419,7 +419,7 @@ export async function apply(ctx: Context) {
         {
           name: "settings.section",
           id: "dsh-yawn.notifications",
-          order: 34,
+          order: 35,
           label: "Notifications",
         },
         NotificationsSettings,
