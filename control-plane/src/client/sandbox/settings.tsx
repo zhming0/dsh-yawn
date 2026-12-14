@@ -409,8 +409,8 @@ export function SandboxesSettings({
                 color: "var(--dsw-alias-label-secondary)",
               }}
             >
-              No sandbox profiles yet. Add one below, or the first message of a
-              session cannot start a sandbox.
+              No sandbox profiles yet. Add one above so a session&apos;s first
+              message can start a sandbox.
             </p>
           ) : (
             <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>

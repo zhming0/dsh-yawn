@@ -302,6 +302,7 @@ export function isPositiveWholeNumber(text: string): boolean {
 export const labelStyle: CSSProperties = {
   display: "block",
   margin: "12px 0 6px",
+  fontSize: 13,
   fontWeight: 500,
 };
 
