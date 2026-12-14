@@ -17,6 +17,7 @@ import {
   type GitHostCredential,
 } from "../../credentials/git-hosts.js";
 import type { SecretSettingsView } from "../../credentials/secrets-remote.js";
+import { describeError } from "../shared/errors.js";
 import {
   actionsStyle,
   addButtonStyle,
@@ -72,7 +73,7 @@ export function GitCredentialsSettings({
   const [error, setError] = useState<string>();
 
   useEffect(() => {
-    getSecrets().then(setSettings, (reason) => setError(describe(reason)));
+    getSecrets().then(setSettings, (reason) => setError(describeError(reason)));
   }, [getSecrets]);
 
   /** Run one write; the caller decides where a failure shows. */
@@ -91,7 +92,7 @@ export function GitCredentialsSettings({
       await run(() => deleteGitHost(host));
       setConfirming(undefined);
     } catch (reason) {
-      setError(describe(reason));
+      setError(describeError(reason));
     }
   };
 
@@ -297,7 +298,7 @@ function GitHostDialog({
       });
       onClose();
     } catch (reason) {
-      setError(describe(reason));
+      setError(describeError(reason));
     }
   };
 
@@ -417,8 +418,4 @@ function allSecretNames(settings: SecretSettingsView): string[] {
       ...settings.workspaces.flatMap((workspace) => workspace.names),
     ]),
   ].sort();
-}
-
-function describe(reason: unknown): string {
-  return reason instanceof Error ? reason.message : String(reason);
 }

@@ -1,5 +1,3 @@
-import type { Session } from "@deepseek-ai/dsh-session";
-
 /** What the idle controller needs from the lifecycle. */
 export interface IdleScheduleHooks {
   /**
@@ -50,9 +48,7 @@ export class IdleSchedule {
   }
 
   /** Arm, or re-arm at the current activity level, the session's countdown. */
-  schedule(session: Session | string): void {
-    const sessionId =
-      typeof session === "string" ? session : String(session.id);
+  schedule(sessionId: string): void {
     this.cancel(sessionId);
     const activity = this.activity.get(sessionId) ?? 0;
     const timer = setTimeout(
@@ -79,9 +75,7 @@ export class IdleSchedule {
   }
 
   /** A turn closed: endTurn re-arms, so the session suspends once idle. */
-  endTurn(session: Session | string): void {
-    const sessionId =
-      typeof session === "string" ? session : String(session.id);
+  endTurn(sessionId: string): void {
     const remaining = (this.liveTurns.get(sessionId) ?? 0) - 1;
     if (remaining <= 0) {
       this.liveTurns.delete(sessionId);

@@ -24,6 +24,9 @@ describe("docker backend", () => {
     expect(dockerTesting.sandboxName("session one")).toMatch(
       /^dsh-[a-f0-9]{16}$/,
     );
+    expect(dockerTesting.sandboxName("session one")).toBe(
+      dockerTesting.sandboxName("session one"),
+    );
     expect(
       dockerTesting.parseInspect(
         JSON.stringify([
@@ -49,7 +52,10 @@ describe("docker backend", () => {
       `#!/usr/bin/env node
 import { appendFileSync } from "node:fs";
 const args = process.argv.slice(2);
-appendFileSync(${JSON.stringify(commandLog)}, JSON.stringify(args) + "\\n");
+appendFileSync(${JSON.stringify(commandLog)}, JSON.stringify({
+  args,
+  registrationToken: process.env.DSH_YAWN_REGISTRATION_TOKEN,
+}) + "\\n");
 if (args[0] === "run") process.exit(1);
 if (args[0] === "inspect") process.stdout.write(JSON.stringify([{
   Id: "existing-container",
@@ -81,23 +87,30 @@ if (args[0] === "inspect") process.stdout.write(JSON.stringify([{
     const commands = (await readFile(commandLog, "utf8"))
       .trim()
       .split("\n")
-      .map((line) => JSON.parse(line) as string[]);
-    expect(commands.map(([command]) => command)).toEqual([
+      .map(
+        (line) =>
+          JSON.parse(line) as { args: string[]; registrationToken?: string },
+      );
+    expect(commands.map(({ args }) => args[0])).toEqual([
       "run",
       "inspect",
       "start",
     ]);
-    expect(commands[0]?.slice(0, 4)).toEqual([
+    expect(commands[0]?.args.slice(0, 4)).toEqual([
       "run",
       "--detach",
       "--user",
       "1000:1000",
     ]);
-    expect(commands[0]).toContain(
+    expect(commands[0]?.args).toContain(
       "DSH_YAWN_CONTROL_PLANE_URL=ws://host.docker.internal:8081/tunnel",
     );
-    expect(commands[0]).toContain("DSH_YAWN_REGISTRATION_TOKEN=token-value");
-    expect(commands[0]?.at(-1)).toBe("runner:large");
-    expect(commands[2]).toEqual(["start", "existing-container"]);
+    // The token reaches the container through the environment of the command
+    // that runs docker, so no argument carries its value.
+    expect(commands[0]?.args).toContain("DSH_YAWN_REGISTRATION_TOKEN");
+    expect(commands[0]?.args.join(" ")).not.toContain("token-value");
+    expect(commands[0]?.registrationToken).toBe("token-value");
+    expect(commands[0]?.args.at(-1)).toBe("runner:large");
+    expect(commands[2]?.args).toEqual(["start", "existing-container"]);
   });
 });

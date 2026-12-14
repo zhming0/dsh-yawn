@@ -328,8 +328,6 @@
     # inside dsh.
     - id: session-tools
       name: '@zhming0/dsh-yawn/session-tools'
-      config:
-        excludedPresets: [minimal]
 
     # Snapshots a plugin package authored in the session workspace into
     # `$DSH_HOME/creator-plugins` (an immutable source directory plus a

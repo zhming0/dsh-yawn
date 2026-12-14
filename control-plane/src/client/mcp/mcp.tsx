@@ -18,6 +18,7 @@ import type {
   McpTestResult,
 } from "../../mcp/mcp-remote.js";
 import type { McpServerEntry } from "../../mcp/mcp-store.js";
+import { describeError } from "../shared/errors.js";
 import {
   addButtonStyle,
   cardStyle,
@@ -91,7 +92,13 @@ export function McpSettings({
   const [error, setError] = useState<string>();
 
   useEffect(() => {
-    listMcpServers().then(setServers, (reason) => setError(describe(reason)));
+    listMcpServers().then(
+      (next) => {
+        setServers(next);
+        setError(undefined);
+      },
+      (reason) => setError(describeError(reason)),
+    );
   }, [listMcpServers]);
 
   // A mount settles asynchronously, so a server that is still starting is
@@ -103,7 +110,13 @@ export function McpSettings({
       return;
     }
     const timer = setInterval(() => {
-      listMcpServers().then(setServers, (reason) => setError(describe(reason)));
+      listMcpServers().then(
+        (next) => {
+          setServers(next);
+          setError(undefined);
+        },
+        (reason) => setError(describeError(reason)),
+      );
     }, 1_500);
     return () => clearInterval(timer);
   }, [starting, listMcpServers]);
@@ -124,6 +137,7 @@ export function McpSettings({
       listMcpServers().then(
         (next) => {
           setServers(next);
+          setError(undefined);
           const server = next.find(
             (candidate) => candidate.serverName === signIn.serverName,
           );
@@ -136,7 +150,7 @@ export function McpSettings({
             );
           }
         },
-        (reason) => setError(describe(reason)),
+        (reason) => setError(describeError(reason)),
       );
     }, 1_500);
     return () => clearInterval(timer);
@@ -161,7 +175,7 @@ export function McpSettings({
       await run(action);
       return true;
     } catch (reason) {
-      setError(describe(reason));
+      setError(describeError(reason));
       return false;
     }
   };
@@ -211,7 +225,7 @@ export function McpSettings({
       });
     } catch (reason) {
       tab.close();
-      setError(describe(reason));
+      setError(describeError(reason));
     }
   };
 
@@ -548,7 +562,7 @@ function ServerDialog({
       await onSave(entry);
       onClose();
     } catch (reason) {
-      setError(describe(reason));
+      setError(describeError(reason));
     }
   };
 
@@ -562,7 +576,7 @@ function ServerDialog({
     try {
       setTestResult(await onTest(entry));
     } catch (reason) {
-      setError(describe(reason));
+      setError(describeError(reason));
     } finally {
       setTesting(false);
     }
@@ -679,7 +693,7 @@ function ServerDialog({
         <div style={{ marginTop: 4 }}>
           <Checkbox
             checked={offByDefault}
-            onChange={setOffByDefault}
+            onChange={(next) => change(() => setOffByDefault(next))}
             label="Start new sessions with this server off"
             disabled={busy}
           />
@@ -805,10 +819,6 @@ function toolCountText(count: number): string {
   return `${count} tool${count === 1 ? "" : "s"}`;
 }
 
-function describe(reason: unknown): string {
-  return reason instanceof Error ? reason.message : String(reason);
-}
-
 // Cards follow the stock Agent presets grid: two columns when they fit.
 const gridStyle: CSSProperties = {
   ...listStyle,
@@ -827,9 +837,11 @@ const cardBodyStyle: CSSProperties = {
 };
 
 const cardNameStyle: CSSProperties = {
-  ...monoStyle,
   margin: 0,
-  fontFamily: "inherit",
+  minWidth: 0,
+  overflow: "hidden",
+  textOverflow: "ellipsis",
+  whiteSpace: "nowrap",
   fontSize: 15,
   fontWeight: 600,
   lineHeight: 1.4,

@@ -63,6 +63,7 @@ type Service struct {
 	mu          sync.RWMutex
 	secrets     map[string]string
 	credentials map[string]Credential
+	workspace   string
 	locksMu     sync.Mutex
 	locks       map[string]*sync.Mutex
 }
@@ -310,7 +311,7 @@ func (s *Service) ResolveExecutable(_ context.Context, request *connect.Request[
 		if err != nil {
 			return nil, cerr(connect.CodeInvalidArgument, err)
 		}
-		if info, err := os.Stat(path); err != nil || info.Mode()&0111 == 0 {
+		if info, err := os.Stat(path); err != nil || info.IsDir() || info.Mode()&0111 == 0 {
 			return nil, cerr(connect.CodeNotFound, errors.New("executable not found"))
 		}
 		return connect.NewResponse(&v1.ResolveExecutableResponse{Path: path}), nil
@@ -546,7 +547,6 @@ func (s *Service) List(_ context.Context, request *connect.Request[v1.ListReques
 	if err != nil {
 		return nil, cerr(connect.CodeNotFound, err)
 	}
-	sort.Slice(entries, func(i, j int) bool { return entries[i].Name() < entries[j].Name() })
 	response := &v1.ListResponse{}
 	for _, entry := range entries {
 		path := filepath.Join(request.Msg.Path, entry.Name())

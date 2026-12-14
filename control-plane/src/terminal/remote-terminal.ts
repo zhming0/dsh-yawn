@@ -123,8 +123,8 @@ class RemoteTerminal implements SubprocessTerminalHandle {
 
   constructor(
     client: RunnerClient,
-    private readonly spec: SubprocessTerminalSpawnSpec,
-    private readonly frame: PathFrames,
+    spec: SubprocessTerminalSpawnSpec,
+    frame: PathFrames,
     allocation: AbortSignal,
   ) {
     // A terminal that fails before its owner subscribes still has to reject

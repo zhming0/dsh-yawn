@@ -84,7 +84,6 @@ func (s *Service) HttpProxy(ctx context.Context, stream *connect.BidiStream[v1.H
 	if err != nil {
 		return cerr(connect.CodeInvalidArgument, err)
 	}
-	request.ContentLength = int64(len(body))
 	for _, header := range head.GetHeaders() {
 		name := http.CanonicalHeaderKey(header.GetName())
 		if skipProxyHeader(name) {
@@ -135,8 +134,8 @@ func (s *Service) HttpProxy(ctx context.Context, stream *connect.BidiStream[v1.H
 	return nil
 }
 
-// receiveProxyHead reads messages until the head arrives; anything else first
-// is a protocol violation, not a request to interpret.
+// receiveProxyHead reads messages until the head arrives. A message before
+// the head is skipped, not interpreted.
 func receiveProxyHead(stream *connect.BidiStream[v1.HttpProxyRequest, v1.HttpProxyResponse]) (*v1.HttpProxyRequestHead, error) {
 	for {
 		message, err := stream.Receive()

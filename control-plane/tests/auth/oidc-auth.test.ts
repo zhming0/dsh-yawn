@@ -12,7 +12,7 @@ const CALLBACK_PATH = new URL(REDIRECT).pathname;
 function library(
   email = "alice@example.com",
   emailVerified: unknown = true,
-  onGrant?: () => void,
+  onGrant?: (configuration: unknown, current: URL, checks: unknown) => void,
 ): OidcLibrary {
   return {
     randomPKCECodeVerifier: () => "verifier",
@@ -31,8 +31,12 @@ function library(
       }
       return url;
     },
-    authorizationCodeGrant: async () => {
-      onGrant?.();
+    authorizationCodeGrant: async (
+      configuration: unknown,
+      current: URL,
+      checks: unknown,
+    ) => {
+      onGrant?.(configuration, current, checks);
       return {
         claims: () => ({ email, email_verified: emailVerified }),
       } as never;
@@ -120,6 +124,36 @@ describe("OIDC auth", () => {
     }
   });
 
+  it("exchanges the code with the verifier, state, and nonce stored at login", async () => {
+    const grants: unknown[] = [];
+    const mounted = await start({
+      library: library(
+        "alice@example.com",
+        true,
+        (_configuration, _current, checks) => {
+          grants.push(checks);
+        },
+      ),
+    });
+    try {
+      await mounted.dispatch(
+        LOGIN_PATH,
+        request({ url: LOGIN_PATH, host: "dsh.example" }),
+      );
+      const out = await callback(mounted);
+      expect(out.reply.status).toBe(303);
+      expect(grants).toEqual([
+        {
+          pkceCodeVerifier: "verifier",
+          expectedState: "state",
+          expectedNonce: "nonce",
+        },
+      ]);
+    } finally {
+      await mounted.dispose();
+    }
+  });
+
   it("refuses an email outside the allowlist", async () => {
     const mounted = await start({ library: library("bob@example.com") });
     try {
@@ -192,7 +226,12 @@ describe("OIDC auth", () => {
   });
 
   it("refuses a callback with an unknown state", async () => {
-    const mounted = await start();
+    let grants = 0;
+    const mounted = await start({
+      library: library("alice@example.com", true, () => {
+        grants += 1;
+      }),
+    });
     try {
       const out = await callback(
         mounted,
@@ -200,6 +239,7 @@ describe("OIDC auth", () => {
       );
       expect(out.reply.status).toBe(401);
       expect(out.reply.headers["set-cookie"]).toBeUndefined();
+      expect(grants).toBe(0);
     } finally {
       await mounted.dispose();
     }

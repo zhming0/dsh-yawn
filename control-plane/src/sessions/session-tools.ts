@@ -5,8 +5,8 @@
  * lives inside the parent's turn. These tools act on ordinary top-level
  * sessions instead: each one has its own sandbox, appears in the Web UI, and
  * survives the turn that created it. A session can list workspaces and
- * sessions, create a child session, send it a message, wait for it to become
- * idle, and cancel its active turn. The child reports a result back with
+ * sandbox profiles, create a child session, send it a message, wait for it to
+ * become idle, and interrupt its active turn. The child reports a result back with
  * `message_session`; these tools deliberately never return another session's
  * transcript, because that would merge untrusted context into the caller.
  *

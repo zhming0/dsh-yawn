@@ -25,7 +25,12 @@ import type { ContentBlock } from "@deepseek-ai/dsh-llm";
 import type { RunnerClient } from "../core/runner-client.js";
 import { isInsideSandboxWorkspace } from "./sandbox-path.js";
 
-/** Attachment copies live beside the repository checkout, never inside it. */
+/**
+ * Attachment copies live inside the repository checkout, as ordinary untracked
+ * files to Git. That is deliberate: a checkpoint commits the working tree, so
+ * a copy comes back with the session's work on a backend that rebuilds the
+ * machine.
+ */
 export const ATTACHMENT_COPY_DIRECTORY = ".dsh-attachments";
 
 /**

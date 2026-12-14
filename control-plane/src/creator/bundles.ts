@@ -131,7 +131,6 @@ export interface InstallFromSandboxOptions {
   readonly profile: ProfileContextLike;
   readonly agents: InitiatorAgents;
   readonly install: (path: string) => Promise<unknown>;
-  readonly signal?: AbortSignal;
 }
 
 interface StagedTarget {
@@ -140,12 +139,6 @@ interface StagedTarget {
   readonly warning?: string;
   readonly pluginDirectory: string;
   readonly hash: string;
-}
-
-function callOptions(
-  signal: AbortSignal | undefined,
-): { signal?: AbortSignal } | undefined {
-  return signal === undefined ? undefined : { signal };
 }
 
 /** The absolute path a spec names, after the local-path prefixes pnpm accepts. */
@@ -176,17 +169,12 @@ function sandboxPath(spec: string, workspace: string): string | undefined {
 async function snapshot(
   client: RunnerClient,
   root: string,
-  signal: AbortSignal | undefined,
 ): Promise<PackageSnapshot> {
-  const options = callOptions(signal);
-  const tree = await client.tree(
-    {
-      path: root,
-      excludedDirectories: [...EXCLUDED_DIRECTORIES],
-      maxEntries: BigInt(MAX_ENTRIES),
-    },
-    options,
-  );
+  const tree = await client.tree({
+    path: root,
+    excludedDirectories: [...EXCLUDED_DIRECTORIES],
+    maxEntries: BigInt(MAX_ENTRIES),
+  });
   if (tree.truncated) {
     throw new Error(
       `the plugin package has more than ${MAX_ENTRIES} entries; keep the package small`,
@@ -208,13 +196,10 @@ async function snapshot(
     }
     let content: Uint8Array;
     try {
-      const response = await client.readFile(
-        {
-          path: posix.join(root, relative),
-          maxBytes: BigInt(MAX_FILE_BYTES),
-        },
-        options,
-      );
+      const response = await client.readFile({
+        path: posix.join(root, relative),
+        maxBytes: BigInt(MAX_FILE_BYTES),
+      });
       content = response.content;
     } catch (error) {
       if (ConnectError.from(error).code === Code.ResourceExhausted) {
@@ -250,18 +235,14 @@ async function stage(
   options: InstallFromSandboxOptions,
   path: string,
 ): Promise<StagedTarget | undefined> {
-  const { sandbox, profile, agents, signal } = options;
+  const { sandbox, profile, agents } = options;
   const agent = agents.currentInitiator();
   if (agent === undefined) {
     return undefined;
   }
 
   const client = await sandbox.clientForCurrentAgent();
-  const call = callOptions(signal);
-  const resolved = await client.resolvePath(
-    { path, cwd: sandbox.workspace },
-    call,
-  );
+  const resolved = await client.resolvePath({ path, cwd: sandbox.workspace });
   const root = resolved.canonicalPath;
   if (
     root === sandbox.workspace ||
@@ -271,7 +252,7 @@ async function stage(
       "the plugin directory must stay inside this session's workspace",
     );
   }
-  const info = await client.stat({ path: root, followSymlinks: false }, call);
+  const info = await client.stat({ path: root, followSymlinks: false });
   if (!info.exists) {
     throw new Error(`the plugin directory "${path}" does not exist`);
   }
@@ -281,7 +262,7 @@ async function stage(
     );
   }
 
-  const snapshotValue = await snapshot(client, root, signal);
+  const snapshotValue = await snapshot(client, root);
   const marker = sourceMarker(snapshotValue);
   const clean = withoutSourceMarker(snapshotValue);
   const manifest = manifestOf(clean);
@@ -307,9 +288,6 @@ async function stage(
     createdAt: new Date().toISOString(),
     ...(manifest.version === undefined ? {} : { version: manifest.version }),
     ...(basedOn === undefined ? {} : { basedOn }),
-    ...(agent.session.header.id === undefined
-      ? {}
-      : { session: String(agent.session.header.id) }),
   };
   const meta: StoredPluginMeta = existing ?? {
     name: manifest.name,
@@ -496,23 +474,17 @@ export function apply(ctx: Context): void {
   ctx.inject(
     ["pluginManager", "sandboxManager", "agents", "profileContext"],
     (scope) => {
-      const manager = scope.get("pluginManager") as
-        | PluginManagerLike
-        | undefined;
-      const profile = scope.get("profileContext") as
-        | ProfileContextLike
-        | undefined;
-      if (manager === undefined || profile === undefined) {
-        return;
-      }
+      const manager = scope.get("pluginManager") as PluginManagerLike;
+      const profile = scope.get("profileContext") as ProfileContextLike;
       const instance = (Reflect.get(manager, symbols.original) ??
         manager) as unknown as PluginManagerLike;
-      const sandbox = scope.get("sandboxManager");
-      if (sandbox === undefined) {
-        return;
-      }
       scope.effect(() =>
-        wrapPluginManager(instance, sandbox, profile, scope.agents),
+        wrapPluginManager(
+          instance,
+          scope.sandboxManager,
+          profile,
+          scope.agents,
+        ),
       );
     },
   );

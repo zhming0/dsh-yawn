@@ -5,13 +5,12 @@ import {
   parseDeploymentSettings,
   readSetting,
   resolveBootConfig,
-  resolveConfig,
 } from "../../src/sandbox/config.js";
 import { DEFAULT_RUNNER_IMAGE } from "../../src/sandbox/runner-image.js";
 
 describe("sandbox provider settings", () => {
   it("keeps a Buildkite profile's explicit token credential", () => {
-    const config = resolveConfig({
+    const { config } = resolveBootConfig({
       profiles: {
         hosted: {
           backend: "buildkite",
@@ -29,9 +28,10 @@ describe("sandbox provider settings", () => {
   });
 
   it("names chat as the preset that runs without a sandbox", () => {
-    expect(resolveConfig({}).noSandboxPresets).toEqual(["chat"]);
+    expect(resolveBootConfig({}).config.noSandboxPresets).toEqual(["chat"]);
     expect(
-      resolveConfig({ noSandboxPresets: ["chat", "review"] }).noSandboxPresets,
+      resolveBootConfig({ noSandboxPresets: ["chat", "review"] }).config
+        .noSandboxPresets,
     ).toEqual(["chat", "review"]);
     // The schema default and the resolver default must agree.
     expect(
@@ -40,9 +40,9 @@ describe("sandbox provider settings", () => {
   });
 
   it("resolves each sandbox profile with its own backend settings", () => {
-    const single = resolveConfig({
+    const single = resolveBootConfig({
       profiles: { standard: { backend: "kas" } },
-    });
+    }).config;
     expect(single.defaultProfile).toBe("standard");
     expect(single.profiles).toEqual({
       standard: {
@@ -54,7 +54,7 @@ describe("sandbox provider settings", () => {
       },
     });
 
-    const explicit = resolveConfig({
+    const explicit = resolveBootConfig({
       defaultProfile: "large",
       tunnel: { port: 9000 },
       profiles: {
@@ -66,7 +66,7 @@ describe("sandbox provider settings", () => {
           controlPlaneUrl: "ws://10.0.0.1:8081/tunnel",
         },
       },
-    });
+    }).config;
     expect(explicit.defaultProfile).toBe("large");
     expect(explicit.profiles).toEqual({
       standard: {
@@ -97,21 +97,14 @@ describe("sandbox provider settings", () => {
       },
     });
 
-    expect(() =>
-      resolveConfig({
-        defaultProfile: "missing",
-        profiles: { standard: { backend: "docker" } },
-      }),
-    ).toThrow("defaultProfile missing is not a configured profile");
-
     // A host with no sandbox profile still resolves and boots; the first
     // prompt explains what to add instead of the process failing at startup.
     // A leftover defaultProfile does not turn that into a boot error.
     //
     // Boot also survives settings-form writes the schema accepts but the host
     // cannot apply: since dsh 0.1.7 those persist into the profile patch the
-    // Loader reads, so the strict resolver throwing would kill the row on the
-    // next restart. The boot face degrades instead, one warning per piece.
+    // Loader reads, so throwing on one would kill the row on the next restart.
+    // Boot degrades instead, one warning per piece.
     const degraded = resolveBootConfig({
       defaultProfile: "missing",
       profiles: {
@@ -139,22 +132,29 @@ describe("sandbox provider settings", () => {
       // The schema hands back a volatile reference for the runtime fields;
       // readSetting is the value the host and the tests both see.
       expect(readSetting(configSchema(config).profiles)).toEqual({});
-      const empty = resolveConfig(config);
+      const empty = resolveBootConfig(config).config;
       expect(empty.profiles).toEqual({});
       expect(empty.defaultProfile).toBeUndefined();
     }
 
-    expect(() =>
-      resolveConfig({
-        profiles: {
-          old: { backend: "docker", controlPlaneUrl: "tcp://10.0.0.1:8081" },
-        },
-      }),
-    ).toThrow("profile old: controlPlaneUrl must be a ws:// or wss:// URL");
+    // A profile the host cannot apply drops with a warning naming the reason,
+    // rather than failing the row: the settings form can save one.
+    const unusable = resolveBootConfig({
+      profiles: {
+        old: { backend: "docker", controlPlaneUrl: "tcp://10.0.0.1:8081" },
+      },
+    });
+    expect(unusable.warnings).toEqual([
+      expect.stringContaining(
+        "ignoring sandbox profile old, which the host cannot apply: " +
+          "profile old: controlPlaneUrl must be a ws:// or wss:// URL",
+      ),
+    ]);
+    expect(Object.keys(unusable.config.profiles)).toEqual([]);
   });
 
   it("falls back from a profile's timers to the top-level ones", () => {
-    const resolved = resolveConfig({
+    const resolved = resolveBootConfig({
       readyTimeoutMs: 900_000,
       profiles: {
         cluster: { backend: "kas", idleMs: 3_600_000 },
@@ -166,7 +166,7 @@ describe("sandbox provider settings", () => {
           controlPlaneUrl: "wss://dsh.example.com/tunnel",
         },
       },
-    });
+    }).config;
     expect(resolved.profiles.cluster).toMatchObject({
       readyTimeoutMs: 900_000,
       idleMs: 3_600_000,
@@ -176,7 +176,7 @@ describe("sandbox provider settings", () => {
     expect(resolved.profiles.hosted).toMatchObject({ readyTimeoutMs: 900_000 });
 
     // Unset everywhere, each backend keeps its own default.
-    const defaults = resolveConfig({
+    const defaults = resolveBootConfig({
       profiles: {
         hosted: {
           backend: "buildkite",
@@ -185,7 +185,7 @@ describe("sandbox provider settings", () => {
           controlPlaneUrl: "wss://dsh.example.com/tunnel",
         },
       },
-    });
+    }).config;
     expect(defaults.profiles.hosted).toMatchObject({ readyTimeoutMs: 600_000 });
 
     // A broken profile idle delay drops that profile alone at boot.
@@ -204,26 +204,26 @@ describe("sandbox provider settings", () => {
   it("takes a bare preview domain and refuses anything else", () => {
     const profiles = { standard: { backend: "docker" as const } };
     // No domain: previews are off and the listener does not start.
-    expect(resolveConfig({ profiles }).preview).toEqual({
+    expect(resolveBootConfig({ profiles }).config.preview).toEqual({
       domain: undefined,
       port: 8082,
       bind: "0.0.0.0",
     });
     expect(
-      resolveConfig({ preview: { domain: "  " }, profiles }).preview,
+      resolveBootConfig({ preview: { domain: "  " }, profiles }).config.preview,
     ).toEqual({ domain: undefined, port: 8082, bind: "0.0.0.0" });
 
     // A configured domain is normalized once, here: both sides match the
     // lowercased, trimmed spelling against the Host header.
     expect(
-      resolveConfig({
+      resolveBootConfig({
         preview: {
           domain: " Sandbox.Example.COM ",
           port: 9000,
           bind: "127.0.0.1",
         },
         profiles,
-      }).preview,
+      }).config.preview,
     ).toEqual({ domain: "sandbox.example.com", port: 9000, bind: "127.0.0.1" });
 
     // A scheme, a path, a wildcard, or an empty label would build host names
@@ -235,9 +235,9 @@ describe("sandbox provider settings", () => {
       "a..b",
       "sandbox example.com",
     ]) {
-      expect(() => resolveConfig({ preview: { domain }, profiles })).toThrow(
-        "must be a bare host",
-      );
+      expect(() =>
+        resolveBootConfig({ preview: { domain }, profiles }),
+      ).toThrow("must be a bare host");
     }
   });
 
@@ -258,7 +258,7 @@ sandboxManager:
       "the test document",
     );
 
-    const resolved = resolveConfig(
+    const resolved = resolveBootConfig(
       {
         profiles: {
           // The deployment owns its profile names, so this same-name entry is
@@ -269,7 +269,7 @@ sandboxManager:
         idleMs: 60_000,
       },
       base,
-    );
+    ).config;
     expect(Object.keys(resolved.profiles).sort()).toEqual([
       "hosted",
       "local",
@@ -293,7 +293,7 @@ sandboxManager:
     const bootFields = parseDeploymentSettings(
       "sandboxManager:\n  workspace: /workspace/base\n  tunnel:\n    port: 9001\n",
     );
-    const defaults = resolveConfig({}, bootFields);
+    const defaults = resolveBootConfig({}, bootFields).config;
     expect(defaults.workspace).toBe("/workspace/repository");
     expect(defaults.tunnel.port).toBe(8081);
 
@@ -314,6 +314,26 @@ sandboxManager:
       expect.stringContaining("ignoring sandbox profile broken"),
     ]);
     expect(Object.keys(degraded.config.profiles)).toEqual([]);
+  });
+
+  it("keeps the deployment's timers under a row config the schema validated", () => {
+    const base = parseDeploymentSettings(
+      "sandboxManager:\n  idleMs: 300000\n  expiresAfterMs: 86400000\n",
+    );
+
+    // The Loader validates the row config with the schema before the manager
+    // sees it, so a schema default for a timer would be read as a page value
+    // and hide the deployment's.
+    const omitted = resolveBootConfig(configSchema({}), base).config;
+    expect(omitted.idleMs).toBe(300_000);
+    expect(omitted.expiresAfterMs).toBe(86_400_000);
+
+    const set = resolveBootConfig(
+      configSchema({ idleMs: 60_000, expiresAfterMs: 172_800_000 }),
+      base,
+    ).config;
+    expect(set.idleMs).toBe(60_000);
+    expect(set.expiresAfterMs).toBe(172_800_000);
   });
 
   it("reads the deployment base from its YAML document", () => {

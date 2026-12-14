@@ -63,7 +63,6 @@ async function startMcpServer(): Promise<{
   const server = createServer((req: IncomingMessage, res: ServerResponse) => {
     void (async () => {
       // A stateless transport serves exactly one request, so each gets a pair.
-      // A stateless transport: no session id, one request per instance.
       const transport = new WebStandardStreamableHTTPServerTransport();
       const mcp = new McpServer({ name: "yawn-test", version: "1.0.0" });
       mcp.registerTool(

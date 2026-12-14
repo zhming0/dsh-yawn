@@ -2,8 +2,6 @@ import type { Checkpoint } from "../sandbox/checkpoint.js";
 
 export type BackendReference = Record<string, unknown>;
 
-export type BackendName = "docker" | "kas" | "buildkite";
-
 /**
  * One operator-defined way to run a sandbox: a backend and everything that
  * backend needs, fully resolved. A profile is self-contained, so two profiles

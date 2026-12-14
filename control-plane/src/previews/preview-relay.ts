@@ -92,7 +92,6 @@ export class PreviewRelay {
     // A browser that gives up must tear down the relayed request too, or the
     // sandbox server keeps serving a connection nobody reads.
     const abort = new AbortController();
-    request.on("aborted", () => abort.abort());
     response.on("close", () => {
       if (!response.writableEnded) {
         abort.abort();

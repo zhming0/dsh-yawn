@@ -16,9 +16,11 @@ import FileReferenceService, {
   FILE_REFERENCE_PROMPT,
   type FileReferenceCandidate,
 } from "@deepseek-ai/dsh-file-reference";
+import { SessionId } from "@deepseek-ai/dsh-session";
 import type {} from "@deepseek-ai/dsh-tools";
 import z from "@deepseek-ai/schemastery";
 
+import { rootSessionId } from "../sandbox/manager/root-session.js";
 import { captureFileIndex, type FileIndex } from "./file-index.js";
 
 /** Maximum ranked candidates returned for one query. */
@@ -170,7 +172,14 @@ export class SandboxFileReferenceService extends FileReferenceService {
       }
       const agent = ctx.agents.get(session.id);
       if (agent !== undefined) {
-        this.invalidate(agent);
+        // A subagent shares its root session's sandbox, so the root agent's
+        // snapshot goes with the child's.
+        const root = ctx.agents.get(
+          SessionId(
+            rootSessionId(agent, (id) => ctx.agents.get(SessionId(id))),
+          ),
+        );
+        this.invalidate(root ?? agent);
       }
     });
     ctx.effect(

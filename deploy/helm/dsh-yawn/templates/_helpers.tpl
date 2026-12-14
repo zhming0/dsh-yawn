@@ -107,7 +107,7 @@ cannot produce a control plane that never becomes Ready. */}}
 {{- end -}}
 {{- $managed := .Values.controlPlane.sandboxManager }}
 {{- if and $managed (not $managed.profiles) -}}
-{{- fail "controlPlane.sandboxManager needs at least one profile; the control plane rejects an empty profile map at runtime." }}
+{{- fail "controlPlane.sandboxManager needs at least one profile; a deployment base without profiles cannot provision a sandbox." }}
 {{- end -}}
 {{- $runtimeKeys := list "profiles" "defaultProfile" "idleMs" "expiresAfterMs" "readyTimeoutMs" }}
 {{- range $key, $_ := $managed }}
@@ -172,4 +172,3 @@ namespace its own Role and tunnel Service live in. */}}
 {{- fail "auth.hostname is required when service.type exposes the control plane: it is handed to dsh as --trusted-host so the browser's Host passes dsh's request fence." }}
 {{- end -}}
 {{- end -}}
-

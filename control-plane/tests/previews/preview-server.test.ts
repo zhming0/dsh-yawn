@@ -83,6 +83,73 @@ describe("preview listener on the manager", () => {
     await expect(request(port as number, host, "/")).rejects.toThrow();
   });
 
+  it("answers /healthz itself only for a host that is not a preview", async () => {
+    const ctx = new Context();
+    const relayed: { port: number; target: string }[] = [];
+    const gateway = {
+      waitFor: async () =>
+        ({
+          httpProxy: async function* (
+            messages: AsyncIterable<{
+              part: { case: string; value: { port: number; target: string } };
+            }>,
+          ) {
+            for await (const message of messages) {
+              if (message.part.case === "head") {
+                relayed.push({
+                  port: message.part.value.port,
+                  target: message.part.value.target,
+                });
+              }
+            }
+            yield {
+              part: {
+                case: "head",
+                value: {
+                  status: 200,
+                  headers: [{ name: "content-type", value: "text/plain" }],
+                },
+              },
+            };
+            yield {
+              part: {
+                case: "body",
+                value: new TextEncoder().encode("sandbox health"),
+              },
+            };
+          },
+        }) as unknown as RunnerClient,
+      drop() {},
+    };
+    const manager = new SandboxManager(
+      ctx,
+      {
+        stateDir: directory,
+        repository: REPOSITORY,
+        profiles: { standard: { backend: "docker", image: "runner:test" } },
+        preview: { domain: DOMAIN, port: 0, bind: "127.0.0.1" },
+      },
+      { backends: {}, gateway },
+    );
+    await manager.getSessionProfile("session-one");
+    const port = manager.previewPort() as number;
+
+    // A load balancer probes a host that names no sandbox.
+    const health = await request(port, DOMAIN, "/healthz");
+    expect(health.status).toBe(200);
+    expect(health.body).toBe("ok\n");
+    expect(relayed).toEqual([]);
+
+    // The previewed app's own /healthz is its own answer.
+    const host = previewHost(DOMAIN, "sandbox-one", 3000);
+    const app = await request(port, host, "/healthz");
+    expect(app.status).toBe(200);
+    expect(app.body).toBe("sandbox health");
+    expect(relayed).toEqual([{ port: 3000, target: "/healthz" }]);
+
+    await ctx.fiber.dispose();
+  });
+
   it("starts no listener without a preview domain", async () => {
     const ctx = new Context();
     const manager = new SandboxManager(

@@ -122,7 +122,7 @@ func serve(socket string) error {
 		response.Header().Set("content-type", "text/plain; charset=utf-8")
 		_, _ = response.Write([]byte("ok\n"))
 	})
-	healthServer := &http.Server{Addr: getenv("ADDR", ":8080"), Handler: health, ReadHeaderTimeout: 10 * time.Second}
+	healthServer := &http.Server{Addr: getenv("ADDR", service.DefaultHealthAddress), Handler: health, ReadHeaderTimeout: 10 * time.Second}
 	go func() {
 		<-ctx.Done()
 		shutdown, cancel := context.WithTimeout(context.Background(), 10*time.Second)

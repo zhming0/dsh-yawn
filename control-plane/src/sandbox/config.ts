@@ -203,14 +203,12 @@ const runtimeFields = () => ({
     )
     .default({}),
   defaultProfile: z.string(),
-  idleMs: z
-    .number()
-    .min(1)
-    .default(10 * 60_000),
-  expiresAfterMs: z
-    .number()
-    .min(1)
-    .default(7 * 24 * 60 * 60_000),
+  // No schema default for the timers, as for defaultProfile and
+  // readyTimeoutMs: an unset value falls back to the deployment's, then to the
+  // resolver's own default. A default here would be applied to every row
+  // config the Loader validates, and would hide the deployment's value.
+  idleMs: z.number().min(1),
+  expiresAfterMs: z.number().min(1),
   readyTimeoutMs: z.number().min(1),
 });
 
@@ -218,8 +216,9 @@ const runtimeFields = () => ({
  * The schema cordis validates the row config against. The runtime slice is
  * volatile, so the settings service projects exactly those fields as this
  * row's live form and edits reach the running host through the Loader's
- * volatile update. Every default here must stay in sync with resolveConfig,
- * which applies the same defaults at runtime.
+ * volatile update. A default here is a default for every row config, so the
+ * fields the deployment base can supply (`defaultProfile`, the timers,
+ * `readyTimeoutMs`) carry none; the resolvers apply their defaults last.
  */
 const volatileRuntimeFields = () => {
   const fields = runtimeFields();
@@ -351,77 +350,12 @@ function withDeploymentBase(
 }
 
 /**
- * Apply every default and check the runtime slice holds together. A
- * configuration with no profiles is valid: the host comes up without a
- * backend, and the first prompt explains what to add.
- */
-export function resolveRuntime(
-  config: RuntimeConfig,
-  tunnelPort: number,
-  base: RuntimeConfig = {},
-): ResolvedRuntime {
-  const raw = withDeploymentBase(config, base);
-  if (
-    raw.readyTimeoutMs !== undefined &&
-    !(Number.isFinite(raw.readyTimeoutMs) && raw.readyTimeoutMs > 0)
-  ) {
-    throw new Error("readyTimeoutMs must be positive");
-  }
-  const profiles = Object.fromEntries(
-    Object.entries(raw.profiles).map(([name, profile]) => [
-      name,
-      resolveProfile(name, profile, tunnelPort, raw.readyTimeoutMs),
-    ]),
-  );
-  const configured = Object.keys(profiles);
-  // With no profiles there is nothing for defaultProfile to select, so a
-  // leftover name is ignored rather than stopping the host from booting; the
-  // first prompt reports the missing profile instead.
-  const defaultProfile =
-    configured.length === 0 ? undefined : (raw.defaultProfile ?? configured[0]);
-  if (defaultProfile !== undefined && profiles[defaultProfile] === undefined) {
-    throw new Error(
-      `defaultProfile ${defaultProfile} is not a configured profile`,
-    );
-  }
-  const resolved: ResolvedRuntime = {
-    profiles,
-    defaultProfile,
-    idleMs: raw.idleMs ?? 10 * 60_000,
-    expiresAfterMs: raw.expiresAfterMs ?? 7 * 24 * 60 * 60_000,
-    readyTimeoutMs: raw.readyTimeoutMs,
-  };
-  for (const [name, value] of [
-    ["idleMs", resolved.idleMs],
-    ["expiresAfterMs", resolved.expiresAfterMs],
-  ] as const) {
-    if (!Number.isFinite(value) || value <= 0) {
-      throw new Error(`${name} must be positive`);
-    }
-  }
-  return resolved;
-}
-
-/**
- * Apply every default and check the settings hold together. A configuration
- * with no profiles is valid: the host comes up without a backend, and the
- * first prompt explains what to add.
- */
-export function resolveConfig(
-  config: Config,
-  base: RuntimeConfig = {},
-): ResolvedConfig {
-  const tunnelPort = config.tunnel?.port ?? 8081;
-  return assembleConfig(config, resolveRuntime(config, tunnelPort, base));
-}
-
-/**
- * The boot face of {@link resolveConfig}. Since dsh 0.1.7, settings-form
- * writes persist into the profile's own `cordis.patch.yml` — the same file
- * the Loader reads at boot — and the form validates against the row schema
- * alone, so a semantically bad but schema-valid value (a `defaultProfile`
- * naming no profile, a `controlPlaneUrl` that is not a WebSocket URL) can be
- * saved. The boot resolver degrades that slice instead of throwing; see
+ * The boot resolver. Since dsh 0.1.7, settings-form writes persist into the
+ * profile's own `cordis.patch.yml` — the same file the Loader reads at boot —
+ * and the form validates against the row schema alone, so a semantically bad
+ * but schema-valid value (a `defaultProfile` naming no profile, a
+ * `controlPlaneUrl` that is not a WebSocket URL) can be saved. The boot
+ * resolver degrades that slice instead of throwing; see
  * {@link resolveDegradingRuntime}. Boot-authored fields (state directories,
  * the tunnel, the preview domain) stay strict — an image that ships them
  * broken must fail loudly.
@@ -485,9 +419,8 @@ export function resolveDegradingRuntime(
   }
 
   const configured = Object.keys(profiles);
-  // The unset case matches the strict resolver: the first configured profile
-  // is the default, so a fresh installation with profiles picks one without
-  // an explicit setting.
+  // The first configured profile is the default, so a fresh installation with
+  // profiles picks one without an explicit setting.
   let defaultProfile =
     configured.length === 0 ? undefined : (raw.defaultProfile ?? configured[0]);
   if (defaultProfile !== undefined && profiles[defaultProfile] === undefined) {

@@ -3,8 +3,9 @@
  *
  * The authorization code flow runs in this process with PKCE, state, and a
  * nonce. Once the identity provider returns an accepted email, the row mints
- * dsh's browser cookie through dsh's own launch-token exchange, so the token
- * never reaches the browser and no oauth2-proxy sidecar is involved.
+ * its own signed browser cookie and registers it as a `ConnectionAuthentication`
+ * provider, so no launch token reaches the browser and no oauth2-proxy sidecar
+ * is involved.
  *
  * Configuration comes from `DSH_YAWN_OIDC_*` (see the exported constants). At
  * least one of `ALLOWED_EMAILS` or `ALLOWED_DOMAINS` is required: this is a
@@ -22,7 +23,6 @@ import {
   AuthCookies,
   LOGIN_PATH,
   LOGOUT_PATH,
-  hasLaunchToken,
   installAuthCore,
   installHealth,
   installLoginRoute,
@@ -35,7 +35,7 @@ import {
   type AuthConfig,
 } from "./auth-core.js";
 
-export { LOGIN_PATH, LOGOUT_PATH, hasLaunchToken };
+export { LOGIN_PATH, LOGOUT_PATH };
 
 /** Authorization server issuer URL. */
 export const ISSUER_ENV = "DSH_YAWN_OIDC_ISSUER";
@@ -193,7 +193,7 @@ function resolved(config: OidcAuthConfig): {
 }
 
 /** Whether the ID-token claims name an allowed email under the verification policy. */
-export function emailAllowed(
+function emailAllowed(
   claims: unknown,
   allowedEmails: readonly string[],
   allowedDomains: readonly string[],
@@ -410,7 +410,6 @@ export async function apply(
 
   installAuthCore(ctx, {
     cookies,
-    loginPath: LOGIN_PATH,
     ...(settings === undefined
       ? {}
       : {
@@ -421,6 +420,6 @@ export async function apply(
         }),
   });
   installHealth(ctx, () => settings !== undefined);
-  installLoginRoute(ctx, LOGIN_PATH, handleLogin);
-  installLogout(ctx, LOGIN_PATH, cookies);
+  installLoginRoute(ctx, handleLogin);
+  installLogout(ctx, cookies);
 }

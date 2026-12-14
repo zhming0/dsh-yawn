@@ -3,6 +3,8 @@ import { useEffect, useRef, useState, type FormEvent } from "react";
 import { Button, Input, Modal } from "@deepseek-ai/dsh-client-ui-primitives";
 import type { DirectoryFlowOwnerProps } from "@deepseek-ai/dsh-client-ui-workspace/client";
 
+import { describeError } from "../shared/errors.js";
+
 export interface RepositoryDirectoryFlowProps extends DirectoryFlowOwnerProps {
   createWorkspaceAnchor: (repositoryUrl: string) => Promise<string>;
 }
@@ -40,7 +42,7 @@ export function RepositoryDirectoryFlow({
     try {
       onPicked(await createWorkspaceAnchor(repositoryUrl));
     } catch (reason) {
-      setError(reason instanceof Error ? reason.message : String(reason));
+      setError(describeError(reason));
     } finally {
       setPending(false);
     }
@@ -86,7 +88,7 @@ export function RepositoryDirectoryFlow({
           type="text"
           inputMode="url"
           autoComplete="url"
-          autoFocus
+          data-modal-autofocus
           placeholder="https://github.com/owner/repository"
           value={repositoryUrl}
           disabled={disabled}

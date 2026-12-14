@@ -546,6 +546,7 @@ describe("wait_session", () => {
   });
 
   it("returns the last assistant message when the session is idle", async () => {
+    vi.useFakeTimers();
     const deps = makeDeps({
       list: async () => ({
         items: [
@@ -561,9 +562,11 @@ describe("wait_session", () => {
     deps.sessions.follow = async function* () {
       yield assistantSnapshot("child result");
     } as never;
-    const result = (await run(deps, "wait_session", {
+    const pending = run(deps, "wait_session", {
       session_id: "child",
-    })) as Record<string, unknown>;
+    });
+    await vi.advanceTimersByTimeAsync(600);
+    const result = (await pending) as Record<string, unknown>;
     expect(result).toMatchObject({ session_id: "child", running: false });
     expect(result.last_message).toEqual(
       expect.stringContaining("child result"),

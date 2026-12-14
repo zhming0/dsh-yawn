@@ -401,6 +401,19 @@ export class SandboxFileSystem extends FileSystem {
     signal?: AbortSignal,
   ): Promise<FsDeleteOutcome> {
     const before = await this.readTextForDiff(target, signal);
+    await this.removeFile(target, expected, signal);
+    return { before };
+  }
+
+  /**
+   * Remove one file without reading a diff basis first. A move already holds
+   * the source text, so reading it again would transfer the file twice.
+   */
+  private async removeFile(
+    target: FsTarget,
+    expected?: { version: ReturnType<typeof FsVersion> },
+    signal?: AbortSignal,
+  ): Promise<void> {
     const client = await this.runner(signal);
     try {
       await client.deleteFile(
@@ -411,7 +424,6 @@ export class SandboxFileSystem extends FileSystem {
         },
         signalOptions(signal),
       );
-      return { before };
     } catch (error) {
       throw mapFileError(error, "delete", target.displayPath, signal);
     }
@@ -467,7 +479,7 @@ export class SandboxFileSystem extends FileSystem {
       sourceInfo.mode,
     );
     try {
-      await this.deleteFile(
+      await this.removeFile(
         source,
         options.expectedSource ?? { version: FsVersion(sourceInfo.version) },
         signal,

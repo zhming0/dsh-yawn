@@ -92,12 +92,16 @@ export class SessionStore {
 
   private persist(): Promise<void> {
     const snapshot = `${JSON.stringify(this.state, null, 2)}\n`;
-    this.writeChain = this.writeChain.then(async () => {
-      const temporary = `${this.path}.${process.pid}.tmp`;
-      await writeFile(temporary, snapshot, { mode: 0o600 });
-      await chmod(temporary, 0o600);
-      await rename(temporary, this.path);
-    });
+    // Chain off a handled promise: a write that failed (a full or read-only
+    // state directory) must not reject every write that follows it.
+    this.writeChain = this.writeChain
+      .catch(() => undefined)
+      .then(async () => {
+        const temporary = `${this.path}.${process.pid}.tmp`;
+        await writeFile(temporary, snapshot, { mode: 0o600 });
+        await chmod(temporary, 0o600);
+        await rename(temporary, this.path);
+      });
     return this.writeChain;
   }
 }

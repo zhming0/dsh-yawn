@@ -344,4 +344,64 @@ describe("SandboxFileReferenceService", () => {
       maxEntries: 7,
     });
   });
+
+  it("refreshes the root agent's snapshot after a subagent's tool result", async () => {
+    const ctx = new Context();
+    const root = makeAgent(HOST_CWD);
+    const child = {
+      id: "session-child",
+      session: {
+        id: "session-child",
+        header: {
+          cwd: HOST_CWD,
+          origin: "subagent",
+          parentSession: "session-one",
+        },
+      },
+    } as unknown as Agent;
+    const byId = new Map<string, Agent>([
+      ["session-one", root],
+      ["session-child", child],
+    ]);
+    const entries: FakeTreeEntry[] = [
+      { relativePath: "README.md", type: FileType.REGULAR },
+    ];
+    let treeCalls = 0;
+    ctx.provide("sandboxManager", {
+      workspace: "/workspace/repository",
+      ensureRunning: async () =>
+        ({
+          tree: async () => {
+            treeCalls += 1;
+            return { entries, truncated: false };
+          },
+        }) as unknown as RunnerClient,
+      hibernatedFileIndex: async () => undefined,
+      hasSandbox: async () => true,
+      indexFilesOnHibernate: () => {},
+    });
+    ctx.provide("agents", {
+      list: () => [],
+      get: (id: string) => byId.get(id),
+    });
+    const service = new SandboxFileReferenceService(ctx);
+    const signal = new AbortController().signal;
+    await service.list(root, "", signal);
+
+    entries.push({ relativePath: "NEW.md", type: FileType.REGULAR });
+    ctx.emit(
+      "session/event",
+      { id: "session-child" } as unknown as Session,
+      {
+        type: "tool/result",
+      } as unknown as SessionEvent,
+    );
+
+    const after = await service.list(root, "", signal);
+    expect(after.map((candidate) => candidate.path)).toEqual([
+      "NEW.md",
+      "README.md",
+    ]);
+    expect(treeCalls).toBe(2);
+  });
 });

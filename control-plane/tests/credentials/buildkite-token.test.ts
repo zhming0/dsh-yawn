@@ -5,11 +5,11 @@ import {
   resolveBuildkiteToken,
   type CredentialResolver,
 } from "../../src/credentials/buildkite-token.js";
-import { resolveConfig } from "../../src/sandbox/config.js";
+import { resolveBootConfig } from "../../src/sandbox/config.js";
 import type { BuildkiteProfile } from "../../src/core/types.js";
 
 function profileOf(name: string): BuildkiteProfile {
-  const config = resolveConfig({
+  const { config } = resolveBootConfig({
     profiles: {
       [name]: {
         backend: "buildkite",

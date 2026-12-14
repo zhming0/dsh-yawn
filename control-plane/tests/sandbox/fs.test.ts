@@ -351,10 +351,10 @@ describe("SandboxFileSystem error reporting", () => {
         { content: encoder.encode("one\n"), version: "v1", mode: 0o644 },
       ],
     ]);
-    let acquisitions = 0;
-    const { fs } = makeFileSystem(files, () =>
-      ++acquisitions === 5 ? sandboxFailure : undefined,
-    );
+    const { fs, client } = makeFileSystem(files);
+    client.deleteFile = async () => {
+      throw sandboxFailure;
+    };
 
     const result = await fs.moveFile(
       target("/workspace/repository/a.txt"),
@@ -369,7 +369,8 @@ describe("SandboxFileSystem error reporting", () => {
     }
     expect(result.sourceFailure).toEqual({
       code: "FS_IO_ERROR",
-      message: "the session's sandbox is unavailable",
+      message:
+        'cannot delete "/workspace/repository/a.txt": .agents/setup: exit status 1',
     });
   });
 

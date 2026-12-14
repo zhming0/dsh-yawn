@@ -10,6 +10,7 @@ import {
   MINUTE,
   cardStyle,
   formTokenCredential,
+  isPositiveWholeNumber,
   labelStyle,
   sectionHeadingStyle,
   type ProfileDraft,
@@ -77,6 +78,15 @@ export function ProfileForm({
   const [token, setToken] = useState("");
   const [tokenInfo, setTokenInfo] = useState<CredentialInfo>();
   const name = draft.name.trim();
+  // A minute field saves only a positive whole number; blank is fine only
+  // where the field is optional.
+  const minutesValid = (BACKEND_FIELDS[draft.backend] ?? []).every((field) => {
+    if (field.kind !== "minutes") {
+      return true;
+    }
+    const text = (draft.fields[field.key] ?? "").trim();
+    return text === "" ? field.optional === true : isPositiveWholeNumber(text);
+  });
   const tokenOwner =
     originalBackend === "buildkite" && originalName !== undefined
       ? originalName
@@ -127,11 +137,9 @@ export function ProfileForm({
         continue;
       }
       profile[field.key] =
-        field.kind === "number"
-          ? Number.parseInt(raw, 10)
-          : field.kind === "minutes"
-            ? Math.round(Number.parseFloat(raw) * MINUTE)
-            : raw;
+        field.kind === "minutes"
+          ? Math.round(Number.parseFloat(raw) * MINUTE)
+          : raw;
     }
     void onSubmit(name, profile, token);
   };
@@ -146,10 +154,7 @@ export function ProfileForm({
   };
 
   return (
-    <form
-      onSubmit={submit}
-      style={{ ...cardStyle, marginTop: 12, padding: 16 }}
-    >
+    <form onSubmit={submit} style={{ ...cardStyle, padding: 16 }}>
       <h3 style={sectionHeadingStyle}>
         {originalName === undefined
           ? "New profile"
@@ -209,13 +214,7 @@ export function ProfileForm({
           </label>
           <Input
             id={`dsh-yawn-profile-field-${field.key}`}
-            inputMode={
-              field.kind === "number"
-                ? "numeric"
-                : field.kind === "minutes"
-                  ? "decimal"
-                  : undefined
-            }
+            inputMode={field.kind === "minutes" ? "decimal" : undefined}
             placeholder={field.kind === "minutes" ? "default" : undefined}
             value={draft.fields[field.key] ?? ""}
             disabled={pending}
@@ -297,7 +296,9 @@ export function ProfileForm({
         <Button
           type="submit"
           variant="primary"
-          disabled={pending || !writable || draft.name.trim() === ""}
+          disabled={
+            pending || !writable || draft.name.trim() === "" || !minutesValid
+          }
         >
           {pending ? "Saving…" : "Save profile"}
         </Button>

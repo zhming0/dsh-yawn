@@ -147,8 +147,9 @@ const RESOURCE_SECTION = "mcp-resource-servers";
 /**
  * dsh-mcp-resources 0.2.1-rc.2 ends its section with "...as the server
  * argument: <JSON list of names>." (`lib/index.js`). The fixture in
- * mcp-tool-exclusion.test.ts is copied from that release, so a dsh upgrade
- * that changes the sentence fails there.
+ * mcp-tool-exclusion.test.ts is copied from that release, so it does not
+ * notice a dsh upgrade that changes the sentence: check the pattern against
+ * the new release by hand when bumping dsh.
  */
 const RESOURCE_SERVER_LIST = /(\[[^\]]*\])\.$/;
 

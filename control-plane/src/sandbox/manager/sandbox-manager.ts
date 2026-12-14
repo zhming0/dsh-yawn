@@ -1220,14 +1220,20 @@ export class SandboxManager extends TypertRemoteService {
     // child inherits its cwd at creation, so both resolve identically, and
     // this keeps the provenance local to the sandbox being served.
     const rootAgent = this.agentLookup(sessionId) ?? agent;
-    const client = await this.engine.ensureRunning(sessionId, () =>
-      this.repositoryFor(rootAgent),
-    );
-    // markActive cancelled any armed countdown above, and a wake never
-    // guarantees a turn follows (a created session can idle out untouched),
-    // so re-arm here: a running record must always carry an idle timer.
-    this.idle.schedule(sessionId);
-    return client;
+    try {
+      return await this.engine.ensureRunning(sessionId, () =>
+        this.repositoryFor(rootAgent),
+      );
+    } finally {
+      // markActive cancelled any armed countdown above, and a wake never
+      // guarantees a turn follows (a created session can idle out untouched),
+      // so re-arm here: a running record must always carry an idle timer. A
+      // sandbox whose runner could not be attached has no other way to be
+      // reclaimed.
+      if (this.engine.record(sessionId)?.state === "running") {
+        this.idle.schedule(sessionId);
+      }
+    }
   }
 
   /** Suspend the session's sandbox: hibernate, or checkpoint and destroy. */

@@ -402,8 +402,6 @@ export interface AuthCallback {
 /** What one sign-in row hands to {@link installAuthCore}. */
 export interface AuthCoreOptions {
   readonly cookies: AuthCookies;
-  /** The sign-in route to serve instead of dsh's 401 page. */
-  readonly loginPath?: string;
   /** An OIDC-style callback handled before route admission. */
   readonly callback?: AuthCallback;
 }
@@ -414,7 +412,6 @@ export interface AuthCoreOptions {
  */
 export function installAuthCore(ctx: Context, options: AuthCoreOptions): void {
   const { cookies } = options;
-  const loginPath = options.loginPath ?? LOGIN_PATH;
 
   ctx.effect(() => {
     const peer = ctx.connection.createPeer({ principal: { kind: "owner" } });
@@ -456,7 +453,7 @@ export function installAuthCore(ctx: Context, options: AuthCoreOptions): void {
           await options.callback.handle(request, response);
           return;
         }
-        if (url.pathname === loginPath && isCrossSiteNavigation(request)) {
+        if (url.pathname === LOGIN_PATH && isCrossSiteNavigation(request)) {
           if (reopenCrossSiteNavigation(ctx, request, response)) {
             return;
           }
@@ -470,7 +467,7 @@ export function installAuthCore(ctx: Context, options: AuthCoreOptions): void {
         // The launch token is not a credential for this deployment. Refuse it
         // before Connection can hand it to any other provider.
         if (hasLaunchToken(request)) {
-          redirect(response, loginPath);
+          redirect(response, LOGIN_PATH);
           return;
         }
         if (request.method !== "GET" && request.method !== "HEAD") {
@@ -493,7 +490,7 @@ export function installAuthCore(ctx: Context, options: AuthCoreOptions): void {
           sendText(response, 503, "sign-in is unavailable\n");
           return;
         }
-        redirect(response, loginPath);
+        redirect(response, LOGIN_PATH);
       }),
     "auth: page gate",
   );
@@ -502,7 +499,6 @@ export function installAuthCore(ctx: Context, options: AuthCoreOptions): void {
 /** Register the sign-in page itself; the route must stay public. */
 export function installLoginRoute(
   ctx: Context,
-  loginPath: string,
   handler: (
     request: IncomingMessage,
     response: ServerResponse,
@@ -512,11 +508,11 @@ export function installLoginRoute(
     () =>
       ctx.webServer.register({
         kind: "exact",
-        path: loginPath,
+        path: LOGIN_PATH,
         auth: "anonymous",
         handler,
       }),
-    `auth: ${loginPath} route`,
+    `auth: ${LOGIN_PATH} route`,
   );
 }
 
@@ -545,11 +541,7 @@ export function installHealth(
 }
 
 /** Clear the browser cookie and return to the login form. */
-export function installLogout(
-  ctx: Context,
-  loginPath: string,
-  cookies: AuthCookies,
-): void {
+export function installLogout(ctx: Context, cookies: AuthCookies): void {
   // Tell the client bundle where the logout route is. The row is mounted only
   // when a sign-in mode is configured, so a checkout profile shows no action.
   ctx.effect(
@@ -578,7 +570,7 @@ export function installLogout(
           }
           // Logging out is idempotent: clearing an absent cookie is harmless,
           // and refusing here would leave a broken cookie stuck in the browser.
-          redirect(response, loginPath, {
+          redirect(response, LOGIN_PATH, {
             "set-cookie": cookies.clear(secureRequest(ctx, request)),
           });
         },

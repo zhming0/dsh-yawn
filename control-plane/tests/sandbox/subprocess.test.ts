@@ -91,7 +91,7 @@ function fakePtcRunnerClient(messages: PtcRunRequestMessage[]): RunnerClient {
 }
 
 function runtimeWith(
-  client: RunnerClient,
+  client: RunnerClient | Promise<RunnerClient>,
   sessionWorkspace = SESSION_WORKSPACE,
 ): SandboxSubprocessRuntime {
   const ctx = {
@@ -279,6 +279,22 @@ describe("sandbox subprocess seam", () => {
     await spawn(runtimeWith(client), { argv: ["rg", "--files"] });
     expect(resolves).toEqual([]);
     expect(requests[0]?.argv).toEqual(["rg", "--files"]);
+  });
+
+  it("ends the output pipes when the runner cannot be reached", async () => {
+    const handle = runtimeWith(
+      Promise.reject(new Error("sandbox unavailable")),
+    ).spawn({
+      argv: ["/usr/local/bin/rg"],
+      cwd: SANDBOX_WORKSPACE,
+      stdio: { stdin: "ignore", stdout: "pipe", stderr: "pipe" },
+      graceMs: 1_000,
+    });
+
+    await expect(handle.done).rejects.toThrow("sandbox unavailable");
+    // Reading to the end is what a consumer does; a pipe left open hangs here.
+    await expect(readToEnd(handle.stdout!)).resolves.toBe(0);
+    await expect(readToEnd(handle.stderr!)).resolves.toBe(0);
   });
 });
 

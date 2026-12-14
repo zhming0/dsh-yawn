@@ -14,7 +14,6 @@ what the project is and how to deploy it, start with the
 | `deploy/helm/`       | Helm chart for the control plane                                                   |
 | `deploy/kubernetes/` | Kustomize base for the Kubernetes sandbox pool                                     |
 | `scripts/kas/`       | Disposable kind cluster and lifecycle smoke test                                   |
-| `examples/`          | Agent preset for the per-session route                                             |
 
 ## Build and test
 
@@ -74,8 +73,8 @@ controller lifecycle against it. See
 
 A checkout install uses a dsh you run yourself instead of the released images.
 It needs the pinned `@deepseek-ai/dsh` version from
-`control-plane/package.json` (0.2.3-alpha.3) on your PATH. Build first, then
-install the control-plane directory:
+`control-plane/package.json` on your PATH. Build first, then install the
+control-plane directory:
 
 ```sh
 docker buildx bake dev --load

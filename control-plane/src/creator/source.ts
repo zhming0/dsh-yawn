@@ -327,13 +327,8 @@ export function apply(ctx: Context, config: Config): void {
   ctx.inject(
     ["agents", "sandboxManager", "profileContext", "agentPresets"],
     (scope) => {
-      const profile = scope.get("profileContext") as
-        | ProfileContextLike
-        | undefined;
-      const sandbox = scope.get("sandboxManager");
-      if (profile === undefined || sandbox === undefined) {
-        return;
-      }
+      const profile = scope.get("profileContext") as ProfileContextLike;
+      const sandbox = scope.sandboxManager;
       const tools = createPluginSourceTools({
         home: profile.home,
         profileDir: profile.dir,
@@ -342,10 +337,8 @@ export function apply(ctx: Context, config: Config): void {
       const allowedPresets = new Set(config.presets);
 
       const presetFor = (agent: Agent): string | undefined => {
-        const presets = scope.get("agentPresets") as
-          | AgentPresetsLike
-          | undefined;
-        return presets?.composedPreset(agent.ctx);
+        const presets = scope.get("agentPresets") as AgentPresetsLike;
+        return presets.composedPreset(agent.ctx);
       };
 
       const allowed = (agent: Agent): boolean => {

@@ -10,11 +10,13 @@
  * cookie and redirects to the app.
  *
  * The passcode comes from `DSH_YAWN_PASSCODE`. It is compared by digest in
- * constant time and failed attempts are rate-limited per peer address. The
- * image entrypoint mounts the row only when that variable holds at least
- * eight characters, and validates it before dsh starts: dsh treats a row
- * that fails to activate as a warning and keeps serving, so the image cannot
- * rely on this module's constructor to stop a half-configured boot.
+ * constant time and failed attempts are rate-limited per peer address: after
+ * ten failures in fifteen minutes the address is refused until the window
+ * closes, even when the passcode it sends is right. The image entrypoint
+ * mounts the row only when that variable holds at least eight characters,
+ * and validates it before dsh starts: dsh treats a row that fails to activate
+ * as a warning and keeps serving, so the image cannot rely on this module's
+ * constructor to stop a half-configured boot.
  *
  * @module @zhming0/dsh-yawn/passcode-auth
  */
@@ -28,7 +30,6 @@ import {
   AuthCookies,
   LOGIN_PATH,
   LOGOUT_PATH,
-  hasLaunchToken,
   header,
   installAuthCore,
   installHealth,
@@ -43,7 +44,7 @@ import {
   type AuthConfig,
 } from "./auth-core.js";
 
-export { LOGIN_PATH, LOGOUT_PATH, hasLaunchToken };
+export { LOGIN_PATH, LOGOUT_PATH };
 
 /** The deployment-provided passcode. */
 export const PASSCODE_ENV = "DSH_YAWN_PASSCODE";
@@ -117,6 +118,19 @@ class Attempts {
 
   clear(peer: string): void {
     this.peers.delete(peer);
+  }
+
+  /** Seconds the peer must wait before its next attempt, or 0 when allowed. */
+  blocked(peer: string, now = Date.now()): number {
+    const entry = this.peers.get(peer);
+    if (
+      entry === undefined ||
+      entry.resetAt <= now ||
+      entry.count < MAX_ATTEMPTS
+    ) {
+      return 0;
+    }
+    return Math.ceil((entry.resetAt - now) / 1000);
   }
 
   private prune(now: number): void {
@@ -207,9 +221,20 @@ function handleLogin(
   }
   return readForm(request)
     .then((form) => {
+      const peer = peerOf(request);
+      // The budget is spent before the passcode is compared, so an address
+      // that is over it cannot keep guessing and cannot sign in with a guess
+      // that happens to be right.
+      const blocked = attempts.blocked(peer);
+      if (blocked > 0) {
+        sendText(response, 429, "too many attempts\n", {
+          "retry-after": String(blocked),
+        });
+        return;
+      }
       const given = form.get("passcode") ?? "";
       if (!passcodeMatches(given, passcode)) {
-        const wait = attempts.fail(peerOf(request));
+        const wait = attempts.fail(peer);
         if (wait > 0) {
           sendText(response, 429, "too many attempts\n", {
             "retry-after": String(wait),
@@ -219,7 +244,7 @@ function handleLogin(
         sendHtml(response, 401, loginPage("Wrong passcode."));
         return;
       }
-      attempts.clear(peerOf(request));
+      attempts.clear(peer);
       redirect(response, "/", {
         "set-cookie": cookies.mint(secureRequest(ctx, request)),
       });
@@ -256,10 +281,10 @@ export async function apply(
   );
   const attempts = new Attempts();
 
-  installAuthCore(ctx, { cookies, loginPath: LOGIN_PATH });
+  installAuthCore(ctx, { cookies });
   installHealth(ctx);
-  installLoginRoute(ctx, LOGIN_PATH, (request, response) =>
+  installLoginRoute(ctx, (request, response) =>
     handleLogin(ctx, cookies, passcode, attempts, request, response),
   );
-  installLogout(ctx, LOGIN_PATH, cookies);
+  installLogout(ctx, cookies);
 }

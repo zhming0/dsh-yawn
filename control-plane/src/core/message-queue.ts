@@ -77,5 +77,3 @@ export class MessageQueue<T> implements AsyncIterable<T> {
     };
   }
 }
-
-export default MessageQueue;

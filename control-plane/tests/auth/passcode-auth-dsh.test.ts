@@ -54,7 +54,11 @@ describe("auth cookie key", () => {
         await restarted.dispose();
       }
     } finally {
-      process.env.DSH_HOME = previous;
+      if (previous === undefined) {
+        delete process.env.DSH_HOME;
+      } else {
+        process.env.DSH_HOME = previous;
+      }
       await rm(home, { recursive: true, force: true });
     }
   });
@@ -80,7 +84,11 @@ describe("auth cookie key", () => {
         await other.dispose();
       }
     } finally {
-      process.env.DSH_HOME = previous;
+      if (previous === undefined) {
+        delete process.env.DSH_HOME;
+      } else {
+        process.env.DSH_HOME = previous;
+      }
       await rm(firstHome, { recursive: true, force: true });
       await rm(secondHome, { recursive: true, force: true });
     }

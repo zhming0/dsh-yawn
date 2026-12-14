@@ -206,8 +206,8 @@ func (h *Handler) Terminal(ctx context.Context, stream *connect.BidiStream[v1.Te
 	return nil
 }
 
-// receiveTerminalStart reads the mandatory first request. Anything before it
-// is a protocol violation, not a terminal to interpret.
+// receiveTerminalStart reads the mandatory first request. A control before
+// the start is skipped, not interpreted.
 func receiveTerminalStart(stream *connect.BidiStream[v1.TerminalRequest, v1.TerminalResponse]) (*v1.TerminalStart, error) {
 	for {
 		message, err := stream.Receive()
@@ -258,8 +258,8 @@ func receiveTerminalControls(
 }
 
 // terminalEvents is the response queue shared by the output pump, the exit
-// watcher, and the control loop. Sends after close are dropped, which is what
-// lets the handler finish while a control read may still be in flight.
+// watcher, and the control loop. The handler closes it once every producer
+// has finished; a send after the close is dropped.
 type terminalEvents struct {
 	mu     sync.Mutex
 	closed bool

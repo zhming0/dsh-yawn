@@ -191,37 +191,6 @@ describe("profileWithTokenCredential", () => {
       ),
     ).toEqual({ backend: "docker" });
   });
-
-  it("keeps an existing reference", () => {
-    expect(
-      profileWithTokenCredential(
-        {
-          backend: "buildkite",
-          tokenCredential: "DSH_YAWN_BUILDKITE_ORIGINAL_TOKEN",
-        },
-        "hosted",
-        undefined,
-        undefined,
-      ),
-    ).toEqual({
-      backend: "buildkite",
-      tokenCredential: "DSH_YAWN_BUILDKITE_ORIGINAL_TOKEN",
-    });
-  });
-
-  it("pins the old derived name when a legacy profile is renamed", () => {
-    expect(
-      profileWithTokenCredential(
-        { backend: "buildkite" },
-        "hosted-east",
-        "hosted",
-        "buildkite",
-      ),
-    ).toEqual({
-      backend: "buildkite",
-      tokenCredential: "DSH_YAWN_BUILDKITE_HOSTED_TOKEN",
-    });
-  });
 });
 
 describe("tokenCredentialOwner", () => {

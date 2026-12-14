@@ -191,15 +191,6 @@ describe("skillMarkdown", () => {
       skillMarkdown(pathToFileURL(join(directory, "index.js")).href),
     ).toThrow(/is empty/);
   });
-
-  it("reads SKILL.md rather than a file named after the module", async () => {
-    await writeFile(join(directory, "SKILL.md"), "Conventional body.\n");
-    await writeFile(join(directory, "index.md"), "Old-style body.\n");
-
-    const body = skillMarkdown(pathToFileURL(join(directory, "index.js")).href);
-
-    expect(body).toBe("Conventional body.\n");
-  });
 });
 
 describe("registerSkills", () => {
@@ -291,31 +282,5 @@ describe("apply", () => {
     expect(attachSkill?.content).toContain("--attach");
     expect(attachSkill?.content).toContain("/workspace/artifacts/");
     expect(attachSkill?.content).toContain("instead of falling back");
-  });
-
-  it("serves an injected list, bodies included", async () => {
-    const ctx = await makeRegistry();
-
-    await apply(ctx, [usable, another]);
-
-    const catalog = await ctx.skills.list();
-    expect(catalog.map((skill) => skill.name)).toEqual([
-      "another-skill",
-      "usable-skill",
-    ]);
-    await expect(ctx.skills.get("usable-skill")).resolves.toMatchObject({
-      content: "Do the thing.",
-    });
-    await expect(ctx.skills.get("another-skill")).resolves.toMatchObject({
-      content: "Another body.",
-    });
-  });
-
-  it("is inert when there is nothing to serve", async () => {
-    const ctx = await makeRegistry();
-
-    await apply(ctx, []);
-
-    await expect(ctx.skills.list()).resolves.toEqual([]);
   });
 });

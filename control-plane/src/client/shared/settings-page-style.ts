@@ -1,7 +1,7 @@
 import type { CSSProperties } from "react";
 
-// The list-and-dialog settings pages (Secrets, MCP) take their sizes and
-// tokens from the stock Agent presets page, so they read as one surface.
+// Every settings page this package contributes takes its sizes and tokens from
+// the stock Agent presets page, so they read as one surface.
 
 export const sectionStyle: CSSProperties = {
   maxWidth: 720,

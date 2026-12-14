@@ -118,10 +118,10 @@ try {
   await run(client, [
     "sh",
     "-c",
-    'mkdir -p /workspace/.agents/artifacts && printf "media" > /workspace/.agents/artifacts/smoke-sentinel',
+    'mkdir -p /workspace/artifacts && printf "media" > /workspace/artifacts/smoke-sentinel',
   ]);
   const artifactsSentinel = (
-    await run(client, ["cat", "/workspace/.agents/artifacts/smoke-sentinel"])
+    await run(client, ["cat", "/workspace/artifacts/smoke-sentinel"])
   ).trim();
   if (artifactsSentinel !== "media") {
     throw new Error(
@@ -196,7 +196,7 @@ try {
     throw new Error("home directory content did not survive hibernation");
   }
   const artifactsAfterWake = await client.readFile({
-    path: "/workspace/.agents/artifacts/smoke-sentinel",
+    path: "/workspace/artifacts/smoke-sentinel",
     maxBytes: 1024n,
   });
   if (new TextDecoder().decode(artifactsAfterWake.content) !== "media") {
@@ -335,7 +335,7 @@ async function assertNewMachineRunsSetupAgain(
   const sandboxId = `dsh-smoke-machine-${suffix}`;
   const container = (name) => `dsh-smoke-machine-${suffix}-${name}`;
   const start = (name) =>
-    docker([
+    execFileAsync("docker", [
       "run",
       "--detach",
       "--name",
@@ -350,10 +350,14 @@ async function assertNewMachineRunsSetupAgain(
       `DSH_YAWN_SANDBOX_ID=${sandboxId}`,
       "--env",
       `DSH_YAWN_CONTROL_PLANE_URL=ws://host.docker.internal:${tunnel.port()}/tunnel`,
+      // A bare --env name reads the value from this process's environment, so
+      // a failed run cannot print the token in its command line.
       "--env",
-      `DSH_YAWN_REGISTRATION_TOKEN=${registrationToken}`,
+      "DSH_YAWN_REGISTRATION_TOKEN",
       image,
-    ]);
+    ], {
+      env: { ...process.env, DSH_YAWN_REGISTRATION_TOKEN: registrationToken },
+    });
   const setupRequest = {
     repositoryUrl: "https://github.com/example/unused.git",
     revision: "",

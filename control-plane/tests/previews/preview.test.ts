@@ -178,8 +178,9 @@ describe("preview server", () => {
       expect(foreign.status).toBe(404);
       expect(hits).toEqual(["sandbox-one"]);
 
-      // A load balancer can health-check the port.
-      const health = await request(server.port(), HOST, "/healthz");
+      // A load balancer can health-check the port with a host that names no
+      // sandbox; a preview host's own /healthz belongs to the sandbox.
+      const health = await request(server.port(), DOMAIN, "/healthz");
       expect(health.status).toBe(200);
     } finally {
       await server.close();

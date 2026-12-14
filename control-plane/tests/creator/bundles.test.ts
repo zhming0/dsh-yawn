@@ -423,32 +423,4 @@ describe("wrapPluginManager", () => {
     await proxy.installBundle("/data/plugin");
     expect(calls[1]).toBe("/data/plugin");
   });
-
-  it("stages sandbox paths and restores the stock method on dispose", async () => {
-    const home = await temporary();
-    class FakeManager {
-      readonly calls: string[] = [];
-      async installBundle(spec: string): Promise<unknown> {
-        this.calls.push(spec);
-        return { application: "applied", warnings: [] };
-      }
-      async removeBundle(_name: string): Promise<unknown> {
-        return { application: "applied", warnings: [] };
-      }
-    }
-    const manager = new FakeManager();
-    const undo = wrapPluginManager(
-      manager,
-      fakeSandbox(fakeClient({ "package.json": packageJson })),
-      { home, dir: join(home, "profiles", "web") },
-      fakeAgents(),
-    );
-
-    await manager.installBundle(ROOT);
-    expect(manager.calls[0]).toContain("creator-plugins");
-
-    undo();
-    await manager.installBundle("/data/plugin");
-    expect(manager.calls[1]).toBe("/data/plugin");
-  });
 });

@@ -144,7 +144,8 @@ function createBackend(
   return new KasBackend({ ...options, registrationToken });
 }
 
-function orphanedRecordMessage(record: SessionRecord): string {
+/** What an operator sees for a record whose profile this registry cannot serve. */
+export function orphanedRecordMessage(record: SessionRecord): string {
   return `session ${record.sessionId} has a ${record.backend} sandbox from profile ${record.profile}, which is no longer configured on that backend`;
 }
 

@@ -8,7 +8,6 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
 import {
   resolveDegradingRuntime,
-  resolveRuntime,
   type ProfileConfig,
   type RuntimeConfig,
 } from "../../src/sandbox/config.js";
@@ -125,10 +124,10 @@ describe("ProfileRegistry.update", () => {
 
 describe("RuntimeSettings", () => {
   it("re-resolves on every read", () => {
-    const initial = resolveRuntime(
+    const initial = resolveDegradingRuntime(
       { profiles: {}, idleMs: 60_000, expiresAfterMs: 604_800_000 },
       8081,
-    );
+    ).runtime;
     let source: RuntimeConfig = { ...initial, idleMs: 120_000 };
     const holder = new RuntimeSettings(initial, [], () => source, 8081);
     expect(holder.idleMs).toBe(120_000);
@@ -138,10 +137,10 @@ describe("RuntimeSettings", () => {
   });
 
   it("degrades one broken piece without freezing the rest of the slice", () => {
-    const initial = resolveRuntime(
+    const initial = resolveDegradingRuntime(
       { profiles: { standard: { backend: "docker" } }, idleMs: 60_000 },
       8081,
-    );
+    ).runtime;
     let source: RuntimeConfig = {
       profiles: {
         standard: { backend: "docker" },
@@ -187,7 +186,7 @@ describe("RuntimeSettings", () => {
   });
 
   it("seeds the warning state from boot so the same slice is not logged twice", () => {
-    const initial = resolveRuntime({ profiles: {} }, 8081);
+    const initial = resolveDegradingRuntime({ profiles: {} }, 8081).runtime;
     const source: RuntimeConfig = {
       profiles: {
         broken: {

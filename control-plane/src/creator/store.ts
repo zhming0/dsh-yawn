@@ -5,13 +5,14 @@
  * not a safe home for a plugin's source. When `plugin_manager install_bundle`
  * names a directory inside the sandbox workspace, the staging row snapshots
  * that directory here instead: every installed version is an immutable
- * `versions/<hash>` directory, and the profile links to that directory. A
- * later session can check a version out, edit it, and install a new one; the
- * original sandbox can be gone.
+ * `versions/<hash>` directory, beside the `versions/<hash>.tgz` tarball the
+ * profile depends on. A later session can check a version out, edit it, and
+ * install a new one; the original sandbox can be gone.
  *
  * The store lives under `$DSH_HOME/creator-plugins`, which is on the data
  * volume. The profile refresh on an image upgrade never touches it, and the
- * profile's `link:` dependency keeps resolving after a restart.
+ * profile's `file:` dependency on the tarball keeps resolving after a
+ * restart.
  *
  * @module @zhming0/dsh-yawn/plugin-store
  */
@@ -45,7 +46,6 @@ export interface StoredVersion {
   readonly version?: string;
   readonly basedOn?: string;
   readonly createdAt: string;
-  readonly session?: string;
 }
 
 /** One plugin's store index. */
@@ -222,7 +222,6 @@ function parseMeta(value: unknown, directory: string): StoredPluginMeta {
         version?: unknown;
         basedOn?: unknown;
         createdAt?: unknown;
-        session?: unknown;
       };
       if (typeof entry.createdAt !== "string") {
         continue;
@@ -234,9 +233,6 @@ function parseMeta(value: unknown, directory: string): StoredPluginMeta {
           : {}),
         ...(typeof entry.basedOn === "string" && isContentHash(entry.basedOn)
           ? { basedOn: entry.basedOn }
-          : {}),
-        ...(typeof entry.session === "string"
-          ? { session: entry.session }
           : {}),
       };
     }

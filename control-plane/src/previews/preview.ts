@@ -12,9 +12,6 @@
  * runner never learns any of this; it dials `127.0.0.1:<port>`.
  */
 
-/** Where the preview listener answers; see control-plane/README.md#previews. */
-export const DEFAULT_PREVIEW_PORT = 8082;
-
 /**
  * The port the status offers before the runner reports real ones. A
  * placeholder the Preview tab swaps for a detected port.
