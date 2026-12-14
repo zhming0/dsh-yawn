@@ -32,6 +32,9 @@ For dsh plugin internals and implementation notes, see
 - The Web UI does not offer DeepSeek account sign-in. Model access uses API
   keys; the account provider, its `deepseek-account` model route, and the
   account settings and notification rows are disabled.
+- The Web UI does not offer Computer use. It is a built-in plugin setting that
+  drives the desktop of the machine running dsh, outside every sandbox, so the
+  bundle disables the setting and its runtime rows.
 - Uploaded attachments are copied into the sandbox workspace, and `@` file
   references resolve there. A session whose preset mounts no file tool (the
   stock `chat` preset) runs without a sandbox at all; the model still receives

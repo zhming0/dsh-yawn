@@ -222,9 +222,13 @@ func TestTerminalForegroundQueryAndSignal(t *testing.T) {
 		t.Fatalf("prompt foreground = %+v, want the shell group %d", foreground, shellPgid)
 	}
 
-	// A foreground job takes the terminal; SIGINT through TIOCSIG must reach
-	// that job and leave the shell's own exit status alone.
-	client.input("sleep 30\n")
+	// A foreground job takes the terminal; SIGINT through the signal control
+	// must reach that job and leave the shell's own exit status alone. Wait for
+	// a marker the job prints itself: bash publishes the child's process group
+	// before the child resets its inherited SIGINT handling, so signalling right
+	// after the group changes can be lost.
+	client.input("/bin/bash -c \"printf 'job-ready-%d\\n' 7; sleep 30\"\n")
+	client.awaitOutput("job-ready-7")
 	jobPgid := 0
 	for deadline := time.Now().Add(5 * time.Second); time.Now().Before(deadline); {
 		client.send(&v1.TerminalRequest{Control: &v1.TerminalRequest_Query{Query: &v1.TerminalQuery{Kind: v1.TerminalQueryKind_TERMINAL_QUERY_KIND_FOREGROUND}}})
@@ -246,6 +250,21 @@ func TestTerminalForegroundQueryAndSignal(t *testing.T) {
 	}).GetSignaled()
 	if int(signaled) != jobPgid {
 		t.Fatalf("signaled group = %d, want the foreground job %d", signaled, jobPgid)
+	}
+	// The signal reply only reports delivery. Wait for bash to reap the job and
+	// take the terminal back before typing the next command.
+	for deadline := time.Now().Add(5 * time.Second); ; {
+		client.send(&v1.TerminalRequest{Control: &v1.TerminalRequest_Query{Query: &v1.TerminalQuery{Kind: v1.TerminalQueryKind_TERMINAL_QUERY_KIND_FOREGROUND}}})
+		foreground := client.await(func(response *v1.TerminalResponse) bool {
+			return response.GetForeground() != nil
+		}).GetForeground()
+		if foreground.GetPresent() && int(foreground.GetProcessGroupId()) == shellPgid {
+			break
+		}
+		if !time.Now().Before(deadline) {
+			t.Fatal("the shell never regained the foreground")
+		}
+		time.Sleep(20 * time.Millisecond)
 	}
 	client.input("echo interrupted=$?\n")
 	client.awaitOutput("interrupted=130")

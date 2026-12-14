@@ -187,6 +187,11 @@ dsh 0.2.2 folds the Git worktree entry into change requests and worktrees. If
 the profile enabled the standalone `@deepseek-ai/dsh-experimental-tool-worktree`
 plugin, remove it from `dsh.profile.bundles` before upgrading.
 
+dsh 0.3.0-rc.2 replaces the optional `@deepseek-ai/dsh-cua-bundle` with a
+built-in Computer use setting that operates the dsh host's desktop. This
+deployment disables that setting and its runtime rows; a profile that had the
+old bundle selected is migrated to the disabled setting on its first boot.
+
 ## VM or other Docker host
 
 The same control-plane image runs as one Docker container on any machine you

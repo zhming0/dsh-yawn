@@ -126,6 +126,19 @@
 - id: skill-office
   disabled: true
 
+# dsh 0.3.0-rc.2 ships Computer Use as a built-in Web plugin setting
+# (`ui-cua`), replacing the retired `dsh-cua-bundle` optional bundle, and
+# mounts its native provider rows through a `cua-runtime` group while that
+# setting is active. Computer Use drives the desktop of the host running dsh,
+# outside every sandbox, so disable both rows. The group drops its
+# `cuaEnabled`-injecting rows while `ui-cua` is off. Web-only, like
+# directory-picker.
+- id: ui-cua
+  disabled: true
+
+- id: cua-runtime
+  disabled: true
+
 # The Web right sidebar's Files and Preview tabs, and the deliverables cards
 # under each turn, read through `workspace-files`, which serves the browser
 # from plain HTTP requests outside any agent turn. This package's filesystem
