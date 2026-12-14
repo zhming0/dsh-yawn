@@ -508,6 +508,14 @@ it launches a desktop application on the host against the session `cwd`.
 That `cwd` is the anchor, and the application probe would run through the
 sandbox subprocess seam and report programs installed in the sandbox.
 
+Computer Use is off. dsh's Web composition ships it as a built-in plugin
+setting whose native providers operate the desktop of the machine running
+dsh, outside every sandbox. The bundle disables `ui-cua` and its `cua-runtime`
+group, which covers the provider, preview, and animation rows, so a migrated
+`ui-cua.enabled: true` in the profile does not turn it back on. The row-id
+test reads every patch file a bundle declares, not only its
+`cordis.patch.yml`, so a split patch layer cannot hide a vanished row.
+
 Since dsh 0.2.1 one service, `workingDirectory`, owns each session's current
 directory. Tools take their cwd from it and every model request carries it as a
 "Current working directory" line. dsh 0.2.3 removed the model-facing

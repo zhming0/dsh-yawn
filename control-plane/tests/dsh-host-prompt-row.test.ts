@@ -25,6 +25,10 @@ interface Row {
   insert?: Row[];
 }
 
+interface PackageJson {
+  dsh?: { bundle?: { patch?: string | string[] } };
+}
+
 async function pinnedDshVersion(): Promise<string> {
   const manifest = JSON.parse(
     await readFile(new URL("../package.json", import.meta.url), "utf8"),
@@ -50,11 +54,16 @@ async function packageRows(
     );
     const tarball = stdout.trim();
     await run("tar", ["-xzf", join(dir, tarball), "-C", dir]);
-    // `!!js` expressions are dsh's own tag; only ids and names matter here.
-    const rows = parse(
-      await readFile(join(dir, "package", "cordis.patch.yml"), "utf8"),
-      { logLevel: "error" },
-    ) as Row[];
+    const root = join(dir, "package");
+    const manifest = JSON.parse(
+      await readFile(join(root, "package.json"), "utf8"),
+    ) as PackageJson;
+    const declared = manifest.dsh?.bundle?.patch;
+    const patchFiles = Array.isArray(declared)
+      ? declared
+      : declared
+        ? [declared]
+        : [];
     const byId = new Map<string, string | undefined>();
     const walk = (entries: Row[] | undefined): void => {
       for (const row of entries ?? []) {
@@ -64,7 +73,13 @@ async function packageRows(
         walk(row.insert);
       }
     };
-    walk(rows);
+    for (const file of patchFiles) {
+      // `!!js` expressions are dsh's own tag; only ids and names matter here.
+      const rows = parse(await readFile(join(root, file), "utf8"), {
+        logLevel: "error",
+      }) as Row[];
+      walk(rows);
+    }
     return byId;
   } finally {
     await rm(dir, { recursive: true, force: true });
