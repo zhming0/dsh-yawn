@@ -188,16 +188,15 @@ function SandboxFacts({
               </a>
               <br />
               <span style={{ fontSize: 12, color: captionColor }}>
-                Opens this sandbox's servers in a browser tab. The address keeps
-                working across a hibernate and wake; the port is part of the
-                name, as the links under Listening ports show.
+                Opens this sandbox&apos;s HTTP servers in a browser tab. The
+                address survives a hibernate and wake.
               </span>
             </span>
           ) : (
             <span style={{ fontSize: 13, color: captionColor }}>
               {previewDomain === undefined
-                ? "Not configured: set a preview domain (preview.domain in the sandbox-manager settings) and expose its listener, and each sandbox serves its HTTP servers at its own address."
-                : "This sandbox has no ID yet, so there is nothing to open."}
+                ? "Not configured (set preview.domain in the sandbox-manager settings)"
+                : "No sandbox ID yet"}
             </span>
           )}
         </Row>
@@ -215,7 +214,7 @@ function SandboxFacts({
             <Row label="Hostname">{live.hostname}</Row>
             <Row label="Listening ports">
               {live.listeningPorts.length === 0
-                ? "none"
+                ? "None"
                 : live.listeningPorts.map((port, index) => {
                     const host = withPreviewPort(
                       sandbox.previewHost ?? "",
@@ -238,11 +237,14 @@ function SandboxFacts({
                       </span>
                     );
                   })}
-              <br />
-              <span style={{ fontSize: 12, color: captionColor }}>
-                Servers the session started; each opens in a browser tab at its
-                own address.
-              </span>
+              {live.listeningPorts.length > 0 ? (
+                <>
+                  <br />
+                  <span style={{ fontSize: 12, color: captionColor }}>
+                    Each opens in its own preview tab.
+                  </span>
+                </>
+              ) : null}
             </Row>
             <Row label="System">
               {[live.osName, live.kernelVersion, live.architecture]
@@ -252,13 +254,13 @@ function SandboxFacts({
             <Row label="CPU">{live.cpuCount} cores</Row>
             <Row label="Memory">{fileSizeText(live.memoryTotalBytes)}</Row>
             <Row label="Uptime">{uptimeText(live.uptimeSeconds)}</Row>
-            <Row label="Workspace disk">
+            <Row label="Workspace volume">
               {diskText(
                 live.workspaceDiskUsedBytes,
                 live.workspaceDiskTotalBytes,
               )}
             </Row>
-            <Row label="Filesystem">
+            <Row label="Container filesystem">
               {diskText(
                 live.filesystemDiskUsedBytes,
                 live.filesystemDiskTotalBytes,
