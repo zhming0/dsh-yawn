@@ -48,6 +48,8 @@ describe("session profile choice", () => {
       ],
       selected: "standard",
       locked: false,
+      withoutSandbox: false,
+      noSandboxPresets: ["chat"],
     });
     expect(await manager.listSandboxProfiles()).toEqual({
       profiles: [
@@ -57,6 +59,10 @@ describe("session profile choice", () => {
       selected: "standard",
       locked: false,
     });
+    // The session tools' read describes no session, so it carries no verdict.
+    expect(await manager.listSandboxProfiles()).not.toHaveProperty(
+      "withoutSandbox",
+    );
     await expect(
       manager.setSessionProfile("session-one", "huge"),
     ).rejects.toThrow("unknown sandbox profile: huge");
@@ -129,6 +135,8 @@ describe("session profile choice", () => {
       profiles: [],
       selected: "",
       locked: false,
+      withoutSandbox: false,
+      noSandboxPresets: ["chat"],
     });
     await expect(
       manager.ensureRunning({
@@ -243,6 +251,8 @@ describe("session profile choice", () => {
       ],
       selected: "hosted",
       locked: false,
+      withoutSandbox: false,
+      noSandboxPresets: ["chat"],
     });
     const settings = manager.getSandboxSettings();
     expect(settings.profiles).toEqual([
@@ -326,6 +336,66 @@ describe("session profile choice", () => {
     expect((await manager.getSessionProfile("session-one")).selected).toBe(
       "standard",
     );
+  });
+
+  it("tells the composer chip when the session's preset needs no sandbox", async () => {
+    const standard = new FakeBackend();
+    const large = new FakeBackend();
+    const ctx = new Context();
+    let preset: string | undefined = "chat";
+    ctx.provide("agentPresets", { composedPreset: () => preset });
+    const agent = {
+      id: "session-one",
+      ctx,
+      session: { header: {} },
+    } as unknown as Agent;
+    const manager = new SandboxManager(
+      ctx,
+      {
+        profiles: {
+          standard: { backend: "docker" as const },
+          large: { backend: "kas" as const, warmPool: "dsh-large" },
+        },
+        stateDir: directory,
+      },
+      {
+        backends: { standard, large },
+        gateway: gatewayFor(large),
+        agentLookup: (id) => (id === "session-one" ? agent : undefined),
+      },
+    );
+
+    // The chat preset never gets a sandbox, so there is no profile to pick;
+    // the chip hides on this flag. The choices are still listed, so the view
+    // stays one shape whatever the preset.
+    const view = await manager.getSessionProfile("session-one");
+    expect(view).toMatchObject({ selected: "standard", locked: false });
+    expect(view.profiles.map(({ name }) => name)).toEqual([
+      "standard",
+      "large",
+    ]);
+    expect(view.withoutSandbox).toBe(true);
+    // A cold session has no live agent to ask, so the chip also gets the
+    // list and judges the recorded preset itself.
+    expect(view.noSandboxPresets).toEqual(["chat"]);
+
+    // Picking another preset on the blank session brings the chip back.
+    preset = "standard";
+    expect(
+      (await manager.getSessionProfile("session-one")).withoutSandbox,
+    ).toBe(false);
+
+    // A session without a live agent cannot be asked, so it reads as false;
+    // the chip's own check against the list covers it.
+    preset = "chat";
+    expect(
+      (await manager.getSessionProfile("session-gone")).withoutSandbox,
+    ).toBe(false);
+    expect(
+      (await manager.setSessionProfile("session-gone", "large")).withoutSandbox,
+    ).toBe(false);
+    expect(standard.provisions).toBe(0);
+    expect(large.provisions).toBe(0);
   });
 
   it("warns when a renamed settings document still holds missing profiles", async () => {

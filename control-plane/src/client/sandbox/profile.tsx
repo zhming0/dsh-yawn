@@ -4,6 +4,9 @@ import {
   Menu,
   IconChevronDownOutlineMedium,
 } from "@deepseek-ai/dsh-client-ui-primitives";
+// Type-only import for the declaration merge that puts `agentPreset` in the
+// session projection map the `useProjection` hook reads.
+import type {} from "@deepseek-ai/dsh-api-remotes/client";
 // Type-only imports for the declaration merges that define the
 // `conversation.input.left` slot key and the session standard props.
 import type {} from "@deepseek-ai/dsh-client-ui-conversation/client";
@@ -28,17 +31,22 @@ type SandboxProfileChipProps = PropsRuntime<"conversation.input.left"> &
 /**
  * Composer tool-row chip that picks the sandbox profile for a session before
  * its first prompt provisions a sandbox. Hidden when the host offers a single
- * profile, so a plain install looks unchanged.
+ * profile, so a plain install looks unchanged, and while the session runs a
+ * preset that never gets a sandbox: there is no profile to pick for it.
  */
 export function SandboxProfileChip({
   sessionId: id,
   useSession,
+  useProjection,
   getSessionProfile,
   setSessionProfile,
 }: SandboxProfileChipProps) {
   const sessionId = String(id);
   const blank = useSession((s) => s.blank);
   const running = useSession((s) => s.running);
+  // The preset the session's log records. It answers for a session whose
+  // agent is not live yet (a cold one on open), when the host cannot.
+  const preset = useProjection("agentPreset");
   const [view, setView] = useState<SessionProfileView>();
   const [open, setOpen] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -65,7 +73,12 @@ export function SandboxProfileChip({
     };
   }, [sessionId, blank, running, getSessionProfile]);
 
-  if (view === undefined || view.profiles.length < 2) {
+  if (
+    view === undefined ||
+    view.profiles.length < 2 ||
+    view.withoutSandbox === true ||
+    (typeof preset === "string" && view.noSandboxPresets?.includes(preset))
+  ) {
     return null;
   }
 
