@@ -11,6 +11,7 @@ import {
   profileWithStableTokenCredential,
   profileWithTokenCredential,
   tokenCredentialOwner,
+  unlistedProfileFields,
 } from "../../../src/client/sandbox/settings-shared.js";
 import type { SandboxProfileOptionView } from "../../../src/sandbox/sandbox-settings-remote.js";
 
@@ -30,6 +31,46 @@ describe("profile fields", () => {
       ),
     ).toBe(false);
     expect(INTERNAL_PROFILE_FIELDS.has("tokenCredential")).toBe(true);
+  });
+
+  it("renders the Buildkite registration token secret field", () => {
+    expect(
+      (BACKEND_FIELDS.buildkite ?? []).some(
+        (field) => field.key === "secretKey",
+      ),
+    ).toBe(true);
+  });
+});
+
+describe("unlistedProfileFields", () => {
+  const initial = {
+    name: "hosted",
+    backend: "buildkite",
+    fields: {
+      organization: "acme",
+      tokenCredential: "DSH_YAWN_BUILDKITE_HOSTED_TOKEN",
+      handEdited: "keep-me",
+    },
+  };
+
+  it("keeps hand-edited fields when the backend stays the same", () => {
+    expect(unlistedProfileFields(initial, "buildkite", "buildkite")).toEqual({
+      handEdited: "keep-me",
+    });
+  });
+
+  it("drops the old backend's unlisted fields after a backend change", () => {
+    expect(unlistedProfileFields(initial, "docker", "buildkite")).toEqual({});
+  });
+
+  it("has nothing to preserve for a new profile", () => {
+    expect(
+      unlistedProfileFields(
+        { name: "", backend: "docker", fields: {} },
+        "docker",
+        undefined,
+      ),
+    ).toEqual({});
   });
 });
 

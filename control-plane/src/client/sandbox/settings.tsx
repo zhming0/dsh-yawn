@@ -25,6 +25,7 @@ import {
   profileSaveOps,
   profileWithTokenCredential,
   tokenCredentialOwner,
+  unlistedProfileFields,
 } from "./settings-shared.js";
 
 /** The `sandbox-manager` namespace this page edits. */
@@ -169,7 +170,18 @@ export function SandboxesSettings({
       return false;
     }
     const savedProfile = profileWithTokenCredential(
-      profile,
+      {
+        ...unlistedProfileFields(
+          {
+            name: originalName ?? name,
+            backend: originalBackend ?? "",
+            fields: editing?.draft.fields ?? {},
+          },
+          typeof profile.backend === "string" ? profile.backend : "",
+          originalBackend,
+        ),
+        ...profile,
+      },
       name,
       originalName,
       originalBackend,
