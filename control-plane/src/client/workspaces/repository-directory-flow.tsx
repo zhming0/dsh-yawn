@@ -4,6 +4,12 @@ import { Button, Input, Modal } from "@deepseek-ai/dsh-client-ui-primitives";
 import type { DirectoryFlowOwnerProps } from "@deepseek-ai/dsh-client-ui-workspace/client";
 
 import { describeError } from "../shared/errors.js";
+import {
+  dialogFormStyle,
+  errorStyle,
+  firstFieldLabelStyle,
+  hintStyle,
+} from "../shared/settings-page-style.js";
 
 export interface RepositoryDirectoryFlowProps extends DirectoryFlowOwnerProps {
   createWorkspaceAnchor: (repositoryUrl: string) => Promise<string>;
@@ -59,7 +65,6 @@ export function RepositoryDirectoryFlow({
       title="Add repository"
       description="Create an isolated workspace from a Git repository."
       closeLabel="Close"
-      className="dsh-yawn-repository-dialog"
       footer={
         <>
           <Button type="button" onClick={onCancel} disabled={disabled}>
@@ -76,11 +81,12 @@ export function RepositoryDirectoryFlow({
         </>
       }
     >
-      <form id="dsh-yawn-repository-form" onSubmit={submit}>
-        <label
-          htmlFor="dsh-yawn-repository-url"
-          style={{ display: "block", marginBottom: 8, fontWeight: 500 }}
-        >
+      <form
+        id="dsh-yawn-repository-form"
+        onSubmit={submit}
+        style={dialogFormStyle}
+      >
+        <label htmlFor="dsh-yawn-repository-url" style={firstFieldLabelStyle}>
           Repository URL
         </label>
         <Input
@@ -98,13 +104,9 @@ export function RepositoryDirectoryFlow({
               ? "dsh-yawn-repository-hint"
               : "dsh-yawn-repository-error"
           }
-          style={{ width: "100%" }}
         />
         {error === undefined ? (
-          <p
-            id="dsh-yawn-repository-hint"
-            style={{ margin: "8px 0 0", opacity: 0.7, fontSize: 13 }}
-          >
+          <p id="dsh-yawn-repository-hint" style={hintStyle}>
             Workspaces clone over HTTPS. An SSH URL is converted; private
             repositories need a token for the host.
           </p>
@@ -112,7 +114,7 @@ export function RepositoryDirectoryFlow({
           <p
             id="dsh-yawn-repository-error"
             role="alert"
-            style={{ margin: "8px 0 0", color: "var(--dsw-color-error)" }}
+            style={{ ...errorStyle, margin: "8px 0 0" }}
           >
             {error}
           </p>
