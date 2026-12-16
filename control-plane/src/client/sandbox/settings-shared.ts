@@ -263,6 +263,11 @@ export const BACKEND_FIELDS: Record<string, ProfileField[]> = {
     { key: "image", label: "Runner image", optional: true },
     readyTimeoutField,
     idleField,
+    {
+      key: "secretKey",
+      label: "Registration token secret",
+      optional: true,
+    },
   ],
 };
 
@@ -272,6 +277,28 @@ export const BACKEND_FIELDS: Record<string, ProfileField[]> = {
  * a custom reference sets it in the profile patch.
  */
 export const INTERNAL_PROFILE_FIELDS = new Set(["tokenCredential"]);
+
+/**
+ * Scalar fields on the profile that this form does not render. They are kept
+ * when the backend stays the same, so saving an edit does not silently drop
+ * a hand-edited field; switching backends drops the old backend's fields.
+ */
+export function unlistedProfileFields(
+  initial: ProfileDraft,
+  backend: string,
+  originalBackend: string | undefined,
+): Record<string, string> {
+  if (originalBackend !== backend) {
+    return {};
+  }
+  const rendered = new Set([
+    ...INTERNAL_PROFILE_FIELDS,
+    ...(BACKEND_FIELDS[backend] ?? []).map((field) => field.key),
+  ]);
+  return Object.fromEntries(
+    Object.entries(initial.fields).filter(([key]) => !rendered.has(key)),
+  );
+}
 
 /** A duration in the largest unit that divides it evenly, such as "3 minutes". */
 export function formatDuration(ms: number): string {
