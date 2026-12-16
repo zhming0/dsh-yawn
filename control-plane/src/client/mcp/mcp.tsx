@@ -396,9 +396,7 @@ function ServerCard({
           </div>
         ) : null}
         {server.error !== undefined ? (
-          <div style={cardErrorStyle} title={server.error}>
-            {server.error}
-          </div>
+          <div style={cardErrorStyle}>{server.error}</div>
         ) : null}
       </div>
       <div style={cardFootStyle}>
@@ -848,10 +846,6 @@ const cardNameStyle: CSSProperties = {
 };
 
 const cardErrorStyle: CSSProperties = {
-  display: "-webkit-box",
-  WebkitBoxOrient: "vertical",
-  WebkitLineClamp: 3,
-  overflow: "hidden",
   overflowWrap: "anywhere",
   marginTop: 4,
   fontSize: 12,
