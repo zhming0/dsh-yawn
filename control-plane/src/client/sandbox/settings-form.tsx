@@ -1,6 +1,6 @@
 import { useEffect, useState, type FormEvent } from "react";
 
-import { Button, Input } from "@deepseek-ai/dsh-client-ui-primitives";
+import { Button, Input, Modal } from "@deepseek-ai/dsh-client-ui-primitives";
 import type { CredentialInfo } from "@deepseek-ai/dsh-credentials/types";
 import type { JsonValue } from "@deepseek-ai/dsh-util-values";
 
@@ -8,15 +8,16 @@ import {
   BACKEND_FIELDS,
   BACKEND_LABELS,
   MINUTE,
-  cardStyle,
   formTokenCredential,
   isPositiveWholeNumber,
   labelStyle,
-  sectionHeadingStyle,
   type ProfileDraft,
   type SandboxesSettingsActions,
 } from "./settings-shared.js";
-import { controlStyle } from "../shared/settings-page-style.js";
+import {
+  controlStyle,
+  dialogFormStyle,
+} from "../shared/settings-page-style.js";
 
 /** The stored fields as the form shows them: minute fields in minutes. */
 function toFormFields(draft: ProfileDraft): ProfileDraft {
@@ -153,156 +154,171 @@ export function ProfileForm({
     );
   };
 
+  const title =
+    originalName === undefined
+      ? "New profile"
+      : name === originalName
+        ? `Edit ${originalName}`
+        : `Rename ${originalName}`;
+  const canSave =
+    !pending && writable && draft.name.trim() !== "" && minutesValid;
+
   return (
-    <form onSubmit={submit} style={{ ...cardStyle, padding: 16 }}>
-      <h3 style={sectionHeadingStyle}>
-        {originalName === undefined
-          ? "New profile"
-          : name === originalName
-            ? `Edit ${originalName}`
-            : `Rename ${originalName}`}
-      </h3>
-      <label htmlFor="dsh-yawn-profile-name" style={labelStyle}>
-        Name
-      </label>
-      <Input
-        id="dsh-yawn-profile-name"
-        placeholder="standard"
-        value={draft.name}
-        disabled={pending}
-        onChange={(event) => {
-          // Read the value now: the state updater runs after dispatch, when
-          // currentTarget is already null.
-          const name = event.currentTarget.value;
-          setDraft((current) => ({ ...current, name }));
-        }}
-        style={{ width: "100%" }}
-      />
-      <label htmlFor="dsh-yawn-profile-backend" style={labelStyle}>
-        Backend
-      </label>
-      <select
-        id="dsh-yawn-profile-backend"
-        value={draft.backend}
-        disabled={pending}
-        onChange={(event) => {
-          const backend = event.currentTarget.value;
-          setDraft((current) => ({ ...current, backend }));
-        }}
-        style={controlStyle}
-      >
-        {BACKENDS.map((backend) => (
-          <option key={backend} value={backend}>
-            {BACKEND_LABELS[backend] ?? backend}
-          </option>
-        ))}
-      </select>
-      {(BACKEND_FIELDS[draft.backend] ?? []).map((field) => (
-        <div key={field.key}>
-          <label
-            htmlFor={`dsh-yawn-profile-field-${field.key}`}
-            style={labelStyle}
+    <Modal
+      open
+      onClose={() => {
+        if (!pending) {
+          onCancel();
+        }
+      }}
+      title={title}
+      closeLabel="Close"
+      footer={
+        <>
+          <Button type="button" disabled={pending} onClick={onCancel}>
+            Cancel
+          </Button>
+          <Button
+            type="submit"
+            form="dsh-yawn-profile-form"
+            variant="primary"
+            disabled={!canSave}
           >
-            {field.label}
-            {field.kind === "minutes" ? " (minutes)" : ""}
-            {field.optional === true ? (
-              <span style={{ color: "var(--dsw-alias-label-secondary)" }}>
-                {" "}
-                optional
-              </span>
-            ) : null}
-          </label>
-          <Input
-            id={`dsh-yawn-profile-field-${field.key}`}
-            inputMode={field.kind === "minutes" ? "decimal" : undefined}
-            placeholder={field.kind === "minutes" ? "default" : undefined}
-            value={draft.fields[field.key] ?? ""}
-            disabled={pending}
-            onChange={(event) => {
-              const value = event.currentTarget.value;
-              setDraft((current) => ({
-                ...current,
-                fields: { ...current.fields, [field.key]: value },
-              }));
-            }}
-            style={{ width: "100%" }}
-          />
-        </div>
-      ))}
-      {draft.backend === "buildkite" ? (
-        <div>
-          <label htmlFor="dsh-yawn-buildkite-token" style={labelStyle}>
-            API token
-          </label>
-          <Input
-            id="dsh-yawn-buildkite-token"
-            type="password"
-            autoComplete="off"
-            placeholder={
-              tokenStored
-                ? "stored (write-only)"
-                : tokenInfo?.configured
-                  ? "supplied by the environment"
-                  : "paste an API token"
-            }
-            value={token}
-            disabled={pending}
-            onChange={(event) => setToken(event.currentTarget.value)}
-            style={{ width: "100%" }}
-          />
-          <div
-            style={{
-              display: "flex",
-              alignItems: "center",
-              gap: 8,
-              marginTop: 6,
-              color: "var(--dsw-alias-label-secondary)",
-              fontSize: 13,
-              lineHeight: 1.5,
-            }}
-          >
-            <span>
-              {tokenStored
-                ? "Stored write-only on the control plane for this profile. It never reaches a sandbox."
-                : tokenInfo?.configured
-                  ? "Currently supplied by an environment variable on the control plane."
-                  : "Used for this profile's Buildkite API calls. Stored write-only on the control plane; it never reaches a sandbox."}
-            </span>
-            {tokenStored ? (
-              <Button
-                type="button"
-                size="sm"
-                variant="ghost"
-                disabled={pending}
-                onClick={() => void clearToken()}
-              >
-                Clear
-              </Button>
-            ) : null}
-          </div>
-        </div>
-      ) : null}
-      <div
-        style={{
-          display: "flex",
-          justifyContent: "flex-end",
-          gap: 8,
-          marginTop: 20,
-        }}
+            {pending ? "Saving…" : "Save profile"}
+          </Button>
+        </>
+      }
+    >
+      <form
+        id="dsh-yawn-profile-form"
+        onSubmit={submit}
+        style={dialogFormStyle}
       >
-        <Button type="button" disabled={pending} onClick={onCancel}>
-          Cancel
-        </Button>
-        <Button
-          type="submit"
-          variant="primary"
-          disabled={
-            pending || !writable || draft.name.trim() === "" || !minutesValid
-          }
+        <label
+          htmlFor="dsh-yawn-profile-name"
+          style={{ ...labelStyle, marginTop: 0 }}
         >
-          {pending ? "Saving…" : "Save profile"}
-        </Button>
-      </div>
-    </form>
+          Name
+        </label>
+        <Input
+          id="dsh-yawn-profile-name"
+          data-modal-autofocus
+          placeholder="standard"
+          value={draft.name}
+          disabled={pending}
+          onChange={(event) => {
+            // Read the value now: the state updater runs after dispatch, when
+            // currentTarget is already null.
+            const name = event.currentTarget.value;
+            setDraft((current) => ({ ...current, name }));
+          }}
+        />
+        <label htmlFor="dsh-yawn-profile-backend" style={labelStyle}>
+          Backend
+        </label>
+        <select
+          id="dsh-yawn-profile-backend"
+          value={draft.backend}
+          disabled={pending}
+          onChange={(event) => {
+            const backend = event.currentTarget.value;
+            setDraft((current) => ({ ...current, backend }));
+          }}
+          style={controlStyle}
+        >
+          {BACKENDS.map((backend) => (
+            <option key={backend} value={backend}>
+              {BACKEND_LABELS[backend] ?? backend}
+            </option>
+          ))}
+        </select>
+        {(BACKEND_FIELDS[draft.backend] ?? []).map((field) => (
+          <div
+            key={field.key}
+            style={{ display: "flex", flexDirection: "column" }}
+          >
+            <label
+              htmlFor={`dsh-yawn-profile-field-${field.key}`}
+              style={labelStyle}
+            >
+              {field.label}
+              {field.kind === "minutes" ? " (minutes)" : ""}
+              {field.optional === true ? (
+                <span style={{ color: "var(--dsw-alias-label-secondary)" }}>
+                  {" "}
+                  optional
+                </span>
+              ) : null}
+            </label>
+            <Input
+              id={`dsh-yawn-profile-field-${field.key}`}
+              inputMode={field.kind === "minutes" ? "decimal" : undefined}
+              placeholder={field.kind === "minutes" ? "default" : undefined}
+              value={draft.fields[field.key] ?? ""}
+              disabled={pending}
+              onChange={(event) => {
+                const value = event.currentTarget.value;
+                setDraft((current) => ({
+                  ...current,
+                  fields: { ...current.fields, [field.key]: value },
+                }));
+              }}
+            />
+          </div>
+        ))}
+        {draft.backend === "buildkite" ? (
+          <div style={{ display: "flex", flexDirection: "column" }}>
+            <label htmlFor="dsh-yawn-buildkite-token" style={labelStyle}>
+              API token
+            </label>
+            <Input
+              id="dsh-yawn-buildkite-token"
+              type="password"
+              autoComplete="off"
+              placeholder={
+                tokenStored
+                  ? "stored (write-only)"
+                  : tokenInfo?.configured
+                    ? "supplied by the environment"
+                    : "paste an API token"
+              }
+              value={token}
+              disabled={pending}
+              onChange={(event) => setToken(event.currentTarget.value)}
+            />
+            <div
+              style={{
+                display: "flex",
+                alignItems: "center",
+                gap: 8,
+                marginTop: 6,
+                color: "var(--dsw-alias-label-secondary)",
+                fontSize: 13,
+                lineHeight: 1.5,
+              }}
+            >
+              <span>
+                {tokenStored
+                  ? "Stored write-only on the control plane for this profile. It never reaches a sandbox."
+                  : tokenInfo?.configured
+                    ? "Currently supplied by an environment variable on the control plane."
+                    : "Used for this profile's Buildkite API calls. Stored write-only on the control plane; it never reaches a sandbox."}
+              </span>
+              {tokenStored ? (
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="ghost"
+                  disabled={pending}
+                  onClick={() => void clearToken()}
+                >
+                  Clear
+                </Button>
+              ) : null}
+            </div>
+          </div>
+        ) : null}
+      </form>
+    </Modal>
   );
 }
