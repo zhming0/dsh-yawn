@@ -192,6 +192,12 @@ built-in Computer use setting that operates the dsh host's desktop. This
 deployment disables that setting and its runtime rows; a profile that had the
 old bundle selected is migrated to the disabled setting on its first boot.
 
+dsh 0.3.0-rc.3 turns that Computer use setting on by default on macOS and
+Windows, and limits the stock `chat` preset to `web_search` and `web_fetch`
+without a working-directory line. The disabled rows still keep Computer use
+off, and a profile patch that replaces `preset-chat.config.plugins` retains
+its own list.
+
 ## VM or other Docker host
 
 The same control-plane image runs as one Docker container on any machine you

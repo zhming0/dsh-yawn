@@ -15,7 +15,8 @@ export const DEFAULT_KAS_READY_TIMEOUT_MS = 3 * 60_000;
 
 /**
  * Agent presets whose sessions never need a sandbox. The stock `chat` preset
- * mounts no file or shell tool, so a sandbox for it would only sit idle.
+ * has no file or shell tool (its native tool root allows only `web_search`
+ * and `web_fetch`), so a sandbox for it would only sit idle.
  * `SandboxManager.needsSandbox` reads the list.
  */
 export const DEFAULT_NO_SANDBOX_PRESETS = ["chat"] as const;
