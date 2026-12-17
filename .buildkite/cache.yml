@@ -1,19 +1,6 @@
 # Checkout-root caches. Cache paths resolve against the working directory;
-# runner/ has its own cache.yml.
+# runner/ has its own cache.yml. The mise plugin caches the toolchain itself.
 caches:
-  # Toolchains from mise.toml. A step installs only the tools it uses, so an
-  # entry can hold a subset; a restore is still a safe head start.
-  - name: mise
-    cache_key:
-      - "v1"
-      - agent: "os"
-      - agent: "arch"
-        fallback_limit: true
-      - checksum: "mise.toml"
-      - checksum: ".buildkite/steps/lib/mise.bash"
-    target_paths:
-      - "~/.local/share/mise"
-
   # pnpm download store, hardlinked into node_modules by `pnpm install`.
   - name: pnpm
     cache_key:
