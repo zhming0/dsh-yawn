@@ -570,6 +570,26 @@ func TestSetupRestoresGitCredentialHelperOnAMachineThatAlreadyRanSetup(t *testin
 	}
 }
 
+func TestSetupReplacesMultipleGitCredentialHelpers(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	configPath := filepath.Join(home, ".gitconfig")
+	if err := os.WriteFile(configPath, []byte("[credential]\n\thelper = store\n\thelper = cache\n"), 0644); err != nil {
+		t.Fatal(err)
+	}
+	service := newSetupService(t)
+	if _, err := service.Setup(context.Background(), connect.NewRequest(&v1.SetupRequest{Workspace: t.TempDir()})); err != nil {
+		t.Fatal(err)
+	}
+	config, err := os.ReadFile(configPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(config), "dsh-yawn-runner git-credential") {
+		t.Fatalf("credential helper was not set: %s", config)
+	}
+}
+
 func TestSetupClonesBelowFilesystemRoot(t *testing.T) {
 	home := t.TempDir()
 	source := t.TempDir()
