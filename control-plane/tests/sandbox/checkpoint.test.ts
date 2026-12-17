@@ -210,6 +210,13 @@ describe("checkpoint scripts", () => {
           ? resolve(undefined)
           : reject(new Error(`${label} exited ${code}: ${stderr}`)),
       );
+      child.stdin?.on("error", (error: NodeJS.ErrnoException) => {
+        // A refused restore exits before reading stdin, so the pipe closes
+        // under the write with EPIPE; close reports the real failure.
+        if (error.code !== "EPIPE") {
+          reject(error);
+        }
+      });
     });
     child.stdin?.end(stdin);
     return done;
