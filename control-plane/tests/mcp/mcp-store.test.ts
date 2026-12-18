@@ -1,4 +1,11 @@
-import { mkdtemp, readFile, rm, stat, writeFile } from "node:fs/promises";
+import {
+  mkdir,
+  mkdtemp,
+  readFile,
+  rm,
+  stat,
+  writeFile,
+} from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -15,6 +22,29 @@ describe("MCP server store", () => {
 
   afterEach(async () => {
     await rm(directory, { recursive: true, force: true });
+  });
+
+  it("still refreshes after a failed write", async () => {
+    const stateDirectory = join(directory, "state");
+    const store = new McpServerStore({
+      path: join(stateDirectory, "mcp.json"),
+    });
+    await store.initialize();
+    await rm(stateDirectory, { recursive: true, force: true });
+    await writeFile(stateDirectory, "block the state directory");
+    await expect(
+      store.upsert({
+        serverName: "demo",
+        url: "https://demo.example/mcp",
+        auth: "none",
+        enabled: true,
+        offByDefault: false,
+      }),
+    ).rejects.toThrow();
+
+    await rm(stateDirectory);
+    await mkdir(stateDirectory);
+    await expect(store.refresh()).resolves.toBeUndefined();
   });
 
   it("round-trips entries sorted by name in an owner-only file", async () => {

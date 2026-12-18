@@ -1,4 +1,4 @@
-import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -25,6 +25,23 @@ describe("credential broker", () => {
 
   afterEach(async () => {
     await rm(directory, { recursive: true, force: true });
+  });
+
+  it("still refreshes after a failed write", async () => {
+    const stateDirectory = join(directory, "state");
+    const broker = new CredentialBroker({
+      path: join(stateDirectory, "broker.json"),
+    });
+    await broker.initialize();
+    await rm(stateDirectory, { recursive: true, force: true });
+    await writeFile(stateDirectory, "block the state directory");
+    await expect(
+      broker.setSecret(GLOBAL_SECRET_SCOPE, "API_KEY", "value"),
+    ).rejects.toThrow();
+
+    await rm(stateDirectory);
+    await mkdir(stateDirectory);
+    await expect(broker.refresh()).resolves.toBeUndefined();
   });
 
   it("stores secret names without exposing values in listings", async () => {

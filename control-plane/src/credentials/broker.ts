@@ -67,7 +67,9 @@ export class CredentialBroker {
 
   /** Pick up changes made by the companion CLI before the next command runs. */
   async refresh(): Promise<void> {
-    await this.writeChain;
+    // A failed write reports only to its caller; a later refresh must still
+    // read the file instead of inheriting the rejected chain.
+    await this.writeChain.catch(() => undefined);
     try {
       this.state = parseBrokerFile(
         JSON.parse(await readFile(this.options.path, "utf8")),
