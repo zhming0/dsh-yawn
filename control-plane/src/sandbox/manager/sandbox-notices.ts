@@ -100,7 +100,7 @@ export class SandboxNotices implements LifecycleHooks {
         return decision;
       }
       return {
-        kind: "enter" as const,
+        ...decision,
         messages: [noticeMessage(notice), ...decision.messages],
       };
     });
