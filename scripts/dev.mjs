@@ -26,10 +26,18 @@
  */
 
 import { execFile, spawn } from "node:child_process";
-import { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import {
+  existsSync,
+  mkdirSync,
+  readFileSync,
+  realpathSync,
+  rmSync,
+  statSync,
+  writeFileSync,
+} from "node:fs";
 import { createServer } from "node:net";
 import { networkInterfaces } from "node:os";
-import { dirname, join, resolve } from "node:path";
+import { basename, dirname, join, parse, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
 
@@ -65,18 +73,107 @@ function parseArguments(argv) {
     if (!token.startsWith("--")) {
       continue;
     }
-    const [name, inline] = token.slice(2).split("=", 2);
-    const next = rest[index + 1];
-    if (inline !== undefined) {
-      flags[name] = inline;
-    } else if (next !== undefined && !next.startsWith("--")) {
-      flags[name] = next;
-      index += 1;
-    } else {
-      flags[name] = "";
+    const raw = token.slice(2);
+    const equals = raw.indexOf("=");
+    const name = equals === -1 ? raw : raw.slice(0, equals);
+    if (name === "") {
+      throw new Error("invalid flag: --");
     }
+    if (name === "purge") {
+      if (equals !== -1) {
+        flags.purge = raw.slice(equals + 1);
+        continue;
+      }
+      const next = rest[index + 1];
+      if (next === "true" || next === "false") {
+        flags.purge = next;
+        index += 1;
+      } else {
+        flags.purge = "";
+      }
+      continue;
+    }
+    let value;
+    if (equals !== -1) {
+      value = raw.slice(equals + 1);
+    } else {
+      const next = rest[index + 1];
+      if (next === undefined || next.startsWith("--")) {
+        throw new Error(`missing value for --${name}`);
+      }
+      value = next;
+      index += 1;
+    }
+    if (value.trim() === "") {
+      throw new Error(`missing value for --${name}`);
+    }
+    flags[name] = value;
   }
   return { command, flags };
+}
+
+/** Resolve symlinks in the existing part of a path. */
+function canonicalPath(path) {
+  let existing = resolve(path);
+  const tail = [];
+  while (!existsSync(existing)) {
+    const parent = dirname(existing);
+    if (parent === existing) {
+      break;
+    }
+    tail.unshift(basename(existing));
+    existing = parent;
+  }
+  try {
+    return join(realpathSync(existing), ...tail);
+  } catch {
+    return resolve(path);
+  }
+}
+
+function contains(parent, child) {
+  const prefix = parent.endsWith(sep) ? parent : `${parent}${sep}`;
+  return child === parent || child.startsWith(prefix);
+}
+
+function sameFile(left, right) {
+  try {
+    const leftStat = statSync(left);
+    const rightStat = statSync(right);
+    return leftStat.dev === rightStat.dev && leftStat.ino === rightStat.ino;
+  } catch {
+    return false;
+  }
+}
+
+function isCheckoutOrAncestor(home, root) {
+  if (contains(home, root)) {
+    return true;
+  }
+  for (let current = root; ; ) {
+    if (sameFile(home, current)) {
+      return true;
+    }
+    const parent = dirname(current);
+    if (parent === current) {
+      return false;
+    }
+    current = parent;
+  }
+}
+
+/** Resolve the scratch home, refusing a path that would wipe the checkout. */
+function scratchHome(flags) {
+  const home = resolve(flags.home ?? DEFAULT_HOME);
+  const canonical = canonicalPath(home);
+  const root = canonicalPath(ROOT);
+  if (
+    canonical === parse(canonical).root ||
+    isCheckoutOrAncestor(canonical, root)
+  ) {
+    throw new Error(`refusing to use ${home} as the scratch home`);
+  }
+  return home;
 }
 
 function statePath(home) {
@@ -345,7 +442,7 @@ async function removeSandboxes(home) {
 
 /** Bring up the scratch control plane, then run it until it exits. */
 async function start(flags) {
-  const home = resolve(flags.home ?? DEFAULT_HOME);
+  const home = scratchHome(flags);
   const runnerImage = flags["runner-image"] ?? DEFAULT_RUNNER_IMAGE;
 
   const previous = readState(home);
@@ -451,7 +548,7 @@ async function start(flags) {
  * about the leftovers that outlive it.
  */
 async function clean(flags) {
-  const home = resolve(flags.home ?? DEFAULT_HOME);
+  const home = scratchHome(flags);
   const state = readState(home);
   if (state === undefined) {
     progress(`dev: nothing recorded at ${statePath(home)}`);
@@ -474,8 +571,6 @@ async function clean(flags) {
   }
 }
 
-const { command, flags } = parseArguments(process.argv.slice(2));
-
 const usage = `usage: node scripts/dev.mjs <command>
 
   start [--runner-image <tag>] [--control-plane-url <ws url>]
@@ -484,6 +579,7 @@ const usage = `usage: node scripts/dev.mjs <command>
 
 let exitCode = 0;
 try {
+  const { command, flags } = parseArguments(process.argv.slice(2));
   if (command === "start") {
     exitCode = await start(flags);
   } else if (command === "clean") {
