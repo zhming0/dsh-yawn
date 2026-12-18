@@ -99,7 +99,10 @@ resolved at all (absent or disposed ancestor) falls back to its own sandbox,
 and the fallback is logged as a warning.
 
 A preset that mounts no file or shell tool gets no sandbox at all. The stock
-`chat` preset is one. `SandboxManager.needsSandbox` reads an agent's live
+`chat` preset is one; since dsh 0.3.0-rc.3 its scoped native tool root allows
+only `web_search` and `web_fetch`, and its scoped working-directory-context
+row omits the directory line while the Host row still validates the directory
+before requests. `SandboxManager.needsSandbox` reads an agent's live
 composition against the sandbox-manager row's `noSandboxPresets` (default
 `[chat]`) the way `mcp-tool-exclusion` reads its `excludedPresets`: through
 `composedPreset`, never the session header, so a preset the Web UI picks later
@@ -509,15 +512,19 @@ sandbox subprocess seam and report programs installed in the sandbox.
 
 Computer Use is off. dsh's Web composition ships it as a built-in plugin
 setting whose native providers operate the desktop of the machine running
-dsh, outside every sandbox. The bundle disables `ui-cua` and its `cua-runtime`
+dsh, outside every sandbox; since dsh 0.3.0-rc.3 the setting defaults on on
+macOS and Windows. The bundle disables `ui-cua` and its `cua-runtime`
 group, which covers the provider, preview, and animation rows, so a migrated
 `ui-cua.enabled: true` in the profile does not turn it back on. The row-id
 test reads every patch file a bundle declares, not only its
 `cordis.patch.yml`, so a split patch layer cannot hide a vanished row.
 
 Since dsh 0.2.1 one service, `workingDirectory`, owns each session's current
-directory. Tools take their cwd from it and every model request carries it as a
-"Current working directory" line. dsh 0.2.3 removed the model-facing
+directory. Tools take their cwd from it and, unless the preset suppresses
+optional runtime context, every model request carries it as a "Current working
+directory" line; the stock `chat` preset suppresses it with a scoped
+working-directory-context row while the Host row still validates the
+directory. dsh 0.2.3 removed the model-facing
 `working_directory` tool: the directory now changes only through Host
 operations such as `enter_worktree`, which this deployment does not mount.
 The service still starts from the session `cwd`, which is the anchor, so the

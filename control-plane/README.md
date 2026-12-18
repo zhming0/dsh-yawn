@@ -458,9 +458,10 @@ fails, and its error names the missing setting. Add a profile — in the
 send the prompt again.
 
 A session's first sandbox is provisioned by its first prompt, unless the
-session's preset is in `noSandboxPresets`: the stock `chat` preset mounts no
-file or shell tool, so its sessions never start one, and nothing is copied
-into a sandbox for them. The preset is read at each step, so a session moved
+session's preset is in `noSandboxPresets`: the stock `chat` preset has no file
+or shell tool — its native tool root allows only `web_search` and `web_fetch`
+— so its sessions never start one, and nothing is copied into a sandbox for
+them. The preset is read at each step, so a session moved
 onto or off such a preset in the Web UI changes at its next prompt. Until a
 session has a sandbox, a browser-side file or command read is refused with
 "This session has no sandbox yet. Send a prompt to start one." instead of

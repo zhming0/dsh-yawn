@@ -3,8 +3,10 @@
  * coordinates.
  *
  * Since dsh 0.2.1 one service owns each session's current directory. Tools
- * take their cwd from it, the model reads it in every request as "Current
- * working directory: <path>", and the `working_directory` tool changes it.
+ * take their cwd from it, and the model reads it as "Current working
+ * directory: <path>" unless the preset suppresses optional runtime context
+ * (the stock `chat` preset does, while its Host row still validates the
+ * directory). Host operations change it.
  * It starts from the session header's cwd, which here is the control plane's
  * bookkeeping anchor: a host path that does not exist inside the sandbox.
  * Tools would still work, because this package's filesystem and subprocess
