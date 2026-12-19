@@ -228,6 +228,25 @@ For changes to the MCP pool, the per-session switches, or `mcp-tool-exclusion`. 
 2. Start a session and ask the model to call one of the server's tools. The call must appear in the conversation with the server's result, and the server's own log must show it.
 3. Turn the server off in the session's **MCP** tab and ask again. The tool must fail as unknown, and the server must see no call.
 
+### Session tools
+
+For changes to `session-tools`, session creation, or a dsh upgrade that touches
+`sessionController.create`. You need two Workspaces, for example a repository
+Workspace and the Scratch Workspace.
+
+1. In a standard session in the repository Workspace, ask the model to call
+   `list_workspaces`, then `create_session` in the Scratch Workspace with a
+   title and a first prompt such as "Reply with pong."
+2. The result must contain the new `session_id`, and the session must appear in
+   the Web UI under Scratch with that title. Its first prompt must run in its
+   own sandbox, not the caller's.
+3. Ask the caller to call `wait_session` on that id. Its `last_message` must
+   contain `pong`.
+4. Repeat with `create_session` targeting the caller's own Workspace. That
+   covers the other branch: the new header cwd must stay the Workspace's host
+   anchor, not `/workspace/repository`, and the session must attach to the
+   Workspace.
+
 ### PTC mode
 
 For changes to the PTC channel, the `ptc-runtime` row, or the bootstrap the

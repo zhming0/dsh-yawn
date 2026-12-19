@@ -233,6 +233,14 @@
     - id: sandbox-working-directory
       name: '@zhming0/dsh-yawn/working-directory'
 
+    # Runs Session creation on the host filesystem even when create_session
+    # starts it from inside the calling agent's turn: dsh canonicalizes the
+    # new Session header cwd through fs.resolve, and the sandbox filesystem
+    # would otherwise resolve the workspace anchor inside the caller's
+    # sandbox. Same wait-not-inject shape as the rows around it.
+    - id: sandbox-session-controller
+      name: '@zhming0/dsh-yawn/session-controller'
+
     # Runs the Web Files and Preview sidebar (the stock workspace-files row
     # above) as the session it serves. Waits for the Web-only services instead
     # of injecting them, so a headless profile still boots with this row.
