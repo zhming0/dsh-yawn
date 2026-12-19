@@ -45,7 +45,8 @@ pnpm test:kas
 ```
 
 `docker buildx bake dev` builds the runner image for the current machine. The
-release build covers `linux/amd64` and `linux/arm64`.
+release build covers `linux/amd64` and `linux/arm64`. The runner CI step also
+cross-compiles for `darwin/arm64` and `windows/amd64`.
 
 The Docker smoke test checks runner registration, secret injection, bundled
 command-line tools, first-run setup, and file survival across stop/start. The
