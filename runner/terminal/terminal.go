@@ -14,11 +14,11 @@ import (
 	"strings"
 	"sync"
 	"sync/atomic"
-	"syscall"
 	"time"
 
 	"connectrpc.com/connect"
 	v1 "github.com/zhming0/dsh-yawn/runner/gen/dsh/yawn/v1"
+	"github.com/zhming0/dsh-yawn/runner/process"
 )
 
 // Options is what a terminal needs from the runner that owns it.
@@ -71,16 +71,6 @@ const (
 	// the session instead.
 	terminalKillSignal = "SIGKILL"
 )
-
-// Signals the terminal control accepts by name, kept member-identical to
-// `SubprocessTerminalSignal` in @deepseek-ai/dsh-subprocess.
-var terminalSignals = map[string]syscall.Signal{
-	"SIGINT":  syscall.SIGINT,
-	"SIGTERM": syscall.SIGTERM,
-	"SIGKILL": syscall.SIGKILL,
-	"SIGTSTP": syscall.SIGTSTP,
-	"SIGHUP":  syscall.SIGHUP,
-}
 
 // Terminal runs one interactive terminal session over a bidirectional stream:
 // the first request allocates a PTY and starts the command as its session
@@ -392,12 +382,9 @@ func (t *terminalSession) wait() {
 		commandError := t.cmd.Wait()
 		outcome := v1.TerminalExited{}
 		if commandError != nil {
-			var exitError *exec.ExitError
-			if errors.As(commandError, &exitError) {
-				outcome.ExitCode = int32(exitError.ExitCode())
-				if status, ok := exitError.Sys().(syscall.WaitStatus); ok && status.Signaled() {
-					outcome.Signal = status.Signal().String()
-				}
+			if exitCode, signal, ok := process.ExitStatus(commandError); ok {
+				outcome.ExitCode = exitCode
+				outcome.Signal = signal
 			} else {
 				// The command never ran to a status; report the conventional
 				// failure code the exec path uses for the same situation.
@@ -419,9 +406,9 @@ func (t *terminalSession) outcome() *v1.TerminalExited {
 // unblocks the output pump and hangs up every remaining member.
 func (t *terminalSession) terminate() {
 	t.terminateOnce.Do(func() {
-		_ = terminatePTYGroup(t.pid, syscall.SIGTERM)
+		_ = terminatePTY(t.pid)
 		if !t.waitQuiescent(t.grace) {
-			_ = terminatePTYGroup(t.pid, syscall.SIGKILL)
+			_ = killPTY(t.pid)
 			t.waitQuiescent(terminalDefaultGrace)
 		}
 		t.close()

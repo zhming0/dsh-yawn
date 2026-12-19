@@ -10,10 +10,11 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
-	"syscall"
+	"time"
 
 	"connectrpc.com/connect"
 	v1 "github.com/zhming0/dsh-yawn/runner/gen/dsh/yawn/v1"
+	"github.com/zhming0/dsh-yawn/runner/process"
 )
 
 // aptCacheLimitBytes bounds the .deb cache the workspace volume carries. The
@@ -30,7 +31,7 @@ const setupErrorTailBytes = 4 << 10
 func (s *Service) run(ctx context.Context, dir string, argv ...string) error {
 	cmd := exec.Command(argv[0], argv[1:]...)
 	cmd.Dir, cmd.Env = dir, s.environment(nil)
-	cmd.SysProcAttr = processGroup()
+	process.Configure(cmd)
 	stdout := &tailBuffer{limit: setupErrorTailBytes}
 	stderr := &tailBuffer{limit: setupErrorTailBytes}
 	// Writers make os/exec copy through pipes, and Wait drains those pipes
@@ -57,7 +58,7 @@ func (s *Service) run(ctx context.Context, dir string, argv ...string) error {
 		}
 		return commandFailure(argv, commandError, stdout.String(), stderr.String())
 	case <-ctx.Done():
-		terminateProcessGroup(cmd.Process.Pid, done)
+		process.TerminateGroup(cmd.Process.Pid, 2*time.Second, done)
 		return ctx.Err()
 	}
 }
@@ -301,5 +302,3 @@ func directoryBytes(root string) (int64, error) {
 	})
 	return total, err
 }
-
-func processGroup() *syscall.SysProcAttr { return &syscall.SysProcAttr{Setpgid: true} }

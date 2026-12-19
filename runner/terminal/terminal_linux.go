@@ -103,3 +103,11 @@ func signalPTYGroup(pgid int, signal syscall.Signal) error {
 func terminatePTYGroup(pid int, signal syscall.Signal) error {
 	return unix.Kill(-pid, signal)
 }
+
+func terminatePTY(pid int) error {
+	return terminatePTYGroup(pid, syscall.SIGTERM)
+}
+
+func killPTY(pid int) error {
+	return terminatePTYGroup(pid, syscall.SIGKILL)
+}
