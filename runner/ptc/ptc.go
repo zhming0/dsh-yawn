@@ -12,11 +12,9 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"net"
 	"os"
 	"os/exec"
 	"strings"
-	"syscall"
 	"time"
 
 	"connectrpc.com/connect"
@@ -118,16 +116,8 @@ func (h *Handler) Run(ctx context.Context, stream *connect.BidiStream[v1.RunRequ
 		runDuration.Record(ctx, time.Since(startedAt).Seconds())
 	}()
 
-	pair, err := syscall.Socketpair(syscall.AF_UNIX, syscall.SOCK_STREAM|syscall.SOCK_CLOEXEC, 0)
+	childFile, control, err := openControlChannel()
 	if err != nil {
-		return connect.NewError(connect.CodeInternal, err)
-	}
-	childFile := os.NewFile(uintptr(pair[1]), "dsh-control-child")
-	parentFile := os.NewFile(uintptr(pair[0]), "dsh-control-parent")
-	control, err := net.FileConn(parentFile)
-	_ = parentFile.Close()
-	if err != nil {
-		_ = childFile.Close()
 		return connect.NewError(connect.CodeInternal, err)
 	}
 	defer func() { _ = control.Close() }()
@@ -208,9 +198,7 @@ func (h *Handler) Run(ctx context.Context, stream *connect.BidiStream[v1.RunRequ
 		for {
 			message, err := stream.Receive()
 			if err != nil {
-				if unix, ok := control.(*net.UnixConn); ok {
-					_ = unix.CloseWrite()
-				}
+				closeControlWrite(control)
 				return
 			}
 			if message.GetStart() != nil {
