@@ -39,3 +39,11 @@ func signalPTYGroup(_ int, _ syscall.Signal) error {
 func terminatePTYGroup(_ int, _ syscall.Signal) error {
 	return errTerminalUnsupported
 }
+
+func terminatePTY(_ int) error {
+	return errTerminalUnsupported
+}
+
+func killPTY(_ int) error {
+	return errTerminalUnsupported
+}

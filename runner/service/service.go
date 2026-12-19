@@ -20,6 +20,7 @@ import (
 
 	"connectrpc.com/connect"
 	v1 "github.com/zhming0/dsh-yawn/runner/gen/dsh/yawn/v1"
+	"github.com/zhming0/dsh-yawn/runner/process"
 	"go.opentelemetry.io/otel"
 	"go.opentelemetry.io/otel/metric"
 )
@@ -223,7 +224,7 @@ func (s *Service) Exec(ctx context.Context, request *connect.Request[v1.ExecRequ
 	if len(request.Msg.Stdin) > 0 {
 		cmd.Stdin = bytes.NewReader(request.Msg.Stdin)
 	}
-	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+	process.Configure(cmd)
 	// Stream through writers rather than StdoutPipe/StderrPipe. os/exec
 	// documents that Wait must not run before the caller has read a pipe to
 	// EOF: Wait closes the parent's end of a StdoutPipe as soon as the command
@@ -248,7 +249,7 @@ func (s *Service) Exec(ctx context.Context, request *connect.Request[v1.ExecRequ
 	go func() {
 		select {
 		case <-execCtx.Done():
-			terminateProcessGroup(cmd.Process.Pid, waitDone)
+			process.TerminateGroup(cmd.Process.Pid, 2*time.Second, waitDone)
 		case <-waitDone:
 		}
 	}()
@@ -276,11 +277,9 @@ func (s *Service) Exec(ctx context.Context, request *connect.Request[v1.ExecRequ
 	}
 	exit := &v1.ExecExited{}
 	if commandError != nil {
-		if exitError, ok := commandError.(*exec.ExitError); ok {
-			exit.ExitCode = int32(exitError.ExitCode())
-			if waitStatus, ok := exitError.Sys().(syscall.WaitStatus); ok && waitStatus.Signaled() {
-				exit.Signal = waitStatus.Signal().String()
-			}
+		if exitCode, signal, ok := process.ExitStatus(commandError); ok {
+			exit.ExitCode = exitCode
+			exit.Signal = signal
 		} else if !errors.Is(commandError, exec.ErrWaitDelay) {
 			// ErrWaitDelay is not a failure of the command itself: it exited,
 			// and only a process it left behind held a pipe open past the
@@ -289,24 +288,6 @@ func (s *Service) Exec(ctx context.Context, request *connect.Request[v1.ExecRequ
 		}
 	}
 	return stream.Send(&v1.ExecResponse{Event: &v1.ExecResponse_Exited{Exited: exit}})
-}
-
-func terminateProcessGroup(pid int, done <-chan struct{}) {
-	select {
-	case <-done:
-		return
-	default:
-	}
-	_ = syscall.Kill(-pid, syscall.SIGTERM)
-	timer := time.NewTimer(2 * time.Second)
-	defer timer.Stop()
-	select {
-	case <-done:
-		return
-	case <-timer.C:
-		_ = syscall.Kill(-pid, syscall.SIGKILL)
-		<-done
-	}
 }
 
 func (s *Service) ResolveExecutable(_ context.Context, request *connect.Request[v1.ResolveExecutableRequest]) (*connect.Response[v1.ResolveExecutableResponse], error) {

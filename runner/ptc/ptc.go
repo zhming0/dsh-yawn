@@ -21,6 +21,7 @@ import (
 
 	"connectrpc.com/connect"
 	v1 "github.com/zhming0/dsh-yawn/runner/gen/dsh/yawn/v1"
+	"github.com/zhming0/dsh-yawn/runner/process"
 	"go.opentelemetry.io/otel"
 	"go.opentelemetry.io/otel/metric"
 )
@@ -137,7 +138,7 @@ func (h *Handler) Run(ctx context.Context, stream *connect.BidiStream[v1.RunRequ
 	if len(start.GetStdin()) > 0 {
 		cmd.Stdin = bytes.NewReader(start.GetStdin())
 	}
-	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+	process.Configure(cmd)
 	inheritance, err := channelInheritance(childFile)
 	if err != nil {
 		_ = childFile.Close()
@@ -166,7 +167,7 @@ func (h *Handler) Run(ctx context.Context, stream *connect.BidiStream[v1.RunRequ
 	go func() {
 		select {
 		case <-execCtx.Done():
-			terminateProcessGroup(cmd.Process.Pid, waitDone)
+			process.TerminateGroup(cmd.Process.Pid, termGrace, waitDone)
 		case <-waitDone:
 		}
 	}()
@@ -281,11 +282,9 @@ func (h *Handler) Run(ctx context.Context, stream *connect.BidiStream[v1.RunRequ
 	}
 	exit := &v1.RunExited{}
 	if commandError != nil {
-		if exitError, ok := commandError.(*exec.ExitError); ok {
-			exit.ExitCode = int32(exitError.ExitCode())
-			if waitStatus, ok := exitError.Sys().(syscall.WaitStatus); ok && waitStatus.Signaled() {
-				exit.Signal = waitStatus.Signal().String()
-			}
+		if exitCode, signal, ok := process.ExitStatus(commandError); ok {
+			exit.ExitCode = exitCode
+			exit.Signal = signal
 		} else if !errors.Is(commandError, exec.ErrWaitDelay) {
 			// ErrWaitDelay is not a failure of the command itself: it exited,
 			// and only a process it left behind held a pipe open past the
@@ -378,25 +377,5 @@ func (w execChunkWriter) Write(data []byte) (int, error) {
 		return len(data), nil
 	case <-w.ctx.Done():
 		return 0, w.ctx.Err()
-	}
-}
-
-// terminateProcessGroup ends the command's process group, escalating from TERM
-// to KILL when the group does not exit inside the grace.
-func terminateProcessGroup(pid int, done <-chan struct{}) {
-	select {
-	case <-done:
-		return
-	default:
-	}
-	_ = syscall.Kill(-pid, syscall.SIGTERM)
-	timer := time.NewTimer(termGrace)
-	defer timer.Stop()
-	select {
-	case <-done:
-		return
-	case <-timer.C:
-		_ = syscall.Kill(-pid, syscall.SIGKILL)
-		<-done
 	}
 }
