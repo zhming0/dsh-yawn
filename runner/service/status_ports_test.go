@@ -33,6 +33,26 @@ func TestParseListeningPorts(t *testing.T) {
 	}
 }
 
+// The shape of macOS `netstat -an -p tcp`: local ports follow the last dot
+// of the local address, and LISTEN rows carry the state in the final column.
+const darwinNetstatTCP = `Active Internet connections (including servers)
+Proto Recv-Q Send-Q  Local Address          Foreign Address        (state)
+tcp4       0      0  127.0.0.1.3000         *.*                    LISTEN
+tcp6       0      0  ::1.5173               *.*                    LISTEN
+tcp4       0      0  127.0.0.1.3000         127.0.0.1.54321        ESTABLISHED
+tcp46      0      0  *.8080                 *.*                    LISTEN
+tcp4       0      0  *.22                   *.*                    LISTEN
+tcp4       0      0  *.notaport             *.*                    LISTEN
+`
+
+func TestParseDarwinListeningPorts(t *testing.T) {
+	got := parseDarwinListeningPorts(darwinNetstatTCP)
+	want := []int32{22, 3000, 5173, 8080}
+	if !slices.Equal(got, want) {
+		t.Fatalf("ports = %v, want %v", got, want)
+	}
+}
+
 func TestParseListeningPortsWithoutProcNet(t *testing.T) {
 	if got := parseListeningPorts(); len(got) != 0 {
 		t.Fatalf("ports = %v, want none", got)
