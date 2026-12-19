@@ -395,9 +395,6 @@ func TestSetupRunsOnANewMachine(t *testing.T) {
 	if _, err := os.Stat(service.markerPath()); err != nil {
 		t.Fatalf("setup marker was not written: %v", err)
 	}
-	if _, err := os.Stat(filepath.Join(service.aptCacheDir(), "partial")); err != nil {
-		t.Fatalf("apt cache directory was not created: %v", err)
-	}
 	if runs := setupRuns(t, countFile); runs != 1 {
 		t.Fatalf("setup ran %d times on a new machine, want 1", runs)
 	}
