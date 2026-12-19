@@ -280,6 +280,14 @@ func TestEnvironmentForwardsDockerHost(t *testing.T) {
 	}
 }
 
+func TestEnvironmentForwardsCredentialSocket(t *testing.T) {
+	t.Setenv("CREDENTIAL_SOCKET", "/tmp/custom-credentials.sock")
+	env := New("box").environment(nil)
+	if envValue(env, "CREDENTIAL_SOCKET") != "/tmp/custom-credentials.sock" {
+		t.Fatalf("CREDENTIAL_SOCKET not forwarded: %v", env)
+	}
+}
+
 func TestEnvironmentForwardsNpmPrefix(t *testing.T) {
 	t.Setenv("NPM_CONFIG_PREFIX", "/workspace/home/.local")
 	env := New("box").environment(nil)
@@ -292,8 +300,8 @@ func TestMachinePathsComeFromEnvironment(t *testing.T) {
 	t.Setenv("DSH_YAWN_WORKSPACE", "")
 	t.Setenv("DSH_YAWN_STATE_DIR", "")
 	defaults := New("box")
-	if defaults.defaultWorkspacePath != defaultWorkspace ||
-		defaults.stateDir != defaultStateDir ||
+	if defaults.defaultWorkspacePath != platformDefaultWorkspace() ||
+		defaults.stateDir != platformDefaultStateDir() ||
 		defaults.volumeRoot != defaultVolumeRoot {
 		t.Fatalf("empty env changed defaults: workspace=%q state=%q volume=%q",
 			defaults.defaultWorkspacePath, defaults.stateDir, defaults.volumeRoot)
