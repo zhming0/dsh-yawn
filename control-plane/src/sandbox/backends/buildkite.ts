@@ -1,6 +1,7 @@
 import { createHash, randomBytes } from "node:crypto";
 
 import { SandboxNotFoundError } from "../../core/types.js";
+import { RUNNER_VERSION } from "../runner-image.js";
 import type {
   BackendReference,
   SandboxBackend,
@@ -118,6 +119,7 @@ export class BuildkiteBackend implements SandboxBackend {
           DSH_YAWN_SANDBOX_ID: sandboxId,
           DSH_YAWN_CONTROL_PLANE_URL: this.options.controlPlaneUrl,
           DSH_YAWN_RUNNER_IMAGE: this.options.image,
+          DSH_YAWN_RUNNER_VERSION: RUNNER_VERSION,
         },
         meta_data: { [SESSION_METADATA_KEY]: spec.sessionId },
       });

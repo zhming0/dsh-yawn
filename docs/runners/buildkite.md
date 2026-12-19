@@ -21,6 +21,8 @@ Install the [control plane](../control-plane.md) first.
 - A pipeline in a Buildkite cluster. Only clustered agents can read Buildkite
   secrets.
 - Hosted Linux agents, or self-hosted agents that can run Docker.
+- For macOS sandboxes: a hosted macOS queue (arm64), with `git`, `bash`, and
+  `rg` (ripgrep) on `PATH`.
 - A tunnel address the agents can reach. Agents are not on the control-plane
   host, so an in-cluster address will not work.
 
@@ -53,6 +55,58 @@ root; the command launches the runner as `sandbox` (UID 1000) with
 `runuser`: the command needs to keep the `DSH_YAWN_*` job variables while
 resetting `HOME`.
 
+### Hosted macOS agents
+
+For hosted macOS agents, use the release binary instead of an image. The
+control plane passes `DSH_YAWN_RUNNER_VERSION` with the build; never pin a
+version in the pipeline.
+
+```yaml
+steps:
+  - label: dsh sandbox
+    command: |
+      set -euo pipefail
+      dir="$(mktemp -d)"
+      curl -fsSL -o "$dir/dsh-yawn-runner-darwin-arm64" \
+        "https://github.com/zhming0/dsh-yawn/releases/download/${DSH_YAWN_RUNNER_VERSION}/dsh-yawn-runner-darwin-arm64"
+      curl -fsSL -o "$dir/dsh-yawn-runner-darwin-arm64.sha256" \
+        "https://github.com/zhming0/dsh-yawn/releases/download/${DSH_YAWN_RUNNER_VERSION}/dsh-yawn-runner-darwin-arm64.sha256"
+      (cd "$dir" && shasum -a 256 -c dsh-yawn-runner-darwin-arm64.sha256)
+      mv "$dir/dsh-yawn-runner-darwin-arm64" "$dir/dsh-yawn-runner"
+      chmod +x "$dir/dsh-yawn-runner"
+      export PATH="$dir:$PATH"
+      export DSH_YAWN_STATE_DIR="$HOME/.dsh-yawn"
+      export CREDENTIAL_SOCKET="$DSH_YAWN_STATE_DIR/credentials.sock"
+      exec "$dir/dsh-yawn-runner"
+    checkout:
+      skip: true
+    secrets:
+      DSH_YAWN_REGISTRATION_TOKEN: DSH_YAWN_REGISTRATION_TOKEN
+    timeout_in_minutes: 240
+    agents:
+      queue: your-macos-queue
+```
+
+Set `queue` to the hosted macOS queue in your Buildkite cluster.
+
+The macOS profile needs a writable workspace because macOS `/` is read-only,
+and should mark the platform so the model receives macOS instructions:
+
+```yaml
+profiles:
+  macos:
+    backend: buildkite
+    organization: acme
+    pipeline: dsh-yawn-macos
+    controlPlaneUrl: wss://dsh.example.com/tunnel
+    workspace: /tmp/dsh-yawn/repository
+    platform: macos
+```
+
+Hosted agents are single-use, so the workspace does not need to be shared
+between sessions. Interactive terminals and PTC are Linux-only; macOS refuses
+both.
+
 For self-hosted agents, use Docker instead:
 
 ```yaml
@@ -73,9 +127,9 @@ steps:
 
 Things the pipeline must get right:
 
-- `DSH_YAWN_RUNNER_IMAGE`, `DSH_YAWN_SANDBOX_ID`, and
-  `DSH_YAWN_CONTROL_PLANE_URL` come from the build environment the control
-  plane sets. Never pin a runner image in the pipeline.
+- `DSH_YAWN_RUNNER_IMAGE`, `DSH_YAWN_RUNNER_VERSION`, `DSH_YAWN_SANDBOX_ID`,
+  and `DSH_YAWN_CONTROL_PLANE_URL` come from the build environment the control
+  plane sets. Never pin a runner image or version in the pipeline.
 - `secrets` maps a
   [Buildkite secret](https://buildkite.com/docs/pipelines/security/secrets/buildkite-secrets)
   into the job: the key on the left is the variable the runner reads, and the
