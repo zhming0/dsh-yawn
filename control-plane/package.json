@@ -51,6 +51,10 @@
       "types": "./dist/sessions/session-tools.d.ts",
       "default": "./dist/sessions/session-tools.js"
     },
+    "./session-controller": {
+      "types": "./dist/sessions/session-controller.d.ts",
+      "default": "./dist/sessions/session-controller.js"
+    },
     "./creator-bundles": {
       "types": "./dist/creator/bundles.d.ts",
       "default": "./dist/creator/bundles.js"

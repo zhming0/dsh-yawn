@@ -114,9 +114,14 @@ For this repo's passcode/OIDC rows:
 - **Working directory**: dsh 0.2.3 removed the `working_directory` model tool.
   The service still exists; the wrapper still maps `get`/`ensure`/`set`.
   Session creation now canonicalizes the header cwd through `fs.resolve`
-  before any Agent exists. A remote filesystem that calls
-  `requireInitiator()` must answer that one pre-Agent call in the host world,
-  or New Session fails with `no initiating agent is active`. In 0.3 the
+  before the new Agent exists. A remote filesystem that calls
+  `requireInitiator()` must answer that call in the host world: both the Web
+  UI's New Session request (no initiator) and the `create_session` tool, whose
+  call still inherits the calling agent's initiator, go through it. The
+  `sandbox-session-controller` row clears the initiator around
+  `sessionController.create`; check both paths after an upgrade, or New
+  Session fails with `no initiating agent is active` and `create_session`
+  resolves in the caller's sandbox. In 0.3 the
   `Current working directory` line and its pre-request check moved to the
   separate `dsh-working-directory-context` plugin, which `dsh-base` mounts;
   wrapping the live `workingDirectory` service still maps the value.

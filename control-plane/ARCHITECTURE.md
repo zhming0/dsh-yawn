@@ -542,6 +542,14 @@ exists (dsh canonicalizes it for the header). The sandbox filesystem answers
 that one call in the host world so the header keeps the anchor; every later
 resolve, read, or write still needs an initiating agent.
 
+That host-world answer depends on there being no inherited initiator. A New
+Session request from the browser has none, but `create_session` runs the same
+`sessionController.create` from inside the calling agent's turn, where an
+initiator is still active. The `sandbox-session-controller` row wraps the live
+service's `create` to run it inside `agents.withoutInitiator(...)`, so the
+header cwd always canonicalizes on the host and `create_session` can target any
+workspace from a session in another one.
+
 The bundle also corrects the model-facing system prompt. Since dsh 0.2.1 the
 Web bundle's `harness-dev-context` row tells the model the host's dsh
 implementation checkout and the Web GUI URL, with guidance for changing dsh
