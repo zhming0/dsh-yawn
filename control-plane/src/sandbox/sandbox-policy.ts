@@ -61,7 +61,10 @@ export class SandboxPolicy extends Service implements SandboxPolicyContract {
 
   /** The sandbox workspace, in sandbox coordinates. */
   get workspaceRoot(): string {
-    return this.ctx.sandboxManager.workspace;
+    const manager = this.ctx.sandboxManager;
+    return typeof manager.workspaceForCurrentAgent === "function"
+      ? manager.workspaceForCurrentAgent()
+      : manager.workspace;
   }
 
   /**

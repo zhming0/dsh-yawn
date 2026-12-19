@@ -75,8 +75,10 @@ export class SandboxFileSystem extends FileSystem {
       return this.resolveHostPath(path, options);
     }
     const sessionWorkspace = initiator.session.header.cwd;
-    const sandboxWorkspace = this.ctx.sandboxManager.workspace;
     const client = await this.runner(options?.signal);
+    // A queued release can replace the sandbox before the runner answers;
+    // resolve the workspace against the runner this request actually got.
+    const sandboxWorkspace = this.ctx.sandboxManager.workspace;
     try {
       const result = await client.resolvePath(
         {

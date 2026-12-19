@@ -4,6 +4,7 @@ import { join } from "node:path";
 
 import { Context, Service } from "@deepseek-ai/cordis";
 import { agentEvents, type Agent } from "@deepseek-ai/dsh-agent";
+import type { SubprocessSpawnSpec } from "@deepseek-ai/dsh-subprocess";
 import { createUserMessage } from "@deepseek-ai/dsh-llm";
 import type { Session, SessionEvent } from "@deepseek-ai/dsh-session";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -12,6 +13,8 @@ import {
   CredentialBroker,
   GLOBAL_SECRET_SCOPE,
 } from "../../src/credentials/broker.js";
+import { SandboxFileSystem } from "../../src/sandbox/fs.js";
+import { SandboxSubprocessRuntime } from "../../src/sandbox/subprocess.js";
 import { SandboxManager } from "../../src/sandbox/manager/index.js";
 import { SessionStore } from "../../src/core/state-store.js";
 import {
@@ -21,6 +24,25 @@ import {
   removeDirectory,
   sleep,
 } from "../support/fakes.js";
+
+class DelayedDestroyBackend extends FakeBackend {
+  private destroyStartedResolve!: () => void;
+  readonly destroyStarted = new Promise<void>((resolve) => {
+    this.destroyStartedResolve = resolve;
+  });
+  private releaseDestroyResolve!: () => void;
+  readonly destroyGate = new Promise<void>((resolve) => {
+    this.releaseDestroyResolve = resolve;
+  });
+  override async destroy() {
+    this.destroyStartedResolve();
+    await this.destroyGate;
+    return super.destroy();
+  }
+  releaseDestroy(): void {
+    this.releaseDestroyResolve();
+  }
+}
 
 describe("sandbox lifecycle", () => {
   let directory: string;
@@ -423,6 +445,54 @@ describe("sandbox lifecycle", () => {
     } as unknown as SessionEvent);
     await manager.release("session-one");
     expect(backend.running).toBe(false);
+  });
+
+  it("resolves a subagent's workspace through its root session profile", async () => {
+    const backend = new FakeBackend();
+    const ctx = new Context();
+    const parent = {
+      id: "session-one",
+      session: { header: {} },
+    } as unknown as Agent;
+    const child = {
+      id: "subagent-one",
+      session: { header: { parentSession: "session-one", origin: "subagent" } },
+    } as unknown as Agent;
+    const manager = new SandboxManager(
+      ctx,
+      {
+        profiles: {
+          standard: { backend: "docker" },
+          mac: {
+            backend: "docker",
+            workspace: "/tmp/dsh-yawn/repository",
+          },
+        },
+        stateDir: directory,
+        repository: "https://github.com/example/public.git",
+        idleMs: 60_000,
+        expiresAfterMs: 60_000,
+      },
+      {
+        backends: { standard: backend, mac: backend },
+        gateway: gatewayFor(backend),
+        agentLookup: (sessionId) =>
+          sessionId === "session-one"
+            ? parent
+            : sessionId === "subagent-one"
+              ? child
+              : undefined,
+      },
+    );
+    await manager.setSessionProfile("session-one", "mac");
+    expect(manager.workspaceForAgent(parent)).toBe("/tmp/dsh-yawn/repository");
+    expect(manager.workspaceForSessionId("subagent-one")).toBe(
+      "/tmp/dsh-yawn/repository",
+    );
+    await manager.ensureRunning(child);
+    expect(backend.client.setupRequests[0]?.workspace).toBe(
+      "/tmp/dsh-yawn/repository",
+    );
   });
 
   it("keeps the shared sandbox live while a parent and child turn overlap", async () => {
@@ -1003,6 +1073,231 @@ describe("sandbox lifecycle", () => {
         prompt,
       ],
     });
+  });
+
+  it("resolves an expired sandbox against the fresh default profile workspace", async () => {
+    const backend = new FakeBackend();
+    const ctx = new Context();
+    const manager = new SandboxManager(
+      ctx,
+      {
+        profiles: {
+          standard: { backend: "docker" },
+          mac: {
+            backend: "docker",
+            workspace: "/tmp/dsh-yawn/repository",
+          },
+        },
+        stateDir: directory,
+        repository: "https://github.com/example/public.git",
+        idleMs: 60_000,
+        expiresAfterMs: 20,
+      },
+      {
+        backends: { standard: backend, mac: backend },
+        gateway: gatewayFor(backend),
+      },
+    );
+    const agent = {
+      id: "session-one",
+      session: { header: {} },
+    } as unknown as Agent;
+    await manager.setSessionProfile("session-one", "mac");
+    await manager.ensureRunning(agent);
+    expect(backend.client.setupRequests[0]?.workspace).toBe(
+      "/tmp/dsh-yawn/repository",
+    );
+    await manager.hibernate("session-one");
+    await sleep(40);
+    expect(manager.workspaceForSession("session-one")).toBe(
+      "/workspace/repository",
+    );
+    await manager.ensureRunning(agent);
+    expect(backend.client.setupRequests[1]?.workspace).toBe(
+      "/workspace/repository",
+    );
+  });
+
+  it("targets the fresh workspace when a file request waits for a sandbox release", async () => {
+    const backend = new DelayedDestroyBackend();
+    const ctx = new Context();
+    const manager = new SandboxManager(
+      ctx,
+      {
+        profiles: {
+          standard: { backend: "docker" },
+          mac: { backend: "docker", workspace: "/tmp/dsh-yawn/repository" },
+        },
+        stateDir: directory,
+        repository: "https://github.com/example/public.git",
+        idleMs: 60_000,
+        expiresAfterMs: 60_000,
+      },
+      {
+        backends: { standard: backend, mac: backend },
+        gateway: gatewayFor(backend),
+      },
+    );
+    const agent = {
+      id: "session-one",
+      session: { header: { cwd: "/anchor" } },
+    } as unknown as Agent;
+    await manager.setSessionProfile("session-one", "mac");
+    await manager.ensureRunning(agent);
+    expect(backend.client.setupRequests[0]?.workspace).toBe(
+      "/tmp/dsh-yawn/repository",
+    );
+    const releasing = manager.release("session-one");
+    await backend.destroyStarted;
+    const fsContext = new Context();
+    fsContext.provide("sandboxManager", {
+      get workspace() {
+        return manager.workspaceForAgent(agent);
+      },
+      clientForCurrentAgent: () => manager.ensureRunning(agent),
+      rootSessionIdForCurrentAgent: () => "session-one",
+    });
+    fsContext.provide("agents", {
+      currentInitiator: () => agent,
+      requireInitiator: () => agent,
+    });
+    const files = new SandboxFileSystem(fsContext);
+    const resolving = files.resolve("/anchor/notes.txt");
+    backend.releaseDestroy();
+    await releasing;
+    const target = await resolving;
+    expect(backend.client.setupRequests[1]?.workspace).toBe(
+      "/workspace/repository",
+    );
+    expect(backend.client.resolveRequests).toEqual([
+      {
+        path: "/workspace/repository/notes.txt",
+        cwd: "/workspace/repository",
+      },
+    ]);
+    expect(String(target.targetKey)).toBe("/workspace/repository/notes.txt");
+  });
+
+  it("targets the fresh workspace for terminal and subprocess spawns after a release", async () => {
+    const backend = new DelayedDestroyBackend();
+    const ctx = new Context();
+    const manager = new SandboxManager(
+      ctx,
+      {
+        profiles: {
+          standard: { backend: "docker" },
+          mac: { backend: "docker", workspace: "/tmp/dsh-yawn/repository" },
+        },
+        stateDir: directory,
+        repository: "https://github.com/example/public.git",
+        idleMs: 60_000,
+        expiresAfterMs: 60_000,
+      },
+      {
+        backends: { standard: backend, mac: backend },
+        gateway: gatewayFor(backend),
+      },
+    );
+    const agent = {
+      id: "session-one",
+      session: { header: { cwd: "/anchor" } },
+    } as unknown as Agent;
+    await manager.setSessionProfile("session-one", "mac");
+    await manager.ensureRunning(agent);
+    const releasing = manager.release("session-one");
+    await backend.destroyStarted;
+    const runtimeContext = new Context();
+    runtimeContext.provide("sandboxManager", {
+      get workspace() {
+        return manager.workspaceForAgent(agent);
+      },
+      clientForCurrentAgent: () => manager.ensureRunning(agent),
+      rootSessionIdForCurrentAgent: () => "session-one",
+    });
+    runtimeContext.provide("agents", {
+      requireInitiator: () => agent,
+      currentInitiator: () => agent,
+    });
+    const runtime = new SandboxSubprocessRuntime(runtimeContext);
+    const allocating = runtime.spawnTerminal({
+      argv: ["/bin/bash"],
+      cwd: "/anchor",
+      rows: 24,
+      cols: 80,
+      terminalType: "xterm-256color",
+      graceMs: 1000,
+    });
+    const spawning = runtime.spawn({
+      argv: ["pwd"],
+      cwd: "/anchor",
+      stdio: { stdin: "ignore", stdout: "pipe", stderr: "pipe" },
+      graceMs: 1000,
+    } as unknown as SubprocessSpawnSpec);
+    backend.releaseDestroy();
+    await releasing;
+    const terminal = await allocating;
+    await spawning.done;
+    expect(backend.client.setupRequests[1]?.workspace).toBe(
+      "/workspace/repository",
+    );
+    expect(backend.client.terminalRequests).toMatchObject([
+      {
+        control: {
+          case: "start",
+          value: { cwd: "/workspace/repository" },
+        },
+      },
+    ]);
+    expect(backend.client.execs[0]?.cwd).toBe("/workspace/repository");
+    await terminal.terminate();
+  });
+
+  it("uses the profile workspace for setup, checkpoints, and agent queries", async () => {
+    const backend = new FakeBackend();
+    backend.capabilities.supportsHibernate = false;
+    const ctx = new Context();
+    const manager = new SandboxManager(
+      ctx,
+      {
+        profiles: {
+          standard: {
+            backend: "docker",
+            workspace: "/tmp/dsh-yawn/repository",
+          },
+        },
+        stateDir: directory,
+        repository: "https://github.com/example/public.git",
+        workspace: "/workspace/repository",
+        idleMs: 60_000,
+        expiresAfterMs: 60_000,
+      },
+      { backends: { standard: backend }, gateway: gatewayFor(backend) },
+    );
+    const agent = {
+      id: "session-one",
+      session: { header: {} },
+    } as unknown as Agent;
+
+    expect(manager.workspaceForAgent(agent)).toBe("/tmp/dsh-yawn/repository");
+    await manager.ensureRunning(agent);
+    expect(backend.client.setupRequests[0]?.workspace).toBe(
+      "/tmp/dsh-yawn/repository",
+    );
+    expect(manager.workspaceForSession("session-one")).toBe(
+      "/tmp/dsh-yawn/repository",
+    );
+
+    backend.client.execReplies.push({
+      stdout: new TextEncoder().encode(
+        "feature\n0123456789abcdef0123456789abcdef01234567\n",
+      ),
+    });
+    backend.client.execReplies.push({ stdout: "0\n" });
+    await manager.hibernate("session-one");
+    expect(backend.client.execs[0]?.cwd).toBe("/tmp/dsh-yawn/repository");
+    expect(backend.client.execs[1]?.env.DSH_YAWN_ARTIFACTS_DIR).toBe(
+      "/tmp/dsh-yawn/artifacts",
+    );
   });
 
   it("tells the model its sandbox woke on a new machine, once", async () => {

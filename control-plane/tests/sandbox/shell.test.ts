@@ -1,6 +1,11 @@
+import { Context } from "@deepseek-ai/cordis";
 import { describe, expect, it } from "vitest";
 
-import { testing as shellTesting } from "../../src/sandbox/shell.js";
+import type { RunnerClient } from "../../src/core/runner-client.js";
+import {
+  SandboxShellExecutor,
+  testing as shellTesting,
+} from "../../src/sandbox/shell.js";
 
 describe("shell output buffers", () => {
   it("keeps a bounded output tail and reports truncation", () => {
@@ -34,5 +39,48 @@ describe("shell output buffers", () => {
       nextOffset: 11,
       lossy: false,
     });
+  });
+});
+
+describe("SandboxShellExecutor workspace timing", () => {
+  it("translates the workdir after the runner is ready", async () => {
+    let workspace = "/tmp/old/repository";
+    let releaseClient!: (client: RunnerClient) => void;
+    const pendingClient = new Promise<RunnerClient>((resolve) => {
+      releaseClient = resolve;
+    });
+    const execs: { cwd: string }[] = [];
+    const client = {
+      async *exec(request: { cwd: string }) {
+        execs.push(request);
+        yield { event: { case: "started", value: { pid: 7n } } };
+        yield { event: { case: "exited", value: { exitCode: 0, signal: "" } } };
+      },
+    } as unknown as RunnerClient;
+    const ctx = new Context();
+    ctx.provide("sandboxManager", {
+      get workspace() {
+        return workspace;
+      },
+      clientForCurrentAgent: () => pendingClient,
+    });
+    ctx.provide("agents", {
+      requireInitiator: () => ({ session: { header: { cwd: "/anchor" } } }),
+    });
+    const shell = new SandboxShellExecutor(ctx);
+    const spec = shell.resolve({
+      command: "pwd",
+      workdir: "/anchor/sub",
+      sandboxPolicy: undefined,
+    });
+    const pendingExecution = shell.execute(spec);
+    await Promise.resolve();
+    workspace = "/workspace/repository";
+    releaseClient(client);
+    const execution = await pendingExecution;
+    await execution.result();
+    expect(execs).toEqual([
+      expect.objectContaining({ cwd: "/workspace/repository/sub" }),
+    ]);
   });
 });

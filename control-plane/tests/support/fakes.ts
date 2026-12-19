@@ -1,4 +1,5 @@
 import { rm } from "node:fs/promises";
+import { posix } from "node:path";
 
 import { FileType } from "../../src/gen/dsh/yawn/v1/runner_pb.js";
 import type { RunnerClient } from "../../src/core/runner-client.js";
@@ -46,9 +47,38 @@ export class FakeRunnerClient {
     stdout?: string | Uint8Array;
     exitCode?: number;
   }> = [];
-  readonly setupRequests: Array<{ revision: string }> = [];
+  readonly setupRequests: Array<{ revision: string; workspace: string }> = [];
   /** The clone URL of each setup call, in order. */
   readonly setupRepositoryUrls: string[] = [];
+  /** Every resolvePath request, in order. */
+  readonly resolveRequests: Array<{ path: string; cwd: string }> = [];
+  /** Every terminal request message, in order. */
+  readonly terminalRequests: unknown[] = [];
+  readonly terminals: {
+    terminal: (
+      requests: AsyncIterable<{
+        control?: { case?: string; value?: unknown };
+      }>,
+    ) => AsyncIterable<{ event: { case: string; value: unknown } }>;
+  };
+
+  constructor() {
+    const terminalRequests = this.terminalRequests;
+    this.terminals = {
+      terminal: async function* (requests) {
+        for await (const message of requests) {
+          terminalRequests.push(message);
+          if (message.control?.case === "start") {
+            yield { event: { case: "started", value: { pid: 7n } } };
+            yield {
+              event: { case: "exited", value: { exitCode: 0, signal: "" } },
+            };
+            yield { event: { case: "closed", value: {} } };
+          }
+        }
+      },
+    };
+  }
 
   async health() {
     if (!this.healthy) {
@@ -76,6 +106,14 @@ export class FakeRunnerClient {
     };
   }
 
+  async resolvePath(request: { path: string; cwd: string }) {
+    this.resolveRequests.push({ path: request.path, cwd: request.cwd });
+    return {
+      canonicalPath: posix.resolve(request.cwd, request.path),
+      displayPath: request.path,
+    };
+  }
+
   async setSecrets(secrets: Record<string, string>) {
     this.secrets = secrets;
   }
@@ -95,10 +133,17 @@ export class FakeRunnerClient {
     this.gitCredentials.push(...credentials);
   }
 
-  async setup(request: { repositoryUrl: string; revision: string }) {
+  async setup(request: {
+    repositoryUrl: string;
+    revision: string;
+    workspace: string;
+  }) {
     this.setups += 1;
     this.setupRepositoryUrls.push(request.repositoryUrl);
-    this.setupRequests.push({ revision: request.revision });
+    this.setupRequests.push({
+      revision: request.revision,
+      workspace: request.workspace,
+    });
     return { ran: this.setups === 1 };
   }
 
@@ -139,7 +184,7 @@ export class FakeRunnerClient {
 }
 
 export class FakeBackend implements SandboxBackend {
-  readonly name = "fake";
+  readonly name: string = "fake";
   readonly capabilities = {
     supportsHibernate: true,
     wakeKeepsFilesystem: true,

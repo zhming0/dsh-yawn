@@ -58,6 +58,23 @@ export class SessionStore {
     await this.persist();
   }
 
+  /**
+   * Fill in a workspace for records saved before per-profile workspaces
+   * existed, persisting the state file at most once.
+   */
+  async backfillWorkspace(workspace: string): Promise<void> {
+    let changed = false;
+    for (const record of Object.values(this.state.sessions)) {
+      if (record.workspace === undefined) {
+        record.workspace = workspace;
+        changed = true;
+      }
+    }
+    if (changed) {
+      await this.persist();
+    }
+  }
+
   async delete(sessionId: string): Promise<void> {
     delete this.state.sessions[sessionId];
     await this.persist();

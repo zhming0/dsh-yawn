@@ -3,6 +3,7 @@ import { YAWN_MESSAGE_SOURCE } from "../../core/message-source.js";
 import type { Agent } from "@deepseek-ai/dsh-agent";
 import { createUserMessage } from "@deepseek-ai/dsh-llm";
 
+import { artifactsDirectory } from "../artifacts.js";
 import type { Checkpoint } from "../checkpoint.js";
 import { hasRepository, type RunningRecord } from "../../core/types.js";
 import type { LifecycleHooks } from "./sandbox-lifecycle.js";
@@ -33,13 +34,13 @@ const RESTORE_NOTICE_ARTIFACTS_DROPPED = (
   text: `This sandbox was recreated. Your Git changes and commits are back, but the artifacts folder could not be brought back, so the files in ${artifacts} are gone. The repository's setup (\`.agents/setup\`) ran before the restore, so re-run project steps if your restored changes affect them. Anything you installed yourself, ignored files, and everything else outside the repository are gone. Previously staged changes are now unstaged.`,
   summary: "Sandbox restored from a checkpoint without artifacts",
 });
-const WAKE_NOTICE: SandboxNotice = {
-  text: "This sandbox was suspended and woke on a newly created machine. Files under /workspace survived, including your home directory, but running processes, /tmp, and anything you installed yourself outside /workspace are gone. The repository's setup (`.agents/setup`) ran again on this machine; re-create anything else you need before continuing.",
+const wakeNotice = (workspaceRoot: string): SandboxNotice => ({
+  text: `This sandbox was suspended and woke on a newly created machine. Files under ${workspaceRoot} survived, including your home directory, but running processes, /tmp, and anything you installed yourself outside ${workspaceRoot} are gone. The repository's setup (\`.agents/setup\`) ran again on this machine; re-create anything else you need before continuing.`,
   summary: "Sandbox woke from hibernation",
-};
+});
 const WAKE_NOTICE_KEPT_FILESYSTEM: SandboxNotice = {
-  ...WAKE_NOTICE,
   text: "This sandbox was suspended and woke on the same machine. Its files are intact, but the processes that were running before the suspension are gone. Restart what you need before continuing.",
+  summary: "Sandbox woke from hibernation",
 };
 
 /**
@@ -57,16 +58,18 @@ const NO_REPOSITORY_RESTORE_NOTICE_ARTIFACTS_DROPPED = (
   text: `This sandbox was recreated on a new machine, and the artifacts folder could not be brought back, so the files in ${artifacts} are gone. Your working directory, anything you installed yourself, and everything else are gone too.`,
   summary: "Sandbox restored from a checkpoint without artifacts",
 });
-const NO_REPOSITORY_WAKE_NOTICE: SandboxNotice = {
-  ...WAKE_NOTICE,
-  text: "This sandbox was suspended and woke on a newly created machine. Files under /workspace survived, including your home directory, but running processes, /tmp, and anything you installed yourself outside /workspace are gone. Re-create anything else you need before continuing.",
-};
+const noRepositoryWakeNotice = (workspaceRoot: string): SandboxNotice => ({
+  text: `This sandbox was suspended and woke on a newly created machine. Files under ${workspaceRoot} survived, including your home directory, but running processes, /tmp, and anything you installed yourself outside ${workspaceRoot} are gone. Re-create anything else you need before continuing.`,
+  summary: "Sandbox woke from hibernation",
+});
 
 export interface SandboxNoticesDependencies {
   /** The root session whose sandbox an agent's work shares. */
   rootSessionId(agent: Agent): string;
-  /** The session's artifacts folder, for the notice that had to drop it. */
-  artifactsDirectory(): string;
+  /** The session's sandbox workspace. */
+  workspace(sessionId: string): string;
+  /** The filesystem root whose files survive a rebuilt machine. */
+  workspaceRoot(sessionId: string): string;
 }
 
 /**
@@ -119,7 +122,7 @@ export class SandboxNotices implements LifecycleHooks {
     record: RunningRecord;
     checkpoint: Checkpoint;
   }): Promise<void> {
-    const artifacts = this.deps.artifactsDirectory();
+    const artifacts = artifactsDirectory(this.deps.workspace(sessionId));
     const dropped = checkpoint.artifactsDropped === true;
     let notice: SandboxNotice;
     if (hasRepository(record)) {
@@ -144,10 +147,12 @@ export class SandboxNotices implements LifecycleHooks {
     record: RunningRecord;
     keepsFilesystem: boolean;
   }): Promise<void> {
-    let notice = WAKE_NOTICE_KEPT_FILESYSTEM;
-    if (!keepsFilesystem) {
-      notice = hasRepository(record) ? WAKE_NOTICE : NO_REPOSITORY_WAKE_NOTICE;
-    }
+    const workspaceRoot = this.deps.workspaceRoot(sessionId);
+    const notice = keepsFilesystem
+      ? WAKE_NOTICE_KEPT_FILESYSTEM
+      : hasRepository(record)
+        ? wakeNotice(workspaceRoot)
+        : noRepositoryWakeNotice(workspaceRoot);
     this.pending.set(sessionId, notice);
   }
 

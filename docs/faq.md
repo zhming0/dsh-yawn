@@ -71,8 +71,8 @@ Details: [`control-plane/README.md`](../control-plane/README.md#idle-and-hiberna
 
 A Buildkite build cannot be paused, so that backend checkpoints instead: the
 working tree is committed, the commits `origin` does not have are written to a
-Git bundle in the control plane's state directory, the session's
-`/workspace/artifacts` folder is tarred beside it, and the sandbox is
+Git bundle in the control plane's state directory, the session's artifacts
+folder beside the workspace is tarred beside it, and the sandbox is
 destroyed. The next prompt provisions a fresh sandbox, clones, runs
 `.agents/setup`, and unpacks both. Kept: the branch, its commits, every tracked
 or untracked file, and the artifacts folder. Lost: ignored files, installed

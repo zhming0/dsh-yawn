@@ -1,6 +1,9 @@
 import { describe, expect, it } from "vitest";
 
-import { pathInSandbox } from "../../src/sandbox/sandbox-path.js";
+import {
+  isInsideSandboxWorkspace,
+  pathInSandbox,
+} from "../../src/sandbox/sandbox-path.js";
 
 describe("sandbox path mapping", () => {
   it("maps dsh workspace paths into the sandbox workspace", () => {
@@ -41,5 +44,16 @@ describe("sandbox path mapping", () => {
     expect(
       pathInSandbox("packages/worker", sessionWorkspace, sandboxWorkspace),
     ).toBe("packages/worker");
+  });
+
+  it("does not treat every path as inside a root workspace", () => {
+    expect(isInsideSandboxWorkspace("/home/user/project", "/")).toBe(false);
+    expect(
+      pathInSandbox(
+        "/home/user/project/packages/api",
+        "/home/user/project",
+        "/",
+      ),
+    ).toBe("/packages/api");
   });
 });
