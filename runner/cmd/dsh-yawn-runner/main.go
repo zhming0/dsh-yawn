@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"os"
 	"os/signal"
+	"path/filepath"
 	"strings"
 	"syscall"
 	"time"
@@ -26,8 +27,23 @@ func getenv(key, fallback string) string {
 	}
 	return fallback
 }
+func credentialSocket() (string, error) {
+	socket := getenv("CREDENTIAL_SOCKET", credentials.DefaultSocket())
+	absolute, err := filepath.Abs(socket)
+	if err != nil {
+		return "", err
+	}
+	if err := os.Setenv("CREDENTIAL_SOCKET", absolute); err != nil {
+		return "", err
+	}
+	return absolute, nil
+}
+
 func main() {
-	socket := getenv("CREDENTIAL_SOCKET", "/run/dsh/credentials.sock")
+	socket, err := credentialSocket()
+	if err != nil {
+		log.Fatal(err)
+	}
 	if len(os.Args) > 1 && os.Args[1] == "git-credential" {
 		action := ""
 		if len(os.Args) > 2 {
