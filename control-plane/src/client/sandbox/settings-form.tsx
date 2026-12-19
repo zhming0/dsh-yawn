@@ -250,20 +250,42 @@ export function ProfileForm({
                 </span>
               ) : null}
             </label>
-            <Input
-              id={`dsh-yawn-profile-field-${field.key}`}
-              inputMode={field.kind === "minutes" ? "decimal" : undefined}
-              placeholder={field.kind === "minutes" ? "default" : undefined}
-              value={draft.fields[field.key] ?? ""}
-              disabled={pending}
-              onChange={(event) => {
-                const value = event.currentTarget.value;
-                setDraft((current) => ({
-                  ...current,
-                  fields: { ...current.fields, [field.key]: value },
-                }));
-              }}
-            />
+            {field.kind === "select" ? (
+              <select
+                id={`dsh-yawn-profile-field-${field.key}`}
+                value={draft.fields[field.key] ?? ""}
+                disabled={pending}
+                onChange={(event) => {
+                  const value = event.currentTarget.value;
+                  setDraft((current) => ({
+                    ...current,
+                    fields: { ...current.fields, [field.key]: value },
+                  }));
+                }}
+                style={controlStyle}
+              >
+                {(field.options ?? []).map((option) => (
+                  <option key={option.value} value={option.value}>
+                    {option.label}
+                  </option>
+                ))}
+              </select>
+            ) : (
+              <Input
+                id={`dsh-yawn-profile-field-${field.key}`}
+                inputMode={field.kind === "minutes" ? "decimal" : undefined}
+                placeholder={field.kind === "minutes" ? "default" : undefined}
+                value={draft.fields[field.key] ?? ""}
+                disabled={pending}
+                onChange={(event) => {
+                  const value = event.currentTarget.value;
+                  setDraft((current) => ({
+                    ...current,
+                    fields: { ...current.fields, [field.key]: value },
+                  }));
+                }}
+              />
+            )}
           </div>
         ))}
         {draft.backend === "buildkite" ? (

@@ -319,6 +319,7 @@ on.
 | `image`           | `docker`, `buildkite` | matching release tag             | Runner image                                                                                 |
 | `binary`          | `docker`              | `docker`                         | Docker-compatible command                                                                    |
 | `workspace`       | all                   | top-level `workspace`            | Sandbox workspace path for this profile's sandboxes                                          |
+| `platform`        | all                   | `linux`                          | Sandbox platform used for model-facing environment instructions                              |
 | `controlPlaneUrl` | `docker`, `buildkite` | `host.docker.internal`           | `DSH_YAWN_CONTROL_PLANE_URL` runners dial, `ws://` or `wss://`                               |
 | `namespace`       | `kas`                 | `dsh-yawn`                       | Namespace containing claims and warm sandboxes                                               |
 | `warmPool`        | `kas`                 | `dsh-yawn-universal`             | Warm pool used for claims                                                                    |

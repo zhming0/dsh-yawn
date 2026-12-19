@@ -1,6 +1,7 @@
 import type { Checkpoint } from "../sandbox/checkpoint.js";
 
 export type BackendReference = Record<string, unknown>;
+export type SandboxPlatform = "linux" | "macos";
 
 /**
  * One operator-defined way to run a sandbox: a backend and everything that
@@ -17,6 +18,8 @@ export interface DockerProfile {
   binary?: string;
   /** Sandbox workspace path; unset uses the top-level workspace default. */
   workspace?: string;
+  /** Environment reported to the model; unset means Linux. */
+  platform?: SandboxPlatform;
   /** The tunnel endpoint runners dial, such as ws://host.docker.internal:8081/tunnel. */
   controlPlaneUrl: string;
   /** Idle delay before hibernating; unset uses the top-level idleMs. */
@@ -31,6 +34,8 @@ export interface KasProfile {
   warmPool: string;
   /** Sandbox workspace path; unset uses the top-level workspace default. */
   workspace?: string;
+  /** Environment reported to the model; unset means Linux. */
+  platform?: SandboxPlatform;
   readyTimeoutMs: number;
   kubeconfig?: string;
   /** Idle delay before hibernating; unset uses the top-level idleMs. */
@@ -47,6 +52,8 @@ export interface BuildkiteProfile {
   image: string;
   /** Sandbox workspace path; unset uses the top-level workspace default. */
   workspace?: string;
+  /** Environment reported to the model; unset means Linux. */
+  platform?: SandboxPlatform;
   /** The tunnel endpoint runners dial; Buildkite agents are never local. */
   controlPlaneUrl: string;
   readyTimeoutMs: number;
@@ -153,6 +160,11 @@ interface SessionRecordBase {
    * default workspace.
    */
   workspace?: string;
+  /**
+   * Sandbox platform resolved when this sandbox was provisioned. Optional on
+   * older records, which fall back to the profile matching their backend.
+   */
+  platform?: SandboxPlatform;
   /**
    * The repository cloned into the sandbox workspace. Empty for a session in
    * the Scratch Workspace: its workspace starts empty, it gets global secrets

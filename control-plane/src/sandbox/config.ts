@@ -6,7 +6,7 @@ import type { Volatile } from "@deepseek-ai/cosmokit";
 import { parse as parseYaml } from "yaml";
 
 import { DEFAULT_RUNNER_IMAGE } from "./runner-image.js";
-import type { SandboxProfile } from "../core/types.js";
+import type { SandboxPlatform, SandboxProfile } from "../core/types.js";
 
 // Queue wait is the unknown here: a hosted queue dispatches in seconds, a
 // self-hosted one may be busy.
@@ -28,6 +28,7 @@ export type ProfileConfig =
       image?: string;
       binary?: string;
       workspace?: string;
+      platform?: SandboxPlatform;
       controlPlaneUrl?: string;
       idleMs?: number;
     }
@@ -36,6 +37,7 @@ export type ProfileConfig =
       namespace?: string;
       warmPool?: string;
       workspace?: string;
+      platform?: SandboxPlatform;
       readyTimeoutMs?: number;
       kubeconfig?: string;
       idleMs?: number;
@@ -47,6 +49,7 @@ export type ProfileConfig =
       controlPlaneUrl: string;
       image?: string;
       workspace?: string;
+      platform?: SandboxPlatform;
       readyTimeoutMs?: number;
       idleMs?: number;
       secretKey?: string;
@@ -180,6 +183,7 @@ const runtimeFields = () => ({
           image: z.string().default(DEFAULT_RUNNER_IMAGE),
           binary: z.string(),
           workspace: z.string(),
+          platform: z.union([z.const("linux"), z.const("macos")]),
           controlPlaneUrl: z.string(),
           idleMs: z.number().min(1),
         }),
@@ -188,6 +192,7 @@ const runtimeFields = () => ({
           namespace: z.string().default("dsh-yawn"),
           warmPool: z.string().default("dsh-yawn-universal"),
           workspace: z.string(),
+          platform: z.union([z.const("linux"), z.const("macos")]),
           // No schema default: an unset value falls back to the top-level
           // readyTimeoutMs, then to the backend's own default.
           readyTimeoutMs: z.number().min(1),
@@ -201,6 +206,7 @@ const runtimeFields = () => ({
           controlPlaneUrl: z.string().required(),
           image: z.string().default(DEFAULT_RUNNER_IMAGE),
           workspace: z.string(),
+          platform: z.union([z.const("linux"), z.const("macos")]),
           readyTimeoutMs: z.number().min(1),
           idleMs: z.number().min(1),
           secretKey: z.string(),
@@ -535,6 +541,8 @@ function resolveProfile(
 ): SandboxProfile {
   const idle = profileIdleMs(name, profile.idleMs);
   const workspace = profileWorkspace(name, profile.backend, profile.workspace);
+  const platform =
+    profile.platform === undefined ? {} : { platform: profile.platform };
   if (profile.backend === "docker") {
     return {
       name,
@@ -542,6 +550,7 @@ function resolveProfile(
       image: profile.image ?? DEFAULT_RUNNER_IMAGE,
       ...(profile.binary === undefined ? {} : { binary: profile.binary }),
       ...workspace,
+      ...platform,
       // host-gateway resolves the Docker host from inside a container on
       // every Docker platform, so runners reach the host tunnel by default.
       controlPlaneUrl: checkControlPlaneUrl(
@@ -560,6 +569,7 @@ function resolveProfile(
       pipeline: profile.pipeline,
       image: profile.image ?? DEFAULT_RUNNER_IMAGE,
       ...workspace,
+      ...platform,
       controlPlaneUrl: checkControlPlaneUrl(name, profile.controlPlaneUrl),
       readyTimeoutMs:
         profile.readyTimeoutMs ??
@@ -580,6 +590,7 @@ function resolveProfile(
     namespace: profile.namespace ?? "dsh-yawn",
     warmPool: profile.warmPool ?? "dsh-yawn-universal",
     ...workspace,
+    ...platform,
     readyTimeoutMs:
       profile.readyTimeoutMs ??
       defaultReadyTimeoutMs ??
