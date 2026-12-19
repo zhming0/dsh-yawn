@@ -41,7 +41,7 @@ with its name and the reason; a canceled setup answers with only the
 cancellation. The output still reaches the runner's own stdout and stderr
 while the command runs. A setup hook runs on a checkout that may already carry
 an earlier run's output — possibly with a session's uncommitted work — so it
-must be safe to re-run. Setup creates the apt cache directory
+must be safe to re-run. On Linux, setup creates the apt cache directory
 `/workspace/.dsh-yawn/apt-cache`, which the image's apt configuration names, so
 system packages a setup installs are downloaded once per workspace volume;
 after a successful setup it trims that cache with `apt-get autoclean` and

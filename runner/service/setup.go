@@ -5,7 +5,6 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"io/fs"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -16,11 +15,6 @@ import (
 	v1 "github.com/zhming0/dsh-yawn/runner/gen/dsh/yawn/v1"
 	"github.com/zhming0/dsh-yawn/runner/process"
 )
-
-// aptCacheLimitBytes bounds the .deb cache the workspace volume carries. The
-// cache only changes how long a setup takes, never what it produces, so the
-// cap trades wake speed for volume space.
-const aptCacheLimitBytes = 2 << 30
 
 // setupErrorTailBytes bounds how much of a failed command's output a setup
 // error quotes. The command's streams still reach the runner's own logs in
@@ -214,7 +208,7 @@ func (s *Service) Setup(ctx context.Context, request *connect.Request[v1.SetupRe
 	// A repository's setup may install system packages, and apt downloads the
 	// .deb files into the workspace volume. A fresh volume has neither the
 	// cache directory nor apt's partial directory under it.
-	if err := os.MkdirAll(filepath.Join(s.aptCacheDir(), "partial"), 0755); err != nil {
+	if err := s.preparePackageCache(); err != nil {
 		return nil, cerr(connect.CodeInternal, err)
 	}
 
@@ -260,45 +254,6 @@ func (s *Service) Setup(ctx context.Context, request *connect.Request[v1.SetupRe
 	if err := atomicWrite(marker, []byte("complete\n"), 0644); err != nil {
 		return nil, cerr(connect.CodeInternal, err)
 	}
-	s.trimAptCache(ctx)
+	s.trimPackageCache(ctx)
 	return connect.NewResponse(&v1.SetupResponse{Ran: true}), nil
-}
-
-// trimAptCache drops the .deb files the configured sources no longer offer,
-// then clears the cache outright when it is still over the cap. Every failure
-// is ignored: the cache only changes how long a setup takes, so a machine
-// whose cache could not be trimmed still has a working setup.
-func (s *Service) trimAptCache(ctx context.Context) {
-	cache := s.aptCacheDir()
-	debs, err := filepath.Glob(filepath.Join(cache, "*.deb"))
-	if err != nil || len(debs) == 0 {
-		return
-	}
-	_ = s.run(ctx, s.volumeRoot, "sudo", "-n", "apt-get", "-qq", "autoclean")
-	cached, err := directoryBytes(cache)
-	if err == nil && cached > aptCacheLimitBytes {
-		_ = s.run(ctx, s.volumeRoot, "sudo", "-n", "apt-get", "-qq", "clean")
-	}
-}
-
-// directoryBytes is the total size of the regular files under root.
-func directoryBytes(root string) (int64, error) {
-	var total int64
-	err := filepath.WalkDir(root, func(_ string, entry fs.DirEntry, walkError error) error {
-		if walkError != nil {
-			return walkError
-		}
-		if entry.IsDir() {
-			return nil
-		}
-		info, infoError := entry.Info()
-		if infoError != nil {
-			return infoError
-		}
-		if info.Mode().IsRegular() {
-			total += info.Size()
-		}
-		return nil
-	})
-	return total, err
 }
