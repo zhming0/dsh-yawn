@@ -2,7 +2,7 @@
 set -euo pipefail
 
 source "$(dirname "$0")/lib/mise.bash"
-ensure_tools "github:cli/cli"
+ensure_tools go "github:cli/cli"
 
 VERSION="$(buildkite-agent meta-data get release-version)"
 TAG="$VERSION"
@@ -11,6 +11,9 @@ TAG="$VERSION"
 RELEASE_COMMIT="$(buildkite-agent meta-data get release-commit)"
 CONTROL_PLANE_IMAGE="ghcr.io/zhming0/dsh-yawn-control-plane"
 RUNNER_IMAGE="ghcr.io/zhming0/dsh-yawn-runner"
+RUNNER_BIN_DIR="$(mktemp -d)"
+trap 'rm -rf "$RUNNER_BIN_DIR"' EXIT
+RUNNER_DARWIN="dsh-yawn-runner-darwin-arm64"
 
 # The release skill prepends a short highlight to this note. Keep the template
 # factual and short: images and the pool pin. GitHub's generated change list
@@ -43,6 +46,18 @@ kubectl apply -k .
 
 Docker and Buildkite use the runner image automatically. [Kubernetes runner
 guide](https://github.com/zhming0/dsh-yawn/blob/__TAG__/docs/runners/kubernetes.md)
+
+## 🍎 macOS runner (arm64)
+
+```sh
+curl -fsSL -O https://github.com/zhming0/dsh-yawn/releases/download/__VERSION__/dsh-yawn-runner-darwin-arm64
+curl -fsSL -O https://github.com/zhming0/dsh-yawn/releases/download/__VERSION__/dsh-yawn-runner-darwin-arm64.sha256
+shasum -a 256 -c dsh-yawn-runner-darwin-arm64.sha256
+chmod +x dsh-yawn-runner-darwin-arm64
+```
+
+See the [Buildkite macOS pipeline
+step](https://github.com/zhming0/dsh-yawn/blob/__TAG__/docs/runners/buildkite.md#hosted-macos-agents).
 EOF
 )"
 
@@ -60,10 +75,21 @@ GENERATED="$(gh api --method POST "repos/zhming0/dsh-yawn/releases/generate-note
 CHANGES="$(printf '%s\n' "$GENERATED" | sed '/^\*\*Full Changelog\*\*:/,$d')"
 FULL_CHANGELOG="$(printf '%s\n' "$GENERATED" | sed -n '/^\*\*Full Changelog\*\*:/,$p')"
 
+echo "+++ :golang: Building the Darwin runner binary"
+(
+  cd runner
+  CGO_ENABLED=0 GOOS=darwin GOARCH=arm64 go build -trimpath -ldflags='-s -w' \
+    -o "$RUNNER_BIN_DIR/$RUNNER_DARWIN" ./cmd/dsh-yawn-runner
+)
+(cd "$RUNNER_BIN_DIR" && sha256sum "$RUNNER_DARWIN" > "$RUNNER_DARWIN.sha256")
+
 echo "+++ :github: Creating GitHub release"
 # --target creates the tag at the commit the build started from, which is what
 # the images and the chart were built and published from.
-gh release create "$TAG" --target "$RELEASE_COMMIT" --title "$TAG" --notes "${CHANGES}
+gh release create "$TAG" \
+  "$RUNNER_BIN_DIR/$RUNNER_DARWIN" \
+  "$RUNNER_BIN_DIR/$RUNNER_DARWIN.sha256" \
+  --target "$RELEASE_COMMIT" --title "$TAG" --notes "${CHANGES}
 
 ${NOTES}
 

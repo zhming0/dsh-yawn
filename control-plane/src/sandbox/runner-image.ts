@@ -11,4 +11,6 @@ const manifest = JSON.parse(
 
 export const RUNNER_IMAGE_REPOSITORY = "ghcr.io/zhming0/dsh-yawn-runner";
 
-export const DEFAULT_RUNNER_IMAGE = `${RUNNER_IMAGE_REPOSITORY}:${manifest.version}`;
+export const RUNNER_VERSION = manifest.version;
+
+export const DEFAULT_RUNNER_IMAGE = `${RUNNER_IMAGE_REPOSITORY}:${RUNNER_VERSION}`;
