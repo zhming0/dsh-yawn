@@ -91,6 +91,10 @@ export interface SandboxLifecycleDependencies {
   registry: ProfileRegistry;
   /** The profile a session without a sandbox is provisioned with. */
   pendingProfile(sessionId: string): SandboxProfile;
+  /** The workspace path a profile's sandboxes use. */
+  workspaceForProfile(profile: SandboxProfile): string;
+  /** The workspace those profiles used before per-profile overrides existed. */
+  defaultWorkspace: string;
   attachment: RunnerAttachment;
   /** The saved checkpoints of checkpointed sessions, keyed by session. */
   checkpoints: CheckpointStore;
@@ -136,6 +140,12 @@ type LifecycleEvent = EnsureEvent | HibernateEvent | ReleaseEvent;
  * for release). Every event is serialized through the session's lock.
  */
 export class SandboxLifecycle {
+  /** Workspace and profile pinned while a sandbox is being provisioned. */
+  private readonly provisioning = new Map<
+    string,
+    { profile: SandboxProfile; workspace: string }
+  >();
+
   private readonly operations = new Map<string, Promise<void>>();
   private readonly hooks: LifecycleHooks[] = [];
 
@@ -156,6 +166,13 @@ export class SandboxLifecycle {
     return this.deps.store.values();
   }
 
+  /** The in-flight provision for a session, if one is running. */
+  pendingProvision(
+    sessionId: string,
+  ): { profile: SandboxProfile; workspace: string } | undefined {
+    return this.provisioning.get(sessionId);
+  }
+
   /**
    * Boot recovery: load the session records, then replay a release event for
    * each one whose retention expired while the host was down. Call once
@@ -163,6 +180,7 @@ export class SandboxLifecycle {
    */
   async initialize(): Promise<void> {
     await this.deps.store.initialize();
+    await this.deps.store.backfillWorkspace(this.deps.defaultWorkspace);
     for (const record of this.records()) {
       const backend = this.deps.registry.findBackend(record);
       if (backend === undefined) {
@@ -378,11 +396,43 @@ export class SandboxLifecycle {
     sessionId: string,
     repository: () => Promise<string>,
   ): Promise<RunnerClient> {
-    // Resolve the profile before any network work so a stale choice fails fast.
-    const profile = this.deps.pendingProfile(sessionId);
-    const repositoryUrl = normalizeRepositoryUrl(await repository());
-    const record = await this.provision(sessionId, profile, repositoryUrl);
-    return this.deps.attachment.attach(record, repositoryUrl);
+    // Pin the profile, backend, and workspace from the applied profile
+    // snapshot before any network work so a concurrent edit cannot split the
+    // live profile from the backend the registry still holds.
+    const selected = this.deps.pendingProfile(sessionId);
+    const profile = this.deps.registry.profile(selected.name);
+    if (profile === undefined) {
+      throw new Error(`sandbox profile ${selected.name} is not configured`);
+    }
+    if (profile.backend !== selected.backend) {
+      throw new Error(
+        `sandbox profile ${selected.name} changed while provisioning`,
+      );
+    }
+    const backend = this.deps.registry.backendOf(profile.name);
+    if (backend === undefined) {
+      throw new Error(`unreachable: no backend for profile ${profile.name}`);
+    }
+    const workspace = this.deps.workspaceForProfile(profile);
+    this.provisioning.set(sessionId, { profile, workspace });
+    try {
+      const repositoryUrl = normalizeRepositoryUrl(await repository());
+      if (this.deps.registry.backendOf(profile.name) !== backend) {
+        throw new Error(
+          `sandbox profile ${profile.name} changed while provisioning`,
+        );
+      }
+      const record = await this.provision(
+        sessionId,
+        profile,
+        repositoryUrl,
+        workspace,
+        backend,
+      );
+      return this.deps.attachment.attach(record, repositoryUrl);
+    } finally {
+      this.provisioning.delete(sessionId);
+    }
   }
 
   /**
@@ -519,6 +569,7 @@ export class SandboxLifecycle {
       backend: record.backend,
       profile: record.profile,
       repositoryUrl: record.repositoryUrl,
+      workspace: record.workspace ?? this.deps.defaultWorkspace,
       state: "checkpointed",
       checkpoint,
       createdAt: record.createdAt,
@@ -568,14 +619,28 @@ export class SandboxLifecycle {
     sessionId: string,
     profile: SandboxProfile,
     repositoryUrl: string,
+    workspace?: string,
+    expectedBackend?: SandboxBackend,
   ): Promise<RunningRecord> {
-    const record = await this.claimSandbox(sessionId, profile, repositoryUrl);
-    await this.deps.store.set(record);
-    transitions.add(1, {
-      backend: profile.backend,
-      transition: "provision",
-    });
-    return record;
+    const resolved = workspace ?? this.deps.workspaceForProfile(profile);
+    this.provisioning.set(sessionId, { profile, workspace: resolved });
+    try {
+      const record = await this.claimSandbox(
+        sessionId,
+        profile,
+        repositoryUrl,
+        resolved,
+        expectedBackend,
+      );
+      await this.deps.store.set(record);
+      transitions.add(1, {
+        backend: profile.backend,
+        transition: "provision",
+      });
+      return record;
+    } finally {
+      this.provisioning.delete(sessionId);
+    }
   }
 
   /** Create a sandbox and describe it as a running record, without storing it. */
@@ -583,10 +648,17 @@ export class SandboxLifecycle {
     sessionId: string,
     profile: SandboxProfile,
     repositoryUrl: string,
+    workspace?: string,
+    expectedBackend?: SandboxBackend,
   ): Promise<RunningRecord> {
     const backend = this.deps.registry.backendOf(profile.name);
     if (backend === undefined) {
       throw new Error(`unreachable: no backend for profile ${profile.name}`);
+    }
+    if (expectedBackend !== undefined && backend !== expectedBackend) {
+      throw new Error(
+        `sandbox profile ${profile.name} changed while provisioning`,
+      );
     }
     const started = Date.now();
     const handle = await backend.provision({ sessionId, repositoryUrl });
@@ -596,6 +668,7 @@ export class SandboxLifecycle {
       sessionId,
       backend: backend.name,
       profile: profile.name,
+      workspace: workspace ?? this.deps.workspaceForProfile(profile),
       sandboxId: handle.sandboxId,
       reference: handle.reference,
       repositoryUrl,
@@ -616,6 +689,14 @@ export class SandboxLifecycle {
     repositoryUrl: string,
   ): Promise<RunnerClient> {
     const backend = this.deps.registry.backendFor(record);
+    const profile = this.deps.registry.profile(record.profile);
+    if (profile === undefined) {
+      throw new Error(`unreachable: no profile for ${record.profile}`);
+    }
+    const workspace = record.workspace ?? this.deps.defaultWorkspace;
+    // Pin the saved workspace across the wake, including when its deadline
+    // passes while the backend is still bringing the sandbox up.
+    this.provisioning.set(record.sessionId, { profile, workspace });
     try {
       const started = Date.now();
       const handle = await backend.wake(record.reference);
@@ -627,6 +708,7 @@ export class SandboxLifecycle {
         backend: record.backend,
         profile: record.profile,
         repositoryUrl: record.repositoryUrl,
+        workspace,
         sandboxId: handle.sandboxId,
         reference: handle.reference,
         state: "running",
@@ -657,7 +739,9 @@ export class SandboxLifecycle {
       if (!(error instanceof SandboxNotFoundError)) {
         throw error;
       }
-      return this.replaceLostSandbox(backend, record, repositoryUrl);
+      return await this.replaceLostSandbox(backend, record, repositoryUrl);
+    } finally {
+      this.provisioning.delete(record.sessionId);
     }
   }
 
@@ -672,18 +756,39 @@ export class SandboxLifecycle {
     record: RunningRecord | HibernatedRecord,
     repositoryUrl: string,
   ): Promise<RunnerClient> {
-    await backend.destroy(record.reference).catch(() => {});
-    await this.forgetSession(record.sessionId);
     const profile = this.deps.registry.profile(record.profile);
     if (profile === undefined) {
       throw new Error("unreachable: no profile");
     }
-    const replacement = await this.provision(
-      record.sessionId,
-      profile,
-      repositoryUrl,
-    );
-    return this.deps.attachment.attach(replacement, repositoryUrl);
+    if (this.deps.registry.backendOf(profile.name) !== backend) {
+      throw new Error(
+        `sandbox profile ${profile.name} changed while replacing the lost sandbox`,
+      );
+    }
+    const workspace = record.workspace ?? this.deps.defaultWorkspace;
+    await backend.destroy(record.reference).catch(() => {});
+    // A profile swap while cleanup was awaited must leave the record intact.
+    if (this.deps.registry.backendOf(profile.name) !== backend) {
+      throw new Error(
+        `sandbox profile ${profile.name} changed while replacing the lost sandbox`,
+      );
+    }
+    // Keep the saved workspace visible while the record is gone between
+    // forgetting it and provisioning its replacement.
+    this.provisioning.set(record.sessionId, { profile, workspace });
+    try {
+      await this.forgetSession(record.sessionId);
+      const replacement = await this.provision(
+        record.sessionId,
+        profile,
+        repositoryUrl,
+        workspace,
+        backend,
+      );
+      return await this.deps.attachment.attach(replacement, repositoryUrl);
+    } finally {
+      this.provisioning.delete(record.sessionId);
+    }
   }
 
   /**
@@ -702,15 +807,9 @@ export class SandboxLifecycle {
   private async restoreCheckpoint(
     record: CheckpointedRecord,
   ): Promise<RunnerClient> {
-    const bundle = await this.deps.checkpoints.load(record.sessionId);
-    if (bundle === undefined) {
-      throw new Error(
-        `the checkpoint of session ${record.sessionId} is missing from the host's state directory`,
-      );
-    }
-    const artifacts = await this.deps.checkpoints.loadArtifacts(
-      record.sessionId,
-    );
+    // A profile replaced by a different backend cannot adopt this
+    // checkpoint; leave its files and record intact until the profile returns.
+    const backend = this.deps.registry.backendFor(record);
     const profile = this.deps.registry.profile(record.profile);
     if (profile === undefined) {
       // A profile deleted on the Sandboxes page while the session was
@@ -719,40 +818,60 @@ export class SandboxLifecycle {
         `sandbox profile ${record.profile} is no longer configured`,
       );
     }
-    const replacement = await this.claimSandbox(
-      record.sessionId,
-      profile,
-      record.repositoryUrl,
-    );
-    let client: RunnerClient;
+    const workspace = record.workspace ?? this.deps.defaultWorkspace;
+    // Pin the saved workspace throughout the restore, including checkpoint
+    // loading, so crossing the deadline while restoring cannot redirect a
+    // concurrent operation to the fresh default workspace.
+    this.provisioning.set(record.sessionId, { profile, workspace });
     try {
-      client = await this.deps.attachment.attach(
-        replacement,
-        record.repositoryUrl,
-        {
-          checkpoint: record.checkpoint,
-          bundle,
-          artifacts: artifacts ?? new Uint8Array(),
-        },
+      const bundle = await this.deps.checkpoints.load(record.sessionId);
+      if (bundle === undefined) {
+        throw new Error(
+          `the checkpoint of session ${record.sessionId} is missing from the host's state directory`,
+        );
+      }
+      const artifacts = await this.deps.checkpoints.loadArtifacts(
+        record.sessionId,
       );
-    } catch (error) {
-      const backend = this.deps.registry.backendFor(replacement);
-      await backend.destroy(replacement.reference).catch(() => {});
-      this.deps.attachment.detach(record.sessionId, replacement.sandboxId);
-      throw error;
+      const replacement = await this.claimSandbox(
+        record.sessionId,
+        profile,
+        record.repositoryUrl,
+        workspace,
+        backend,
+      );
+      let client: RunnerClient;
+      try {
+        client = await this.deps.attachment.attach(
+          replacement,
+          record.repositoryUrl,
+          {
+            checkpoint: record.checkpoint,
+            bundle,
+            artifacts: artifacts ?? new Uint8Array(),
+          },
+        );
+      } catch (error) {
+        const backend = this.deps.registry.backendFor(replacement);
+        await backend.destroy(replacement.reference).catch(() => {});
+        this.deps.attachment.detach(record.sessionId, replacement.sandboxId);
+        throw error;
+      }
+      await this.deps.store.set(replacement);
+      transitions.add(1, { backend: record.backend, transition: "restore" });
+      await this.deps.checkpoints.remove(record.sessionId);
+      for (const hooks of this.hooks) {
+        await hooks.afterRestore?.({
+          sessionId: record.sessionId,
+          record: replacement,
+          client,
+          checkpoint: record.checkpoint,
+        });
+      }
+      return client;
+    } finally {
+      this.provisioning.delete(record.sessionId);
     }
-    await this.deps.store.set(replacement);
-    transitions.add(1, { backend: record.backend, transition: "restore" });
-    await this.deps.checkpoints.remove(record.sessionId);
-    for (const hooks of this.hooks) {
-      await hooks.afterRestore?.({
-        sessionId: record.sessionId,
-        record: replacement,
-        client,
-        checkpoint: record.checkpoint,
-      });
-    }
-    return client;
   }
 
   /**

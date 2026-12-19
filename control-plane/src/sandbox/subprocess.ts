@@ -90,17 +90,26 @@ export class SandboxSubprocessRuntime extends SubprocessRuntime {
    * the execution world that has to answer, so the seam maps all of them onto
    * the sandbox the same way the shell and filesystem seams map their paths.
    */
-  private executionFrame(): PathFrames {
-    let sessionWorkspace: string | undefined;
+  private sessionWorkspace(): string | undefined {
     try {
-      sessionWorkspace = this.ctx.agents.requireInitiator().session.header.cwd;
+      return this.ctx.agents.requireInitiator().session.header.cwd;
     } catch {
       // No foreground agent: nothing names session coordinates to translate.
+      return undefined;
     }
-    return {
+  }
+
+  /**
+   * A frame factory: the session anchor is captured now, but the sandbox
+   * workspace is read only after the runner answers. A queued release can
+   * replace the sandbox while a spawn waits for its client.
+   */
+  private executionFrame(): () => PathFrames {
+    const sessionWorkspace = this.sessionWorkspace();
+    return () => ({
       sessionWorkspace,
       sandboxWorkspace: this.ctx.sandboxManager.workspace,
-    };
+    });
   }
 
   /**
@@ -156,7 +165,7 @@ class RemoteProcess implements SubprocessHandle {
   constructor(
     client: Promise<RunnerClient>,
     private readonly spec: SubprocessSpawnSpec,
-    private readonly frame: PathFrames,
+    private readonly frame: () => PathFrames,
   ) {
     // A child that asks for the extra channel is dsh's PTC runtime today: the
     // PTC feature owns the caller's end and the call that reaches it.
@@ -244,6 +253,7 @@ class RemoteProcess implements SubprocessHandle {
       // rejects here, and a consumer reading the pipes to their end must not
       // wait forever for output that will never come.
       const client = await pendingClient;
+      const frame = this.frame();
       const environment = Object.fromEntries(
         Object.entries(this.spec.env ?? {}).filter(
           (entry): entry is [string, string] => entry[1] !== undefined,
@@ -254,13 +264,14 @@ class RemoteProcess implements SubprocessHandle {
           ? new TextEncoder().encode(this.spec.stdio.stdin.data)
           : new Uint8Array();
       const argv = await this.canonicalExecutable(
-        this.translatedArgv(),
+        this.translatedArgv(frame),
         client,
         environment,
+        frame,
       );
       const request: Omit<ExecRequest, "$typeName"> = {
         argv,
-        cwd: this.translatedWorkdir(),
+        cwd: this.translatedWorkdir(frame),
         env: environment,
         stdin,
       };
@@ -307,11 +318,11 @@ class RemoteProcess implements SubprocessHandle {
    * rows pass `session.header.cwd` — maps onto the sandbox workspace, where
    * this process actually runs.
    */
-  private translatedWorkdir(): string {
+  private translatedWorkdir(frame: PathFrames): string {
     return pathInSandbox(
       this.spec.cwd,
-      this.frame.sessionWorkspace,
-      this.frame.sandboxWorkspace,
+      frame.sessionWorkspace,
+      frame.sandboxWorkspace,
     );
   }
 
@@ -323,13 +334,9 @@ class RemoteProcess implements SubprocessHandle {
    * can only name that workspace, so nothing else can match. Relative values,
    * flags, and paths already in sandbox coordinates are unchanged.
    */
-  private translatedArgv(): string[] {
+  private translatedArgv(frame: PathFrames): string[] {
     return this.spec.argv.map((argument) =>
-      pathInSandbox(
-        argument,
-        this.frame.sessionWorkspace,
-        this.frame.sandboxWorkspace,
-      ),
+      pathInSandbox(argument, frame.sessionWorkspace, frame.sandboxWorkspace),
     );
   }
 
@@ -347,12 +354,13 @@ class RemoteProcess implements SubprocessHandle {
     argv: readonly string[],
     client: RunnerClient,
     environment: Record<string, string>,
+    frame: PathFrames,
   ): Promise<string[]> {
     const [executable] = argv;
     if (
       executable === undefined ||
       !isAbsolute(executable) ||
-      isInsideSandboxWorkspace(executable, this.frame.sandboxWorkspace)
+      isInsideSandboxWorkspace(executable, frame.sandboxWorkspace)
     ) {
       return [...argv];
     }

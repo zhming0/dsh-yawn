@@ -15,6 +15,8 @@ export interface DockerProfile {
   /** Runner image; its size limits are whatever Docker gives a container. */
   image: string;
   binary?: string;
+  /** Sandbox workspace path; unset uses the top-level workspace default. */
+  workspace?: string;
   /** The tunnel endpoint runners dial, such as ws://host.docker.internal:8081/tunnel. */
   controlPlaneUrl: string;
   /** Idle delay before hibernating; unset uses the top-level idleMs. */
@@ -27,6 +29,8 @@ export interface KasProfile {
   namespace: string;
   /** Warm pool to claim from; its template fixes the pod resources. */
   warmPool: string;
+  /** Sandbox workspace path; unset uses the top-level workspace default. */
+  workspace?: string;
   readyTimeoutMs: number;
   kubeconfig?: string;
   /** Idle delay before hibernating; unset uses the top-level idleMs. */
@@ -41,6 +45,8 @@ export interface BuildkiteProfile {
   pipeline: string;
   /** Runner image the job should run; passed to the build as DSH_YAWN_RUNNER_IMAGE. */
   image: string;
+  /** Sandbox workspace path; unset uses the top-level workspace default. */
+  workspace?: string;
   /** The tunnel endpoint runners dial; Buildkite agents are never local. */
   controlPlaneUrl: string;
   readyTimeoutMs: number;
@@ -141,6 +147,12 @@ interface SessionRecordBase {
   backend: string;
   /** Profile the sandbox was provisioned with. */
   profile: string;
+  /**
+   * Sandbox workspace resolved when this sandbox was provisioned. Optional on
+   * older records, which fall back to the profile's workspace or the host's
+   * default workspace.
+   */
+  workspace?: string;
   /**
    * The repository cloned into the sandbox workspace. Empty for a session in
    * the Scratch Workspace: its workspace starts empty, it gets global secrets

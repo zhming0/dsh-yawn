@@ -30,7 +30,7 @@ export interface Config {
 }
 
 interface ResolvedConfig {
-  cwd: string;
+  cwd: string | undefined;
   timeoutMs: number;
   maxTimeoutMs: number;
   outputMaxBytes: number;
@@ -49,11 +49,15 @@ export class SandboxShellExecutor extends ShellExecutor {
   });
   private readonly config: ResolvedConfig;
   private readonly live = new Set<RemoteShellProcess>();
+  private readonly frames = new WeakMap<
+    ShellExecSpec,
+    { sessionWorkspace: string | undefined; requestWorkdir: string | undefined }
+  >();
 
   constructor(ctx: Context, config: Config = {}) {
     super(ctx);
     this.config = {
-      cwd: config.cwd ?? ctx.sandboxManager.workspace,
+      cwd: config.cwd,
       timeoutMs: config.timeoutMs ?? 300_000,
       maxTimeoutMs: config.maxTimeoutMs ?? 3_600_000,
       outputMaxBytes: config.outputMaxBytes ?? 1024 * 1024,
@@ -76,12 +80,14 @@ export class SandboxShellExecutor extends ShellExecutor {
     }
     const sessionWorkspace =
       this.ctx.agents.requireInitiator().session.header.cwd;
-    return {
+    const sandboxWorkspace =
+      this.config.cwd ?? this.ctx.sandboxManager.workspace;
+    const spec: ShellExecSpec = {
       command: request.command,
       workdir: pathInSandbox(
-        request.workdir ?? this.config.cwd,
+        request.workdir ?? sandboxWorkspace,
         sessionWorkspace,
-        this.config.cwd,
+        sandboxWorkspace,
       ),
       timeoutMs,
       onExpiry: request.onExpiry ?? "kill",
@@ -92,6 +98,27 @@ export class SandboxShellExecutor extends ShellExecutor {
       ...(request.dshEnv === undefined ? {} : { dshEnv: request.dshEnv }),
       sandboxPolicy: request.sandboxPolicy,
     };
+    this.frames.set(spec, {
+      sessionWorkspace,
+      requestWorkdir: request.workdir,
+    });
+    return spec;
+  }
+
+  /** Translate the workdir against the workspace of the runner we received. */
+  private resolveFrame(spec: ShellExecSpec): ShellExecSpec {
+    const frame = this.frames.get(spec);
+    if (frame === undefined) {
+      return spec;
+    }
+    const sandboxWorkspace =
+      this.config.cwd ?? this.ctx.sandboxManager.workspace;
+    const workdir = pathInSandbox(
+      frame.requestWorkdir ?? sandboxWorkspace,
+      frame.sessionWorkspace,
+      sandboxWorkspace,
+    );
+    return workdir === spec.workdir ? spec : { ...spec, workdir };
   }
 
   /**
@@ -114,13 +141,14 @@ export class SandboxShellExecutor extends ShellExecutor {
     timer?.unref();
     try {
       const client = await this.ctx.sandboxManager.clientForCurrentAgent();
+      const resolvedSpec = this.resolveFrame(spec);
       spec.signal?.throwIfAborted();
       if (timedOut) {
-        return RemoteShellProcess.expired(spec);
+        return RemoteShellProcess.expired(resolvedSpec);
       }
       const process = new RemoteShellProcess(
-        spec,
-        spec.stdoutMaxBytes,
+        resolvedSpec,
+        resolvedSpec.stdoutMaxBytes,
         this.config.outputMaxBytes,
         { timedOut: () => timedOut, clearTimer: () => clearTimeout(timer) },
         client,

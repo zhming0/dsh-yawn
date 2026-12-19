@@ -1,5 +1,5 @@
 import { execFile } from "node:child_process";
-import { join, resolve } from "node:path";
+import { dirname, join, resolve } from "node:path";
 import { promisify } from "node:util";
 
 import type { Context } from "@deepseek-ai/cordis";
@@ -15,7 +15,6 @@ import { isTrustedHost, sendText } from "../../auth/auth-core.js";
 import type {} from "@deepseek-ai/dsh-typert-registry";
 import { TypertRemoteService } from "@deepseek-ai/dsh-typert-protocol";
 
-import { artifactsDirectory } from "../artifacts.js";
 import {
   CredentialBroker,
   GLOBAL_SECRET_SCOPE,
@@ -80,6 +79,8 @@ import {
   type BackendCapabilities,
   type BuildkiteProfile,
   type SandboxBackend,
+  type SandboxProfile,
+  type SessionRecord,
 } from "../../core/types.js";
 import {
   createRepositoryAnchor,
@@ -107,6 +108,14 @@ const execute = promisify(execFile);
  * What a browser read of a session whose preset mounts no file or shell tool
  * says: no prompt will start a sandbox for it, so the usual advice is wrong.
  */
+function recordExpired(record: SessionRecord): boolean {
+  if (record.state === "running") {
+    return false;
+  }
+  const deadline = Date.parse(record.expiresAt);
+  return !Number.isFinite(deadline) || deadline <= Date.now();
+}
+
 const NO_SANDBOX_BY_PRESET =
   "This session runs without a sandbox: its preset has no file or shell tool.";
 
@@ -166,7 +175,13 @@ export class SandboxManager extends TypertRemoteService {
   static inject = ["agents"];
   static Config = configSchema;
 
-  readonly workspace: string;
+  /**
+   * The current sandbox workspace: the profile workspace for the initiating
+   * agent, or the host's default workspace outside an agent boundary.
+   */
+  get workspace(): string {
+    return this.workspaceForCurrentAgent();
+  }
   /** Host directory of the Scratch Workspace, whose sessions have no repository. */
   readonly scratchWorkspace: string;
   private readonly config: ResolvedConfig;
@@ -232,7 +247,6 @@ export class SandboxManager extends TypertRemoteService {
       ctx.logger("sandbox").warn(warning);
     }
     this.config = boot.config;
-    this.workspace = this.config.workspace;
     if (Object.keys(this.config.profiles).length === 0) {
       ctx
         .logger("sandbox")
@@ -341,7 +355,7 @@ export class SandboxManager extends TypertRemoteService {
       gateway: this.gateway,
       broker: this.broker,
       revision: this.config.revision,
-      workspace: this.config.workspace,
+      workspaceFor: (record) => this.workspaceForRecord(record),
     });
     this.attachment = attachment;
     // The status read gets the store, the profile map, and a runner lookup —
@@ -371,6 +385,8 @@ export class SandboxManager extends TypertRemoteService {
       store,
       registry: this.registry,
       pendingProfile: (sessionId) => this.profileChoice.pending(sessionId),
+      workspaceForProfile: (profile) => this.workspaceForProfile(profile),
+      defaultWorkspace: this.config.workspace,
       attachment,
       checkpoints: new CheckpointStore(
         join(this.config.stateDir, "checkpoints"),
@@ -385,7 +401,7 @@ export class SandboxManager extends TypertRemoteService {
     this.fileIndexHooks = new FileIndexHooks({
       fileIndexes,
       store,
-      workspace: this.config.workspace,
+      workspaceFor: (sessionId) => this.workspaceForSession(sessionId),
       warn: (message) => this.ctx.logger("sandbox").warn(message),
     });
     // Hooks run in registration order; file-index capture is the only
@@ -396,7 +412,8 @@ export class SandboxManager extends TypertRemoteService {
     // listener installed below rides it onto exactly that turn's prompt.
     this.notices = new SandboxNotices(ctx, {
       rootSessionId: (agent) => this.rootSessionId(agent),
-      artifactsDirectory: () => artifactsDirectory(this.workspace),
+      workspace: (sessionId) => this.workspaceForSession(sessionId),
+      workspaceRoot: (sessionId) => this.retentionRootForSession(sessionId),
     });
     this.engine.addHooks(this.notices);
     this.instructions = new ManagedInstructions(ctx, {
@@ -740,13 +757,133 @@ export class SandboxManager extends TypertRemoteService {
   }
 
   /**
+   * The workspace of one sandbox profile: its own override, or the host's
+   * default workspace.
+   */
+  workspaceForProfile(profile: SandboxProfile): string {
+    return profile.workspace ?? this.config.workspace;
+  }
+
+  /** The workspace a running, hibernated, or checkpointed session used. */
+  workspaceForRecord(record: SessionRecord): string {
+    return record.workspace ?? this.config.workspace;
+  }
+
+  /**
+   * The filesystem root whose files survive a sleep that rebuilds the machine:
+   * a Kubernetes sandbox keeps its `/workspace` volume, while other backends
+   * keep the workspace's parent directory.
+   */
+  retentionRootForProfile(profile: SandboxProfile): string {
+    return profile.backend === "kas"
+      ? "/workspace"
+      : dirname(this.workspaceForProfile(profile));
+  }
+
+  retentionRootForRecord(record: SessionRecord): string {
+    return record.backend === "kas"
+      ? "/workspace"
+      : dirname(this.workspaceForRecord(record));
+  }
+
+  retentionRootForSession(sessionId: string): string {
+    const pending = this.engine.pendingProvision(sessionId);
+    if (pending !== undefined) {
+      return this.retentionRootForProfile(pending.profile);
+    }
+    const record = this.engine.record(sessionId);
+    if (record !== undefined && !recordExpired(record)) {
+      return this.retentionRootForRecord(record);
+    }
+    const profile =
+      record === undefined
+        ? this.profileChoice.current(sessionId)
+        : this.freshProfile(sessionId);
+    return profile === undefined
+      ? dirname(this.config.workspace)
+      : this.retentionRootForProfile(profile);
+  }
+
+  retentionRootForAgent(agent: Agent): string {
+    return this.retentionRootForSession(this.rootSessionId(agent));
+  }
+
+  /** The workspace a session uses or will use for its sandbox. */
+  workspaceForSession(sessionId: string): string {
+    const pending = this.engine.pendingProvision(sessionId);
+    if (pending !== undefined) {
+      return pending.workspace;
+    }
+    const record = this.engine.record(sessionId);
+    if (record !== undefined && !recordExpired(record)) {
+      return this.workspaceForRecord(record);
+    }
+    const profile =
+      record === undefined
+        ? this.profileChoice.current(sessionId)
+        : this.freshProfile(sessionId);
+    return profile === undefined
+      ? this.config.workspace
+      : this.workspaceForProfile(profile);
+  }
+
+  /** The profile a fresh provision of this session would use, if any. */
+  private freshProfile(sessionId: string): SandboxProfile | undefined {
+    try {
+      return this.profileChoice.pending(sessionId);
+    } catch {
+      return undefined;
+    }
+  }
+
+  /**
+   * Resolve a session id through the root-session lookup before choosing its
+   * workspace, so a subagent inherits the root's sandbox profile.
+   */
+  workspaceForSessionId(sessionId: string): string {
+    const agent = this.agentLookup(sessionId);
+    if (agent !== undefined) {
+      return this.workspaceForAgent(agent);
+    }
+    const root = this.rootSessions.get(sessionId);
+    return this.workspaceForSession(root ?? sessionId);
+  }
+
+  /** The workspace the calling agent's sandbox uses. */
+  workspaceForAgent(agent: Agent): string {
+    return this.workspaceForSession(this.rootSessionId(agent));
+  }
+
+  /** The calling agent's workspace, or the host default outside an agent. */
+  workspaceForCurrentAgent(): string {
+    const agent = this.ctx.get("agents")?.currentInitiator();
+    return agent === undefined
+      ? this.config.workspace
+      : this.workspaceForAgent(agent);
+  }
+
+  /**
    * What the agent's sandbox keeps across a sleep, for the model-facing
    * environment section. Resolved on each prompt assembly, so a profile
    * chosen after the agent exists is reflected; a session with no profile
    * configured answers undefined and the text stays cautious.
    */
   sandboxCapabilitiesFor(agent: Agent): BackendCapabilities | undefined {
-    const profile = this.profileChoice.current(this.rootSessionId(agent));
+    const sessionId = this.rootSessionId(agent);
+    const pending = this.engine.pendingProvision(sessionId);
+    if (pending !== undefined) {
+      return this.registry.backendOf(pending.profile.name)?.capabilities;
+    }
+    const record = this.engine.record(sessionId);
+    if (record !== undefined && !recordExpired(record)) {
+      // A live cached runner may belong to a backend the profile no longer
+      // names; only advertise capabilities when the record's backend matches.
+      return this.registry.findBackend(record)?.capabilities;
+    }
+    const profile =
+      record === undefined
+        ? this.profileChoice.current(sessionId)
+        : this.freshProfile(sessionId);
     return profile === undefined
       ? undefined
       : this.registry.backendOf(profile.name)?.capabilities;

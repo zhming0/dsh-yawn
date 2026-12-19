@@ -179,8 +179,8 @@ composer shows a profile picker when more than one profile exists:
 
 A Buildkite job cannot pause, so this backend checkpoints instead of
 hibernating. The control plane commits the working tree, saves the commits
-`origin` does not have and the `/workspace/artifacts` folder in its own state
-directory, and cancels the build. The next prompt starts a new build, which
+`origin` does not have and the artifacts folder beside the workspace in its
+own state directory, and cancels the build. The next prompt starts a new build, which
 clones the repository, runs `.agents/setup`, and gets both back, with the
 checkpoint commit undone so changes are uncommitted again.
 

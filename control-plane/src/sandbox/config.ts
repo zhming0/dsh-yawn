@@ -1,5 +1,5 @@
 import { homedir } from "node:os";
-import { join } from "node:path";
+import { join, posix } from "node:path";
 
 import z from "@deepseek-ai/schemastery";
 import type { Volatile } from "@deepseek-ai/cosmokit";
@@ -27,6 +27,7 @@ export type ProfileConfig =
       backend: "docker";
       image?: string;
       binary?: string;
+      workspace?: string;
       controlPlaneUrl?: string;
       idleMs?: number;
     }
@@ -34,6 +35,7 @@ export type ProfileConfig =
       backend: "kas";
       namespace?: string;
       warmPool?: string;
+      workspace?: string;
       readyTimeoutMs?: number;
       kubeconfig?: string;
       idleMs?: number;
@@ -44,6 +46,7 @@ export type ProfileConfig =
       pipeline: string;
       controlPlaneUrl: string;
       image?: string;
+      workspace?: string;
       readyTimeoutMs?: number;
       idleMs?: number;
       secretKey?: string;
@@ -176,6 +179,7 @@ const runtimeFields = () => ({
           backend: z.const("docker").required(),
           image: z.string().default(DEFAULT_RUNNER_IMAGE),
           binary: z.string(),
+          workspace: z.string(),
           controlPlaneUrl: z.string(),
           idleMs: z.number().min(1),
         }),
@@ -183,6 +187,7 @@ const runtimeFields = () => ({
           backend: z.const("kas").required(),
           namespace: z.string().default("dsh-yawn"),
           warmPool: z.string().default("dsh-yawn-universal"),
+          workspace: z.string(),
           // No schema default: an unset value falls back to the top-level
           // readyTimeoutMs, then to the backend's own default.
           readyTimeoutMs: z.number().min(1),
@@ -195,6 +200,7 @@ const runtimeFields = () => ({
           pipeline: z.string().required(),
           controlPlaneUrl: z.string().required(),
           image: z.string().default(DEFAULT_RUNNER_IMAGE),
+          workspace: z.string(),
           readyTimeoutMs: z.number().min(1),
           idleMs: z.number().min(1),
           secretKey: z.string(),
@@ -475,7 +481,7 @@ function assembleConfig(
     },
   };
   if (!resolved.workspace.startsWith("/")) {
-    throw new Error("workspace must be an absolute Linux path");
+    throw new Error("workspace must be an absolute path");
   }
   return resolved;
 }
@@ -528,12 +534,14 @@ function resolveProfile(
   defaultReadyTimeoutMs: number | undefined,
 ): SandboxProfile {
   const idle = profileIdleMs(name, profile.idleMs);
+  const workspace = profileWorkspace(name, profile.backend, profile.workspace);
   if (profile.backend === "docker") {
     return {
       name,
       backend: "docker",
       image: profile.image ?? DEFAULT_RUNNER_IMAGE,
       ...(profile.binary === undefined ? {} : { binary: profile.binary }),
+      ...workspace,
       // host-gateway resolves the Docker host from inside a container on
       // every Docker platform, so runners reach the host tunnel by default.
       controlPlaneUrl: checkControlPlaneUrl(
@@ -551,6 +559,7 @@ function resolveProfile(
       organization: profile.organization,
       pipeline: profile.pipeline,
       image: profile.image ?? DEFAULT_RUNNER_IMAGE,
+      ...workspace,
       controlPlaneUrl: checkControlPlaneUrl(name, profile.controlPlaneUrl),
       readyTimeoutMs:
         profile.readyTimeoutMs ??
@@ -570,6 +579,7 @@ function resolveProfile(
     backend: "kas",
     namespace: profile.namespace ?? "dsh-yawn",
     warmPool: profile.warmPool ?? "dsh-yawn-universal",
+    ...workspace,
     readyTimeoutMs:
       profile.readyTimeoutMs ??
       defaultReadyTimeoutMs ??
@@ -579,6 +589,71 @@ function resolveProfile(
       : { kubeconfig: profile.kubeconfig }),
     ...idle,
   };
+}
+
+function profileWorkspace(
+  profileName: string,
+  backend: ProfileConfig["backend"],
+  workspace: string | undefined,
+): { workspace?: string } {
+  if (workspace === undefined) {
+    return {};
+  }
+  if (!workspace.startsWith("/")) {
+    throw new Error(
+      `profile ${profileName}: workspace must be an absolute path`,
+    );
+  }
+  const normalized = posix.normalize(workspace);
+  const trimmed =
+    normalized.length > 1 ? normalized.replace(/\/+$/, "") : normalized;
+  if (trimmed === "/") {
+    throw new Error(
+      `profile ${profileName}: workspace must not be the filesystem root`,
+    );
+  }
+  if (backend === "kas" && !trimmed.startsWith("/workspace/")) {
+    throw new Error(
+      `profile ${profileName}: kas workspace must be under /workspace`,
+    );
+  }
+  if (posix.join(posix.dirname(trimmed), "artifacts") === trimmed) {
+    throw new Error(
+      `profile ${profileName}: workspace must not be the artifacts directory`,
+    );
+  }
+  if (
+    backend === "docker" &&
+    (trimmed === "/dev/shm" || trimmed.startsWith("/dev/shm/"))
+  ) {
+    throw new Error(
+      `profile ${profileName}: docker workspace must not be on ephemeral storage`,
+    );
+  }
+  if (
+    trimmed === "/workspace" ||
+    trimmed === "/workspace/home" ||
+    trimmed === "/workspace/.dsh-yawn" ||
+    trimmed.startsWith("/workspace/.dsh-yawn/")
+  ) {
+    throw new Error(
+      `profile ${profileName}: workspace is reserved by the runner`,
+    );
+  }
+  if (
+    trimmed === "/var/lib/dsh-yawn" ||
+    trimmed.startsWith("/var/lib/dsh-yawn/")
+  ) {
+    throw new Error(
+      `profile ${profileName}: workspace must not be inside the runner state directory`,
+    );
+  }
+  if (posix.dirname(trimmed) === "/") {
+    throw new Error(
+      `profile ${profileName}: workspace must not be directly under the filesystem root`,
+    );
+  }
+  return { workspace: trimmed };
 }
 
 /** A profile's own idle delay; unset uses the top-level idleMs. */

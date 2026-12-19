@@ -59,7 +59,7 @@ export class TerminalPool {
   async spawn(
     client: Promise<RunnerClient>,
     spec: SubprocessTerminalSpawnSpec,
-    frame: PathFrames,
+    frame: () => PathFrames,
   ): Promise<SubprocessTerminalHandle> {
     const allocation = new AbortController();
     const cancelAllocation = (): void => allocation.abort(spec.signal?.reason);
@@ -73,7 +73,7 @@ export class TerminalPool {
     const terminal = new RemoteTerminal(
       await client,
       spec,
-      frame,
+      frame(),
       allocation.signal,
     );
     this.live.add(terminal);

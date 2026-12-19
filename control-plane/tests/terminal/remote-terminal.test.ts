@@ -28,7 +28,7 @@ function spawnTerminal(
   runner: FakeTerminalRunner,
   spec: SubprocessTerminalSpawnSpec,
 ): Promise<SubprocessTerminalHandle> {
-  return pool.spawn(Promise.resolve(runner.client), spec, FRAME);
+  return pool.spawn(Promise.resolve(runner.client), spec, () => FRAME);
 }
 
 interface TerminalRequestRecord {

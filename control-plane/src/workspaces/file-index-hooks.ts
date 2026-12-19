@@ -13,7 +13,7 @@ export interface FileIndexHooksDependencies {
   fileIndexes: FileIndexStore;
   store: SessionStore;
   /** The sandbox workspace the runner indexes. */
-  workspace: string;
+  workspaceFor(sessionId: string): string;
   warn(message: string): void;
 }
 
@@ -82,7 +82,7 @@ export class FileIndexHooks implements LifecycleHooks {
     try {
       const index = await captureFileIndex(
         client,
-        this.deps.workspace,
+        this.deps.workspaceFor(sessionId),
         this.options,
       );
       await this.deps.fileIndexes.save(sessionId, index);
