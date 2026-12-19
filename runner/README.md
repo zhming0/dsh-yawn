@@ -23,6 +23,11 @@ overrides; they do not inherit the runner environment. Git obtains credentials
 from a mode-0600 Unix socket at `CREDENTIAL_SOCKET` (default
 `/run/dsh/credentials.sock`) through `dsh-yawn-runner git-credential`.
 
+The runner's machine layout comes from the environment, with the image's paths
+as defaults: `DSH_YAWN_WORKSPACE` is the default workspace when `Setup` names
+none (`/workspace/repository`), `DSH_YAWN_STATE_DIR` is the machine-local state
+directory holding the setup marker (`/var/lib/dsh-yawn`).
+
 Setup defaults to `/workspace/repository`, preserves an already initialized
 workspace, and runs the repository's `.agents/setup` hook once per machine. The
 completion marker is `/var/lib/dsh-yawn/setup-done`, on the machine's own

@@ -167,7 +167,7 @@ func setupHookPath(workspace string) (string, bool) {
 func (s *Service) Setup(ctx context.Context, request *connect.Request[v1.SetupRequest]) (*connect.Response[v1.SetupResponse], error) {
 	workspace := request.Msg.Workspace
 	if workspace == "" {
-		workspace = defaultWorkspace
+		workspace = s.defaultWorkspacePath
 	}
 	workspace, err := filepath.Abs(workspace)
 	if err != nil {

@@ -22,7 +22,7 @@ func (s *Service) workspacePath() string {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
 	if s.workspace == "" {
-		return defaultWorkspace
+		return s.defaultWorkspacePath
 	}
 	return s.workspace
 }
