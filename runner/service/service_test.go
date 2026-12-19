@@ -288,6 +288,31 @@ func TestEnvironmentForwardsNpmPrefix(t *testing.T) {
 	}
 }
 
+func TestMachinePathsComeFromEnvironment(t *testing.T) {
+	t.Setenv("DSH_YAWN_WORKSPACE", "")
+	t.Setenv("DSH_YAWN_STATE_DIR", "")
+	defaults := New("box")
+	if defaults.defaultWorkspacePath != defaultWorkspace ||
+		defaults.stateDir != defaultStateDir ||
+		defaults.volumeRoot != defaultVolumeRoot {
+		t.Fatalf("empty env changed defaults: workspace=%q state=%q volume=%q",
+			defaults.defaultWorkspacePath, defaults.stateDir, defaults.volumeRoot)
+	}
+
+	t.Setenv("DSH_YAWN_WORKSPACE", "/Volumes/work/repository")
+	t.Setenv("DSH_YAWN_STATE_DIR", "/Users/sandbox/.dsh-yawn")
+	configured := New("box")
+	if configured.defaultWorkspacePath != "/Volumes/work/repository" ||
+		configured.stateDir != "/Users/sandbox/.dsh-yawn" ||
+		configured.volumeRoot != defaultVolumeRoot {
+		t.Fatalf("environment not applied: workspace=%q state=%q volume=%q",
+			configured.defaultWorkspacePath, configured.stateDir, configured.volumeRoot)
+	}
+	if configured.workspacePath() != "/Volumes/work/repository" {
+		t.Fatalf("workspace path = %q", configured.workspacePath())
+	}
+}
+
 func TestResolveMissingLeafThroughSymlink(t *testing.T) {
 	d := t.TempDir()
 	real := filepath.Join(d, "real")

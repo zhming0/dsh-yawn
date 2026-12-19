@@ -55,30 +55,38 @@ func init() {
 type Service struct {
 	sandboxID string
 	startedAt time.Time
-	// stateDir and volumeRoot are the machine paths the setup rule works on.
-	// They are fields so tests can point them at a temporary directory; a
-	// service always runs with the image's real paths.
-	stateDir    string
-	volumeRoot  string
-	mu          sync.RWMutex
-	secrets     map[string]string
-	credentials map[string]Credential
-	workspace   string
-	locksMu     sync.Mutex
-	locks       map[string]*sync.Mutex
+	// The machine paths the setup rule works on. They are fields so tests can
+	// point them at a temporary directory; defaults come from the environment.
+	stateDir             string
+	volumeRoot           string
+	defaultWorkspacePath string
+	mu                   sync.RWMutex
+	secrets              map[string]string
+	credentials          map[string]Credential
+	workspace            string
+	locksMu              sync.Mutex
+	locks                map[string]*sync.Mutex
 }
 type Credential struct{ Username, Password string }
 
 func New(sandboxID string) *Service {
 	return &Service{
-		sandboxID:   sandboxID,
-		startedAt:   time.Now(),
-		stateDir:    defaultStateDir,
-		volumeRoot:  defaultVolumeRoot,
-		secrets:     map[string]string{},
-		credentials: map[string]Credential{},
-		locks:       map[string]*sync.Mutex{},
+		sandboxID:            sandboxID,
+		startedAt:            time.Now(),
+		stateDir:             envOr("DSH_YAWN_STATE_DIR", defaultStateDir),
+		volumeRoot:           defaultVolumeRoot,
+		defaultWorkspacePath: envOr("DSH_YAWN_WORKSPACE", defaultWorkspace),
+		secrets:              map[string]string{},
+		credentials:          map[string]Credential{},
+		locks:                map[string]*sync.Mutex{},
 	}
+}
+
+func envOr(name, fallback string) string {
+	if value := os.Getenv(name); value != "" {
+		return value
+	}
+	return fallback
 }
 
 func (s *Service) lock(path string) func() {

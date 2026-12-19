@@ -48,6 +48,7 @@ func TestDiskUsageAnswersForAnExistingDirectory(t *testing.T) {
 
 func TestSandboxStatusMeasuresTheWorkspaceSetupPrepared(t *testing.T) {
 	t.Setenv("HOME", t.TempDir())
+	t.Setenv("DSH_YAWN_WORKSPACE", "")
 	if got := New("box").workspacePath(); got != defaultWorkspace {
 		t.Fatalf("workspace before setup = %q, want %q", got, defaultWorkspace)
 	}
