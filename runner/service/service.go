@@ -3,10 +3,7 @@ package service
 import (
 	"bytes"
 	"context"
-	"crypto/sha256"
-	"encoding/hex"
 	"errors"
-	"fmt"
 	"io"
 	"io/fs"
 	"os"
@@ -15,7 +12,6 @@ import (
 	"sort"
 	"strings"
 	"sync"
-	"syscall"
 	"time"
 
 	"connectrpc.com/connect"
@@ -114,17 +110,6 @@ func fileType(info os.FileInfo) v1.FileType {
 		return v1.FileType_FILE_TYPE_SYMLINK
 	}
 	return v1.FileType_FILE_TYPE_OTHER
-}
-func version(info os.FileInfo) string {
-	stat, _ := info.Sys().(*syscall.Stat_t)
-	hash := sha256.New()
-	if stat == nil {
-		// A hash never reports a write failure.
-		_, _ = fmt.Fprintf(hash, "%d:%d:%d", info.Size(), info.ModTime().UnixNano(), info.Mode())
-	} else {
-		_, _ = fmt.Fprintf(hash, "%d:%d:%d:%d:%d", stat.Dev, stat.Ino, info.Size(), info.ModTime().UnixNano(), info.Mode())
-	}
-	return hex.EncodeToString(hash.Sum(nil))
 }
 func stat(path string, follow bool) (os.FileInfo, error) {
 	if follow {
@@ -300,14 +285,14 @@ func (s *Service) ResolveExecutable(_ context.Context, request *connect.Request[
 		if err != nil {
 			return nil, cerr(connect.CodeInvalidArgument, err)
 		}
-		if info, err := os.Stat(path); err != nil || info.IsDir() || info.Mode()&0111 == 0 {
+		if info, err := os.Stat(path); err != nil || !executableFile(info) {
 			return nil, cerr(connect.CodeNotFound, errors.New("executable not found"))
 		}
 		return connect.NewResponse(&v1.ResolveExecutableResponse{Path: path}), nil
 	}
 	for _, directory := range filepath.SplitList(envValue(s.environment(request.Msg.Env), "PATH")) {
 		path := filepath.Join(directory, command)
-		if info, err := os.Stat(path); err == nil && !info.IsDir() && info.Mode()&0111 != 0 {
+		if info, err := os.Stat(path); err == nil && executableFile(info) {
 			path, _ = filepath.Abs(path)
 			return connect.NewResponse(&v1.ResolveExecutableResponse{Path: path}), nil
 		}
