@@ -40,6 +40,24 @@ describe("profile fields", () => {
       ),
     ).toBe(true);
   });
+
+  it("renders the profile platform as a select with Linux and macOS options", () => {
+    for (const backend of ["docker", "kas", "buildkite"]) {
+      const platform = (BACKEND_FIELDS[backend] ?? []).find(
+        (field) => field.key === "platform",
+      );
+      expect(platform).toMatchObject({
+        label: "Platform",
+        kind: "select",
+        optional: true,
+      });
+      expect(platform?.options).toEqual([
+        { value: "", label: "Default (Linux)" },
+        { value: "linux", label: "Linux" },
+        { value: "macos", label: "macOS" },
+      ]);
+    }
+  });
 });
 
 describe("unlistedProfileFields", () => {

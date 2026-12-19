@@ -219,11 +219,18 @@ export const BACKEND_LABELS: Record<string, string> = {
   buildkite: "Buildkite",
 };
 
+/** One option in a select field. */
+export interface ProfileFieldOption {
+  value: string;
+  label: string;
+}
+
 /** One profile field. `minutes` is stored in milliseconds and edited in minutes. */
 export interface ProfileField {
   key: string;
   label: string;
-  kind?: "minutes";
+  kind?: "minutes" | "select";
+  options?: readonly ProfileFieldOption[];
   optional?: boolean;
 }
 
@@ -241,12 +248,25 @@ const readyTimeoutField: ProfileField = {
   optional: true,
 };
 
+const platformField: ProfileField = {
+  key: "platform",
+  label: "Platform",
+  kind: "select",
+  optional: true,
+  options: [
+    { value: "", label: "Default (Linux)" },
+    { value: "linux", label: "Linux" },
+    { value: "macos", label: "macOS" },
+  ],
+};
+
 /** Fields per backend, in display order. */
 export const BACKEND_FIELDS: Record<string, ProfileField[]> = {
   docker: [
     { key: "image", label: "Runner image", optional: true },
     { key: "binary", label: "Docker command", optional: true },
     { key: "workspace", label: "Workspace path", optional: true },
+    platformField,
     { key: "controlPlaneUrl", label: "Control plane URL", optional: true },
     idleField,
   ],
@@ -254,6 +274,7 @@ export const BACKEND_FIELDS: Record<string, ProfileField[]> = {
     { key: "namespace", label: "Namespace" },
     { key: "warmPool", label: "Warm pool" },
     { key: "workspace", label: "Workspace path", optional: true },
+    platformField,
     { key: "kubeconfig", label: "Kubeconfig path", optional: true },
     readyTimeoutField,
     idleField,
@@ -264,6 +285,7 @@ export const BACKEND_FIELDS: Record<string, ProfileField[]> = {
     { key: "controlPlaneUrl", label: "Control plane URL" },
     { key: "image", label: "Runner image", optional: true },
     { key: "workspace", label: "Workspace path", optional: true },
+    platformField,
     readyTimeoutField,
     idleField,
     {
