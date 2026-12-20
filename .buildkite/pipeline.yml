@@ -2,25 +2,58 @@
 agents:
   queue: hosted-amd64-small
 
+env:
+  # corepack asks before downloading a package manager, which would hang a step.
+  COREPACK_ENABLE_DOWNLOAD_PROMPT: "0"
+
 steps:
-  # Hosted agents are single-use; reusable state goes through .buildkite/cache.yml.
-  # Every step installs its toolchain from mise.toml, so the image only has to
-  # supply git, curl, and a C compiler, the last of which `go test -race` needs.
-  # Pinning a language image here would put a second version of Go or Node next
-  # to the one mise.toml already pins.
+  # Hosted agents are single-use; reusable state goes through .buildkite/cache.yml
+  # and the mise plugin's own Buildkite Cache entries, which it keys on each
+  # step's `install_args`, so every step restores and saves its own toolchain.
+  # The mise plugin installs each step's toolchain from mise.toml, so the image
+  # only has to supply git, curl, tar, and a C compiler, the last of which
+  # `go test -race` needs. Pinning a language image here would put a second
+  # version of Go or Node next to the one mise.toml already pins.
+  #
+  # `version` pins mise itself, the one tool mise.toml cannot pin; keep it equal
+  # to runner/Dockerfile and .agents/setup. `install_args` names only the tools a
+  # step runs: several mise backends ask the GitHub API for release metadata,
+  # and unauthenticated requests share a 60-per-hour limit per address, so a
+  # cold cache in one step cannot exhaust the quota for the others.
   - label: ":typescript: Control plane"
     image: &toolchain buildpack-deps:trixie@sha256:fc37e60062783dc2c137f05d7b22cca1b20a642ecf1881f778b2ce7211038347
+    plugins:
+      - mise#v1.2.1:
+          version: &mise_version 2026.8.16
+          install_args: node go aqua:golangci/golangci-lint
     command: .buildkite/steps/test-control-plane
 
   - label: ":golang: Runner"
     image: *toolchain
+    plugins:
+      - mise#v1.2.1:
+          version: *mise_version
+          install_args: go aqua:golangci/golangci-lint
     command: .buildkite/steps/test-runner
 
+  # `buf generate` drives three plugins: two Go binaries from mise.toml and
+  # protoc-gen-es from pnpm.
   - label: ":protobuf: Generated code is current"
     image: *toolchain
+    plugins:
+      - mise#v1.2.1:
+          version: *mise_version
+          install_args: >-
+            node go
+            go:google.golang.org/protobuf/cmd/protoc-gen-go
+            go:connectrpc.com/connect/cmd/protoc-gen-connect-go
     command: .buildkite/steps/check-codegen
 
   - label: ":docker: Runner image & smoke test"
+    plugins:
+      - mise#v1.2.1:
+          version: *mise_version
+          install_args: node
     command: .buildkite/steps/smoke-test
 
   - label: ":docker: Control plane image"
@@ -29,10 +62,18 @@ steps:
   - label: ":kubernetes: Agent Sandbox end-to-end"
     agents:
       queue: hosted-amd64-large
+    plugins:
+      - mise#v1.2.1:
+          version: *mise_version
+          install_args: node kind kubectl helm
     command: .buildkite/steps/kas-smoke-test
     timeout_in_minutes: 30
 
   - label: ":helm: Chart and sandbox pool"
+    plugins:
+      - mise#v1.2.1:
+          version: *mise_version
+          install_args: helm kubectl
     command: .buildkite/steps/lint-chart
 
   - block: ":rocket: Release"

@@ -1,9 +1,6 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-source "$(dirname "$0")/lib/mise.bash"
-ensure_tools go "aqua:golangci/golangci-lint"
-
 cd runner
 
 echo "--- :golang: Restoring the Go cache"
