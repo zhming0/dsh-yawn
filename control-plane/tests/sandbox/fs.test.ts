@@ -139,18 +139,29 @@ function target(path: string): FsTarget {
   return { targetKey: FsTargetKey(path), displayPath: path };
 }
 
+function fileMap(
+  path: string,
+  content: string,
+  version: string,
+  mode = 0o644,
+): Map<string, FakeFile> {
+  return new Map([[path, { content: encoder.encode(content), version, mode }]]);
+}
+
+async function rejectionOf(promise: Promise<unknown>): Promise<unknown> {
+  return promise.then(
+    () => undefined,
+    (reason: unknown) => reason,
+  );
+}
+
 describe("SandboxFileSystem mutations", () => {
   it("applies a patch to LF-normalized text and restores CRLF", async () => {
-    const files = new Map<string, FakeFile>([
-      [
-        "/workspace/repository/a.txt",
-        {
-          content: encoder.encode("hello\r\nworld\r\n"),
-          version: "v0",
-          mode: 0o644,
-        },
-      ],
-    ]);
+    const files = fileMap(
+      "/workspace/repository/a.txt",
+      "hello\r\nworld\r\n",
+      "v0",
+    );
     const { fs, writes } = makeFileSystem(files);
     const operations = parsePatch(
       "*** Begin Patch\n*** Update File: a.txt\n@@\n-hello\n+hi\n*** End Patch",
@@ -176,12 +187,7 @@ describe("SandboxFileSystem mutations", () => {
   });
 
   it("deletes a file under its expected version and returns the basis", async () => {
-    const files = new Map<string, FakeFile>([
-      [
-        "/workspace/repository/a.txt",
-        { content: encoder.encode("hello\n"), version: "v7", mode: 0o644 },
-      ],
-    ]);
+    const files = fileMap("/workspace/repository/a.txt", "hello\n", "v7");
     const { fs, deletes } = makeFileSystem(files);
 
     const result = await fs.deleteFile(target("/workspace/repository/a.txt"), {
@@ -194,12 +200,12 @@ describe("SandboxFileSystem mutations", () => {
   });
 
   it("moves a file with its source mode and removes the source", async () => {
-    const files = new Map<string, FakeFile>([
-      [
-        "/workspace/repository/a.sh",
-        { content: encoder.encode("#!/bin/sh\n"), version: "v1", mode: 0o755 },
-      ],
-    ]);
+    const files = fileMap(
+      "/workspace/repository/a.sh",
+      "#!/bin/sh\n",
+      "v1",
+      0o755,
+    );
     const { fs, deletes, writes } = makeFileSystem(files);
 
     const result = await fs.moveFile(
@@ -221,12 +227,7 @@ describe("SandboxFileSystem mutations", () => {
   });
 
   it("reports a retained source when the destination published but delete failed", async () => {
-    const files = new Map<string, FakeFile>([
-      [
-        "/workspace/repository/a.txt",
-        { content: encoder.encode("one\n"), version: "v1", mode: 0o644 },
-      ],
-    ]);
+    const files = fileMap("/workspace/repository/a.txt", "one\n", "v1");
     const { fs, client } = makeFileSystem(files);
     client.deleteFile = async () => {
       throw new ConnectError("permission denied", Code.PermissionDenied);
@@ -288,10 +289,7 @@ describe("SandboxFileSystem error reporting", () => {
     ];
 
     for (const call of calls) {
-      const error = await call().then(
-        () => undefined,
-        (reason: unknown) => reason,
-      );
+      const error = await rejectionOf(call());
 
       expect(error).toBeInstanceOf(FsError);
       expect((error as FsError).code).toBe("FS_IO_ERROR");
@@ -308,12 +306,9 @@ describe("SandboxFileSystem error reporting", () => {
     );
     const { fs } = makeFileSystem(new Map(), () => guard);
 
-    const error = await fs
-      .readBytes(target("/workspace/repository/notes.txt"), undefined, 1)
-      .then(
-        () => undefined,
-        (reason: unknown) => reason,
-      );
+    const error = await rejectionOf(
+      fs.readBytes(target("/workspace/repository/notes.txt"), undefined, 1),
+    );
 
     expect(error).toBeInstanceOf(FsError);
     expect((error as FsError).code).toBe("FS_IO_ERROR");
@@ -328,16 +323,13 @@ describe("SandboxFileSystem error reporting", () => {
     controller.abort();
     const { fs } = makeFileSystem(new Map(), () => sandboxFailure);
 
-    const error = await fs
-      .readBytes(
+    const error = await rejectionOf(
+      fs.readBytes(
         target("/workspace/repository/notes.txt"),
         controller.signal,
         1,
-      )
-      .then(
-        () => undefined,
-        (reason: unknown) => reason,
-      );
+      ),
+    );
 
     expect(error).toBeInstanceOf(FsError);
     expect((error as FsError).code).toBe("FS_ABORTED");
@@ -345,12 +337,7 @@ describe("SandboxFileSystem error reporting", () => {
   });
 
   it("reports a sandbox failure while removing a moved source", async () => {
-    const files = new Map<string, FakeFile>([
-      [
-        "/workspace/repository/a.txt",
-        { content: encoder.encode("one\n"), version: "v1", mode: 0o644 },
-      ],
-    ]);
+    const files = fileMap("/workspace/repository/a.txt", "one\n", "v1");
     const { fs, client } = makeFileSystem(files);
     client.deleteFile = async () => {
       throw sandboxFailure;
@@ -378,10 +365,7 @@ describe("SandboxFileSystem error reporting", () => {
     const { fs } = makeFileSystem(new Map());
     const missing = target("/workspace/repository/missing.txt");
 
-    const error = await fs.readText(missing).then(
-      () => undefined,
-      (reason: unknown) => reason,
-    );
+    const error = await rejectionOf(fs.readText(missing));
 
     expect(error).toBeInstanceOf(FsError);
     expect((error as FsError).code).toBe("FS_NOT_FOUND");

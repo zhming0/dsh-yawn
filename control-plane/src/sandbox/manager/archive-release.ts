@@ -1,11 +1,5 @@
 import type { SandboxLifecycle } from "./sandbox-lifecycle.js";
 
-/** The part of the host workspace registry the archive release reads. */
-export interface WorkspaceArchiveSet {
-  /** Sessions archived in the Web UI; dsh offers no unarchive, so the set only grows. */
-  readonly archivedSessionIds: readonly string[];
-}
-
 export interface ArchiveReleaseDependencies {
   /** Settles once the host stores are loaded; a boot trigger waits for it. */
   ready(): Promise<void>;

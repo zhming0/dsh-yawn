@@ -128,7 +128,7 @@ export function VideoPreview({
         preload="metadata"
         src={videoSrc(document.baseURI, sessionId, absolutePath, version)}
         aria-label="Video preview"
-        style={VIDEO_STYLE}
+        style={{ maxHeight: "100%", maxWidth: "100%" }}
         onError={() => setPlaybackFailed(true)}
       />
       {playbackFailed && (
@@ -152,10 +152,8 @@ export function sessionIdOfFileAddress(address: string): string | undefined {
   if (!address.startsWith(SESSION_ADDRESS_PREFIX)) {
     return undefined;
   }
-  const rest = address.slice(SESSION_ADDRESS_PREFIX.length);
-  const cut = rest.indexOf("/");
-  const encoded = cut === -1 ? rest : rest.slice(0, cut);
-  if (encoded.length === 0) {
+  const encoded = address.slice(SESSION_ADDRESS_PREFIX.length).split("/", 1)[0];
+  if (encoded === undefined || encoded === "") {
     return undefined;
   }
   try {
@@ -193,11 +191,6 @@ const FRAME_STYLE = {
   justifyContent: "center",
   position: "relative",
   width: "100%",
-} as const;
-
-const VIDEO_STYLE = {
-  maxHeight: "100%",
-  maxWidth: "100%",
 } as const;
 
 const FAILURE_STYLE = {

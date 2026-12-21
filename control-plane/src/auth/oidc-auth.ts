@@ -19,6 +19,9 @@ import type { IncomingMessage, ServerResponse } from "node:http";
 import type { Context } from "@deepseek-ai/cordis";
 import * as oidc from "openid-client";
 
+import { errorMessage } from "../core/errors.js";
+import { isObject } from "../core/validation.js";
+
 import {
   AuthCookies,
   LOGIN_PATH,
@@ -29,6 +32,7 @@ import {
   installLogout,
   isAuthenticated,
   loadSigningKey,
+  methodNotAllowed,
   redirect,
   secureRequest,
   sendText,
@@ -124,10 +128,7 @@ function parseBoolean(
   if (typeof value === "boolean") {
     return value;
   }
-  if (value === undefined || value === "") {
-    return fallback;
-  }
-  return value !== "false";
+  return value === undefined || value === "" ? fallback : value !== "false";
 }
 
 function requireHttpUrl(name: string, value: string | undefined): URL {
@@ -166,12 +167,10 @@ function resolved(config: OidcAuthConfig): {
   if (clientId.length === 0) {
     throw new Error(`${CLIENT_ID_ENV} must be set`);
   }
-  const allowedEmails = (config.allowedEmails ?? []).map((entry) =>
-    entry.toLowerCase(),
-  );
-  const allowedDomains = (config.allowedDomains ?? []).map((entry) =>
-    entry.toLowerCase(),
-  );
+  const lower = (values: string[] | undefined): string[] =>
+    (values ?? []).map((entry) => entry.toLowerCase());
+  const allowedEmails = lower(config.allowedEmails);
+  const allowedDomains = lower(config.allowedDomains);
   if (allowedEmails.length === 0 && allowedDomains.length === 0) {
     throw new Error(
       `${ALLOWED_EMAILS_ENV} or ${ALLOWED_DOMAINS_ENV} must allow at least one email or domain`,
@@ -180,10 +179,7 @@ function resolved(config: OidcAuthConfig): {
   return {
     issuer,
     clientId,
-    clientSecret:
-      config.clientSecret === undefined || config.clientSecret === ""
-        ? undefined
-        : config.clientSecret,
+    clientSecret: config.clientSecret || undefined,
     redirectUrl,
     allowedEmails,
     allowedDomains,
@@ -199,17 +195,13 @@ function emailAllowed(
   allowedDomains: readonly string[],
   allowUnverifiedEmail = true,
 ): boolean {
-  if (claims === null || typeof claims !== "object") {
+  if (!isObject(claims) || typeof claims.email !== "string") {
     return false;
   }
-  const record = claims as { email?: unknown; email_verified?: unknown };
-  if (typeof record.email !== "string") {
+  if (!allowUnverifiedEmail && claims.email_verified !== true) {
     return false;
   }
-  if (!allowUnverifiedEmail && record.email_verified !== true) {
-    return false;
-  }
-  const email = record.email.toLowerCase();
+  const email = claims.email.toLowerCase();
   if (allowedEmails.includes(email)) {
     return true;
   }
@@ -223,10 +215,7 @@ class PendingLogins {
   remember(state: string, login: PendingLogin, now = Date.now()): void {
     this.prune(now);
     if (this.entries.size >= MAX_PENDING_STATES) {
-      const oldest = this.entries.keys().next().value;
-      if (oldest !== undefined) {
-        this.entries.delete(oldest);
-      }
+      this.entries.delete(this.entries.keys().next().value as string);
     }
     this.entries.set(state, login);
   }
@@ -254,6 +243,7 @@ function failure(response: ServerResponse, message: string): void {
 }
 
 type OidcSettings = ReturnType<typeof resolved>;
+type OidcDiscovery = Promise<Awaited<ReturnType<typeof oidc.discovery>>>;
 
 /**
  * Add OIDC sign-in in front of dsh's browser authentication.
@@ -269,7 +259,7 @@ export async function apply(
     // Keep the row active so the cookie provider still admits existing
     // sessions; new sign-ins answer 503 until the deployment is fixed.
     ctx.logger.warn(
-      `${name}: configuration is invalid: ${error instanceof Error ? error.message : String(error)}`,
+      `${name}: configuration is invalid: ${errorMessage(error)}`,
     );
   }
   const library = config?.library ?? oidc;
@@ -278,13 +268,9 @@ export async function apply(
     config?.cookieMaxAgeDays,
   );
   const pending = new PendingLogins();
-  let configuration:
-    | Promise<Awaited<ReturnType<typeof oidc.discovery>>>
-    | undefined;
+  let configuration: OidcDiscovery | undefined;
 
-  function configurationFor(
-    current: OidcSettings,
-  ): Promise<Awaited<ReturnType<typeof oidc.discovery>>> {
+  function configurationFor(current: OidcSettings): OidcDiscovery {
     configuration ??= library
       .discovery(
         current.issuer,
@@ -311,9 +297,7 @@ export async function apply(
       return;
     }
     if (request.method !== "GET" && request.method !== "HEAD") {
-      sendText(response, 405, "method not allowed\n", {
-        allow: "GET, HEAD",
-      });
+      methodNotAllowed(response, "GET, HEAD");
       return;
     }
     if (settings === undefined) {
@@ -339,7 +323,7 @@ export async function apply(
       redirect(response, target.href);
     } catch (error) {
       ctx.logger.warn(
-        `${name}: could not start sign-in: ${error instanceof Error ? error.message : String(error)}`,
+        `${name}: could not start sign-in: ${errorMessage(error)}`,
       );
       sendText(response, 503, "sign-in is unavailable\n");
     }
@@ -350,7 +334,7 @@ export async function apply(
     response: ServerResponse,
   ): Promise<void> {
     if (request.method !== "GET") {
-      sendText(response, 405, "method not allowed\n", { allow: "GET" });
+      methodNotAllowed(response, "GET");
       return;
     }
     if (settings === undefined) {
@@ -401,9 +385,7 @@ export async function apply(
         "set-cookie": cookies.mint(secureRequest(ctx, request)),
       });
     } catch (error) {
-      ctx.logger.warn(
-        `${name}: callback failed: ${error instanceof Error ? error.message : String(error)}`,
-      );
+      ctx.logger.warn(`${name}: callback failed: ${errorMessage(error)}`);
       failure(response, "sign-in failed");
     }
   }

@@ -13,9 +13,7 @@ import {
   createSessionTools,
   type SessionToolDeps,
 } from "../../src/sessions/session-tools.js";
-
-const flush = (): Promise<void> =>
-  new Promise((resolve) => setImmediate(resolve));
+import { flush, toolsAgent } from "../support/fakes.js";
 
 const caller = {
   id: "caller",
@@ -44,6 +42,10 @@ async function run(
     throw new Error(`missing tool ${name}`);
   }
   return tool.execute(args, exec);
+}
+
+function expectRefused(name: string, args: Record<string, unknown>) {
+  return expect(run(makeDeps(), name, args)).rejects;
 }
 
 const repoWorkspace = {
@@ -177,6 +179,32 @@ function row(value: Record<string, unknown>): SessionSummary {
   } as unknown as SessionSummary;
 }
 
+function oneRow(overrides: Record<string, unknown> = {}): SessionSummary {
+  return row({
+    sessionId: "child",
+    updatedAt: 2,
+    running: false,
+    blank: false,
+    ...overrides,
+  });
+}
+
+function listingOf(...items: SessionSummary[]) {
+  return async () => ({ items });
+}
+
+function captureCreate(
+  deps: SessionToolDeps,
+  result: { sessionId: string; agentPreset?: string } = { sessionId: "child" },
+): unknown[] {
+  const calls: unknown[] = [];
+  deps.sessions.create = (async (request: unknown) => {
+    calls.push(request);
+    return result;
+  }) as never;
+  return calls;
+}
+
 afterEach(() => {
   vi.useRealTimers();
 });
@@ -243,12 +271,11 @@ describe("list_sandbox_profiles", () => {
 
 describe("create_session", () => {
   it("creates in a workspace and sends the first message with caller attribution", async () => {
-    const calls: unknown[] = [];
     const deps = makeDeps();
-    deps.sessions.create = (async (request: unknown) => {
-      calls.push(request);
-      return { sessionId: "child", agentPreset: "standard" };
-    }) as never;
+    const calls = captureCreate(deps, {
+      sessionId: "child",
+      agentPreset: "standard",
+    });
     const prompts: unknown[] = [];
     deps.sessions.prompt = (async (request: unknown) => {
       prompts.push(request);
@@ -299,23 +326,15 @@ describe("create_session", () => {
   });
 
   it("defaults to the Scratch workspace", async () => {
-    const calls: unknown[] = [];
     const deps = makeDeps();
-    deps.sessions.create = (async (request: unknown) => {
-      calls.push(request);
-      return { sessionId: "child" };
-    }) as never;
+    const calls = captureCreate(deps);
     await run(deps, "create_session", {});
     expect(calls).toEqual([{ workspaceId: "ws-scratch" }]);
   });
 
   it("resolves a workspace by title and passes cwd through", async () => {
-    const calls: unknown[] = [];
     const deps = makeDeps();
-    deps.sessions.create = (async (request: unknown) => {
-      calls.push(request);
-      return { sessionId: "child" };
-    }) as never;
+    const calls = captureCreate(deps);
     await run(deps, "create_session", { workspace: "repo" });
     await run(deps, "create_session", { cwd: "/tmp/elsewhere" });
     expect(calls).toEqual([
@@ -326,12 +345,8 @@ describe("create_session", () => {
 
   it("applies sandbox profile and model before the first prompt", async () => {
     const order: string[] = [];
-    const calls: unknown[] = [];
     const deps = makeDeps();
-    deps.sessions.create = (async (request: unknown) => {
-      calls.push(request);
-      return { sessionId: "child" };
-    }) as never;
+    const calls = captureCreate(deps);
     deps.sandbox.setSessionProfile = async (
       _sessionId: string,
       profile: string,
@@ -440,12 +455,10 @@ describe("create_session", () => {
   });
 
   it("rejects mixing workspace and cwd", async () => {
-    await expect(
-      run(makeDeps(), "create_session", {
-        workspace_id: "ws-repo",
-        cwd: "/repo",
-      }),
-    ).rejects.toThrow(/not both/);
+    await expectRefused("create_session", {
+      workspace_id: "ws-repo",
+      cwd: "/repo",
+    }).toThrow(/not both/);
   });
 });
 
@@ -475,21 +488,17 @@ describe("message_session", () => {
   });
 
   it("refuses to message itself", async () => {
-    await expect(
-      run(makeDeps(), "message_session", {
-        session_id: "caller",
-        text: "hello",
-      }),
-    ).rejects.toThrow(/itself/);
+    await expectRefused("message_session", {
+      session_id: "caller",
+      text: "hello",
+    }).toThrow(/itself/);
   });
 
   it("refuses empty text", async () => {
-    await expect(
-      run(makeDeps(), "message_session", {
-        session_id: "child",
-        text: "   ",
-      }),
-    ).rejects.toThrow(/must not be empty/);
+    await expectRefused("message_session", {
+      session_id: "child",
+      text: "   ",
+    }).toThrow(/must not be empty/);
   });
 });
 
@@ -498,16 +507,7 @@ describe("wait_session", () => {
     vi.useFakeTimers();
     let running = true;
     const deps = makeDeps();
-    deps.sessions.list = async () => ({
-      items: [
-        row({
-          sessionId: "child",
-          updatedAt: 2,
-          running,
-          blank: false,
-        }),
-      ],
-    });
+    deps.sessions.list = async () => ({ items: [oneRow({ running })] });
 
     const pending = run(deps, "wait_session", { session_id: "child" });
     await vi.advanceTimersByTimeAsync(10);
@@ -522,18 +522,7 @@ describe("wait_session", () => {
 
   it("returns after a short grace for an already idle session", async () => {
     vi.useFakeTimers();
-    const deps = makeDeps({
-      list: async () => ({
-        items: [
-          row({
-            sessionId: "child",
-            updatedAt: 2,
-            running: false,
-            blank: false,
-          }),
-        ],
-      }),
-    });
+    const deps = makeDeps({ list: listingOf(oneRow()) });
     const pending = run(deps, "wait_session", {
       session_id: "child",
       timeout_seconds: 5,
@@ -547,18 +536,7 @@ describe("wait_session", () => {
 
   it("returns the last assistant message when the session is idle", async () => {
     vi.useFakeTimers();
-    const deps = makeDeps({
-      list: async () => ({
-        items: [
-          row({
-            sessionId: "child",
-            updatedAt: 2,
-            running: false,
-            blank: false,
-          }),
-        ],
-      }),
-    });
+    const deps = makeDeps({ list: listingOf(oneRow()) });
     deps.sessions.follow = async function* () {
       yield assistantSnapshot("child result");
     } as never;
@@ -575,18 +553,7 @@ describe("wait_session", () => {
 
   it("returns timed_out when the session stays running", async () => {
     vi.useFakeTimers();
-    const deps = makeDeps({
-      list: async () => ({
-        items: [
-          row({
-            sessionId: "child",
-            updatedAt: 2,
-            running: true,
-            blank: false,
-          }),
-        ],
-      }),
-    });
+    const deps = makeDeps({ list: listingOf(oneRow({ running: true })) });
     const pending = run(deps, "wait_session", {
       session_id: "child",
       timeout_seconds: 1,
@@ -601,17 +568,13 @@ describe("wait_session", () => {
 
   it("refuses to wait on a subagent", async () => {
     const deps = makeDeps({
-      list: async () => ({
-        items: [
-          row({
-            sessionId: "sub",
-            updatedAt: 2,
-            running: true,
-            blank: false,
-            origin: "subagent",
-          }),
-        ],
-      }),
+      list: listingOf(
+        oneRow({
+          sessionId: "sub",
+          running: true,
+          origin: "subagent",
+        }),
+      ),
     });
     await expect(
       run(deps, "wait_session", { session_id: "sub" }),
@@ -619,9 +582,9 @@ describe("wait_session", () => {
   });
 
   it("refuses to wait for itself", async () => {
-    await expect(
-      run(makeDeps(), "wait_session", { session_id: "caller" }),
-    ).rejects.toThrow(/itself/);
+    await expectRefused("wait_session", { session_id: "caller" }).toThrow(
+      /itself/,
+    );
   });
 });
 
@@ -643,9 +606,9 @@ describe("interrupt_session", () => {
   });
 
   it("refuses to interrupt itself", async () => {
-    await expect(
-      run(makeDeps(), "interrupt_session", { session_id: "caller" }),
-    ).rejects.toThrow(/itself/);
+    await expectRefused("interrupt_session", { session_id: "caller" }).toThrow(
+      /itself/,
+    );
   });
 });
 
@@ -665,40 +628,10 @@ function makeHarness(
 ): Harness {
   const ctx = new Context();
   let preset: string | undefined = options.preset ?? "standard";
-  const registered: string[] = [];
-  const agent = {
+  const { agent, registered } = toolsAgent({
     id: "session-1",
-    session: { header: { origin: options.origin } },
-    ctx: {
-      inject: (_services: string[], callback: (scope: unknown) => void) => {
-        const effects: Array<() => void> = [];
-        const scopedTools = {
-          register: (definition: ToolDefinition) => {
-            registered.push(definition.name);
-            return () => {
-              const index = registered.indexOf(definition.name);
-              if (index >= 0) {
-                registered.splice(index, 1);
-              }
-            };
-          },
-        };
-        callback({
-          tools: scopedTools,
-          effect: (factory: () => () => void) => {
-            effects.push(factory());
-          },
-        });
-        return {
-          dispose: () => {
-            for (const dispose of effects.splice(0)) {
-              dispose();
-            }
-          },
-        };
-      },
-    },
-  } as unknown as Agent;
+    header: { origin: options.origin },
+  });
   const agents: Agent[] = [];
   ctx.provide("agents", { list: () => agents });
   ctx.provide("tools", {});

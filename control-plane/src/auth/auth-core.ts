@@ -35,6 +35,8 @@ import type {
 } from "@deepseek-ai/dsh-client-connection";
 import type {} from "@deepseek-ai/dsh-host-webserver";
 
+import { errorMessage, isNotFound } from "../core/errors.js";
+
 /** The sign-in form and its POST target. */
 export const LOGIN_PATH = "/login";
 /** Clears the browser cookie and returns to the login form. */
@@ -97,17 +99,27 @@ function securityHeaders(contentType: string): Record<string, string> {
   };
 }
 
+function sendResponse(
+  response: ServerResponse,
+  status: number,
+  contentType: string,
+  body: string,
+  extra: Record<string, string>,
+): void {
+  response.writeHead(status, {
+    ...securityHeaders(contentType),
+    ...extra,
+  });
+  response.end(body);
+}
+
 export function sendHtml(
   response: ServerResponse,
   status: number,
   body: string,
   extra: Record<string, string> = {},
 ): void {
-  response.writeHead(status, {
-    ...securityHeaders("text/html; charset=utf-8"),
-    ...extra,
-  });
-  response.end(body);
+  sendResponse(response, status, "text/html; charset=utf-8", body, extra);
 }
 
 export function sendText(
@@ -116,11 +128,15 @@ export function sendText(
   body: string,
   extra: Record<string, string> = {},
 ): void {
-  response.writeHead(status, {
-    ...securityHeaders("text/plain; charset=utf-8"),
-    ...extra,
-  });
-  response.end(body);
+  sendResponse(response, status, "text/plain; charset=utf-8", body, extra);
+}
+
+/** Answer 405 with the methods the route accepts. */
+export function methodNotAllowed(
+  response: ServerResponse,
+  allow: string,
+): void {
+  sendText(response, 405, "method not allowed\n", { allow });
 }
 
 export function redirect(
@@ -256,10 +272,8 @@ export async function loadSigningKey(
       `auth: ${path} does not hold a valid key; replacing it and signing every browser out`,
     );
   } catch (error) {
-    if ((error as NodeJS.ErrnoException).code !== "ENOENT") {
-      ctx.logger.warn(
-        `auth: could not read ${path}: ${error instanceof Error ? error.message : String(error)}`,
-      );
+    if (!isNotFound(error)) {
+      ctx.logger.warn(`auth: could not read ${path}: ${errorMessage(error)}`);
     }
   }
   const key = randomBytes(KEY_BYTES);
@@ -268,9 +282,9 @@ export async function loadSigningKey(
     await writeFile(path, `${key.toString("hex")}\n`, { mode: 0o600 });
   } catch (error) {
     ctx.logger.warn(
-      `auth: could not write ${path}; sessions will not survive a restart: ${
-        error instanceof Error ? error.message : String(error)
-      }`,
+      `auth: could not write ${path}; sessions will not survive a restart: ${errorMessage(
+        error,
+      )}`,
     );
   }
   return key;
@@ -318,9 +332,7 @@ function admission(
       ...(request.socket === undefined ? {} : { socket: request.socket }),
     });
   } catch (error) {
-    ctx.logger.warn(
-      `auth: admission failed: ${error instanceof Error ? error.message : String(error)}`,
-    );
+    ctx.logger.warn(`auth: admission failed: ${errorMessage(error)}`);
     return { rejection: 503 };
   }
 }
@@ -441,9 +453,7 @@ export function installAuthCore(ctx: Context, options: AuthCoreOptions): void {
           url.pathname === options.callback.path
         ) {
           if (request.method !== "GET" && request.method !== "HEAD") {
-            sendText(response, 405, "method not allowed\n", {
-              allow: "GET, HEAD",
-            });
+            methodNotAllowed(response, "GET, HEAD");
             return;
           }
           if (!isTrustedHost(ctx, request)) {
@@ -504,16 +514,7 @@ export function installLoginRoute(
     response: ServerResponse,
   ) => Promise<void> | void,
 ): void {
-  ctx.effect(
-    () =>
-      ctx.webServer.register({
-        kind: "exact",
-        path: LOGIN_PATH,
-        auth: "anonymous",
-        handler,
-      }),
-    `auth: ${LOGIN_PATH} route`,
-  );
+  registerPublicRoute(ctx, LOGIN_PATH, `${LOGIN_PATH} route`, handler);
 }
 
 /** Register the side-effect-free readiness route. */
@@ -521,22 +522,18 @@ export function installHealth(
   ctx: Context,
   healthy: () => boolean = () => true,
 ): void {
-  ctx.effect(
-    () =>
-      ctx.webServer.register({
-        kind: "exact",
-        path: HEALTH_PATH,
-        auth: "anonymous",
-        handler: (_request, response) => {
-          const ready = healthy();
-          sendText(
-            response,
-            ready ? 200 : 503,
-            ready ? "ok\n" : "sign-in configuration invalid\n",
-          );
-        },
-      }),
-    "auth: health route",
+  registerPublicRoute(
+    ctx,
+    HEALTH_PATH,
+    "health route",
+    (_request, response) => {
+      const ready = healthy();
+      sendText(
+        response,
+        ready ? 200 : 503,
+        ready ? "ok\n" : "sign-in configuration invalid\n",
+      );
+    },
   );
 }
 
@@ -555,26 +552,36 @@ export function installLogout(ctx: Context, cookies: AuthCookies): void {
       }),
     "auth: logout index injection",
   );
+  registerPublicRoute(ctx, LOGOUT_PATH, "logout route", (request, response) => {
+    if (request.method !== "GET" && request.method !== "HEAD") {
+      methodNotAllowed(response, "GET, HEAD");
+      return;
+    }
+    // Logging out is idempotent: clearing an absent cookie is harmless,
+    // and refusing here would leave a broken cookie stuck in the browser.
+    redirect(response, LOGIN_PATH, {
+      "set-cookie": cookies.clear(secureRequest(ctx, request)),
+    });
+  });
+}
+
+function registerPublicRoute(
+  ctx: Context,
+  path: string,
+  label: string,
+  handler: (
+    request: IncomingMessage,
+    response: ServerResponse,
+  ) => void | Promise<void>,
+): void {
   ctx.effect(
     () =>
       ctx.webServer.register({
         kind: "exact",
-        path: LOGOUT_PATH,
+        path,
         auth: "anonymous",
-        handler: (request, response) => {
-          if (request.method !== "GET" && request.method !== "HEAD") {
-            sendText(response, 405, "method not allowed\n", {
-              allow: "GET, HEAD",
-            });
-            return;
-          }
-          // Logging out is idempotent: clearing an absent cookie is harmless,
-          // and refusing here would leave a broken cookie stuck in the browser.
-          redirect(response, LOGIN_PATH, {
-            "set-cookie": cookies.clear(secureRequest(ctx, request)),
-          });
-        },
+        handler,
       }),
-    "auth: logout route",
+    `auth: ${label}`,
   );
 }

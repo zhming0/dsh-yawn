@@ -60,12 +60,12 @@ export function effectiveTokenCredential(
   tokenCredential: string | undefined,
 ): string | undefined {
   const explicit = tokenCredential?.trim();
-  if (explicit !== undefined && explicit !== "") {
-    return explicit;
-  }
-  return backend === "buildkite"
-    ? defaultBuildkiteTokenCredential(name)
-    : undefined;
+  return (
+    explicit ||
+    (backend === "buildkite"
+      ? defaultBuildkiteTokenCredential(name)
+      : undefined)
+  );
 }
 
 /**
@@ -80,10 +80,9 @@ export function formTokenCredential(
   backend: string,
   tokenCredential: string | undefined,
 ): string {
-  if (originalName === undefined || backend !== "buildkite") {
-    return "";
-  }
-  return effectiveTokenCredential(tokenOwner, backend, tokenCredential) ?? "";
+  return originalName === undefined || backend !== "buildkite"
+    ? ""
+    : (effectiveTokenCredential(tokenOwner, backend, tokenCredential) ?? "");
 }
 
 /**

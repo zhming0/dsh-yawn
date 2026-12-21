@@ -7,6 +7,7 @@ import (
 	"io"
 	"net"
 	"net/http"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -118,9 +119,7 @@ func (s *Service) HttpProxy(ctx context.Context, stream *connect.BidiStream[v1.H
 	for {
 		count, readErr := response.Body.Read(buffer)
 		if count > 0 {
-			chunk := make([]byte, count)
-			copy(chunk, buffer[:count])
-			if err := stream.Send(&v1.HttpProxyResponse{Part: &v1.HttpProxyResponse_Body{Body: chunk}}); err != nil {
+			if err := stream.Send(&v1.HttpProxyResponse{Part: &v1.HttpProxyResponse_Body{Body: bytes.Clone(buffer[:count])}}); err != nil {
 				return err
 			}
 		}
@@ -173,10 +172,7 @@ func receiveProxyBody(stream *connect.BidiStream[v1.HttpProxyRequest, v1.HttpPro
 }
 
 func skipProxyHeader(name string) bool {
-	for _, hop := range proxyHopByHopHeaders {
-		if strings.EqualFold(name, hop) {
-			return true
-		}
-	}
-	return false
+	return slices.ContainsFunc(proxyHopByHopHeaders, func(hop string) bool {
+		return strings.EqualFold(name, hop)
+	})
 }

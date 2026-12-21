@@ -1,46 +1,37 @@
-import {
-  mkdir,
-  mkdtemp,
-  readFile,
-  rm,
-  stat,
-  writeFile,
-} from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { mkdir, readFile, rm, stat, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { describe, expect, it } from "vitest";
 
 import { McpServerStore } from "../../src/mcp/mcp-store.js";
+import { useTempDirectory } from "../support/fakes.js";
+import { mcpServer, upsertMcpServer } from "../support/mcp.js";
 
 describe("MCP server store", () => {
-  let directory: string;
-
-  beforeEach(async () => {
-    directory = await mkdtemp(join(tmpdir(), "dsh-yawn-mcp-store-"));
+  let directory = "";
+  useTempDirectory("dsh-yawn-mcp-store-", (value) => {
+    directory = value;
   });
 
-  afterEach(async () => {
-    await rm(directory, { recursive: true, force: true });
-  });
+  async function openStore(
+    options: { path?: string; now?: () => number } = {},
+  ) {
+    const store = new McpServerStore({
+      path: options.path ?? join(directory, "mcp.json"),
+      ...(options.now === undefined ? {} : { now: options.now }),
+    });
+    await store.initialize();
+    return store;
+  }
 
   it("still refreshes after a failed write", async () => {
     const stateDirectory = join(directory, "state");
-    const store = new McpServerStore({
+    const store = await openStore({
       path: join(stateDirectory, "mcp.json"),
     });
-    await store.initialize();
     await rm(stateDirectory, { recursive: true, force: true });
     await writeFile(stateDirectory, "block the state directory");
-    await expect(
-      store.upsert({
-        serverName: "demo",
-        url: "https://demo.example/mcp",
-        auth: "none",
-        enabled: true,
-        offByDefault: false,
-      }),
-    ).rejects.toThrow();
+    await expect(upsertMcpServer(store, "demo")).rejects.toThrow();
 
     await rm(stateDirectory);
     await mkdir(stateDirectory);
@@ -49,22 +40,11 @@ describe("MCP server store", () => {
 
   it("round-trips entries sorted by name in an owner-only file", async () => {
     const path = join(directory, "mcp.json");
-    const store = new McpServerStore({ path });
-    await store.initialize();
-    await store.upsert({
-      serverName: "zeta",
-      url: "https://zeta.example/mcp",
-      auth: "none",
-      enabled: true,
-      offByDefault: false,
-    });
-    await store.upsert({
-      serverName: "alpha",
-      url: "https://alpha.example/mcp",
+    const store = await openStore({ path });
+    await upsertMcpServer(store, "zeta");
+    await upsertMcpServer(store, "alpha", {
       auth: "bearer",
       token: "alpha-token",
-      enabled: true,
-      offByDefault: false,
     });
 
     expect(store.list().map((entry) => entry.serverName)).toEqual([
@@ -80,8 +60,7 @@ describe("MCP server store", () => {
     });
     expect(store.tokenFor("alpha")).toBe("alpha-token");
 
-    const reopened = new McpServerStore({ path });
-    await reopened.initialize();
+    const reopened = await openStore({ path });
     expect(reopened.list().map((entry) => entry.serverName)).toEqual([
       "alpha",
       "zeta",
@@ -92,22 +71,9 @@ describe("MCP server store", () => {
 
   it("keeps a server that starts new sessions turned off", async () => {
     const path = join(directory, "mcp.json");
-    const store = new McpServerStore({ path });
-    await store.initialize();
-    await store.upsert({
-      serverName: "stripe",
-      url: "https://stripe.example/mcp",
-      auth: "none",
-      enabled: true,
-      offByDefault: true,
-    });
-    await store.upsert({
-      serverName: "github",
-      url: "https://github.example/mcp",
-      auth: "none",
-      enabled: true,
-      offByDefault: false,
-    });
+    const store = await openStore({ path });
+    await upsertMcpServer(store, "stripe", { offByDefault: true });
+    await upsertMcpServer(store, "github");
 
     // Only the turned-off server carries the field in the file.
     const file = JSON.parse(await readFile(path, "utf8")) as {
@@ -129,8 +95,7 @@ describe("MCP server store", () => {
       },
     ]);
 
-    const reopened = new McpServerStore({ path });
-    await reopened.initialize();
+    const reopened = await openStore({ path });
     expect(reopened.get("stripe")?.offByDefault).toBe(true);
     expect(reopened.get("github")?.offByDefault).toBe(false);
   });
@@ -144,8 +109,7 @@ describe("MCP server store", () => {
         servers: [{ serverName: "github", url: "https://github.example/mcp" }],
       })}\n`,
     );
-    const store = new McpServerStore({ path });
-    await store.initialize();
+    const store = await openStore({ path });
     expect(store.get("github")).toMatchObject({
       auth: "none",
       enabled: true,
@@ -154,15 +118,10 @@ describe("MCP server store", () => {
   });
 
   it("returns no token from list or get", async () => {
-    const store = new McpServerStore({ path: join(directory, "mcp.json") });
-    await store.initialize();
-    await store.upsert({
-      serverName: "alpha",
-      url: "https://alpha.example/mcp",
+    const store = await openStore();
+    await upsertMcpServer(store, "alpha", {
       auth: "bearer",
       token: "alpha-token",
-      enabled: true,
-      offByDefault: false,
     });
 
     const [listed] = store.list();
@@ -184,130 +143,73 @@ describe("MCP server store", () => {
 
   it("keeps the saved token when an update omits it", async () => {
     const path = join(directory, "mcp.json");
-    const store = new McpServerStore({ path });
-    await store.initialize();
-    await store.upsert({
-      serverName: "alpha",
-      url: "https://alpha.example/mcp",
+    const store = await openStore({ path });
+    await upsertMcpServer(store, "alpha", {
       auth: "bearer",
       token: "first-token",
-      enabled: true,
-      offByDefault: false,
     });
 
-    await store.upsert({
-      serverName: "alpha",
-      url: "https://alpha.example/mcp",
+    await upsertMcpServer(store, "alpha", {
       auth: "bearer",
       enabled: false,
-      offByDefault: false,
     });
     expect(store.tokenFor("alpha")).toBe("first-token");
     expect(store.get("alpha")?.enabled).toBe(false);
 
-    await store.upsert({
-      serverName: "alpha",
-      url: "https://alpha.example/mcp",
+    await upsertMcpServer(store, "alpha", {
       auth: "bearer",
       token: "second-token",
-      enabled: true,
-      offByDefault: false,
     });
     expect(store.tokenFor("alpha")).toBe("second-token");
 
-    const reopened = new McpServerStore({ path });
-    await reopened.initialize();
+    const reopened = await openStore({ path });
     expect(reopened.tokenFor("alpha")).toBe("second-token");
   });
 
   it("rejects invalid names and URLs", async () => {
-    const store = new McpServerStore({ path: join(directory, "mcp.json") });
-    await store.initialize();
+    const store = await openStore();
 
     await expect(
-      store.upsert({
-        serverName: "bad name",
-        url: "https://alpha.example/mcp",
-        auth: "none",
-        enabled: true,
-        offByDefault: false,
-      }),
+      store.upsert(mcpServer("bad name", { url: "https://alpha.example/mcp" })),
     ).rejects.toThrow("invalid MCP server name");
     await expect(
-      store.upsert({
-        serverName: "alpha",
-        url: "not a url",
-        auth: "none",
-        enabled: true,
-        offByDefault: false,
-      }),
+      store.upsert(mcpServer("alpha", { url: "not a url" })),
     ).rejects.toThrow("invalid MCP server URL");
     await expect(
-      store.upsert({
-        serverName: "alpha",
-        url: "ftp://alpha.example/mcp",
-        auth: "none",
-        enabled: true,
-        offByDefault: false,
-      }),
+      store.upsert(mcpServer("alpha", { url: "ftp://alpha.example/mcp" })),
     ).rejects.toThrow("must use http or https");
     expect(store.list()).toEqual([]);
   });
 
   it("rejects names whose tool prefix would overlap another server's", async () => {
-    const store = new McpServerStore({ path: join(directory, "mcp.json") });
-    await store.initialize();
+    const store = await openStore();
 
     // A server is identified by `mcp__<name>__`, so these two shapes would
     // each swallow a neighbour's tools: `gh__x` starts with `mcp__gh__`, and
     // `gh_` makes `mcp__gh___`.
     await expect(
-      store.upsert({
-        serverName: "gh__x",
-        url: "https://alpha.example/mcp",
-        auth: "none",
-        enabled: true,
-        offByDefault: false,
-      }),
+      store.upsert(mcpServer("gh__x", { url: "https://alpha.example/mcp" })),
     ).rejects.toThrow('"__" is reserved');
     await expect(
-      store.upsert({
-        serverName: "gh_",
-        url: "https://alpha.example/mcp",
-        auth: "none",
-        enabled: true,
-        offByDefault: false,
-      }),
+      store.upsert(mcpServer("gh_", { url: "https://alpha.example/mcp" })),
     ).rejects.toThrow('trailing "_" collides');
     expect(store.list()).toEqual([]);
   });
 
   it("removes one entry and leaves the others", async () => {
     const path = join(directory, "mcp.json");
-    const store = new McpServerStore({ path });
-    await store.initialize();
-    await store.upsert({
-      serverName: "alpha",
-      url: "https://alpha.example/mcp",
+    const store = await openStore({ path });
+    await upsertMcpServer(store, "alpha", {
       auth: "bearer",
       token: "alpha-token",
-      enabled: true,
-      offByDefault: false,
     });
-    await store.upsert({
-      serverName: "beta",
-      url: "https://beta.example/mcp",
-      auth: "none",
-      enabled: true,
-      offByDefault: false,
-    });
+    await upsertMcpServer(store, "beta");
 
     await store.remove("alpha");
     expect(store.list().map((entry) => entry.serverName)).toEqual(["beta"]);
     expect(store.tokenFor("alpha")).toBeUndefined();
 
-    const reopened = new McpServerStore({ path });
-    await reopened.initialize();
+    const reopened = await openStore({ path });
     expect(reopened.list().map((entry) => entry.serverName)).toEqual(["beta"]);
   });
 
@@ -329,8 +231,7 @@ describe("MCP server store", () => {
         ],
       }),
     );
-    const store = new McpServerStore({ path });
-    await store.initialize();
+    const store = await openStore({ path });
 
     expect(store.list()).toEqual([
       {
@@ -352,45 +253,25 @@ describe("MCP server store", () => {
   });
 
   it("drops a bearer token when the server switches auth mode", async () => {
-    const store = new McpServerStore({ path: join(directory, "mcp.json") });
-    await store.initialize();
-    await store.upsert({
-      serverName: "alpha",
-      url: "https://alpha.example/mcp",
+    const store = await openStore();
+    await upsertMcpServer(store, "alpha", {
       auth: "bearer",
       token: "alpha-token",
-      enabled: true,
-      offByDefault: false,
     });
 
-    await store.upsert({
-      serverName: "alpha",
-      url: "https://alpha.example/mcp",
-      auth: "none",
-      enabled: true,
-      offByDefault: false,
-    });
+    await upsertMcpServer(store, "alpha");
     expect(store.tokenFor("alpha")).toBeUndefined();
 
     // Switching back does not resurrect it.
-    await store.upsert({
-      serverName: "alpha",
-      url: "https://alpha.example/mcp",
-      auth: "bearer",
-      enabled: true,
-      offByDefault: false,
-    });
+    await upsertMcpServer(store, "alpha", { auth: "bearer" });
     expect(store.hasBearerToken("alpha")).toBe(false);
   });
 
   describe("OAuth sign-ins", () => {
-    const oauthEntry = {
-      serverName: "notion",
+    const oauthEntry = mcpServer("notion", {
       url: "https://notion.example/mcp",
       auth: "oauth",
-      enabled: true,
-      offByDefault: false,
-    } as const;
+    });
     const credential = {
       redirectUri: "https://dsh.example/dsh-yawn/mcp/oauth/callback",
       client: { client_id: "client-1" },
@@ -401,8 +282,7 @@ describe("MCP server store", () => {
     it("serves the access token until it expires, and never lists it", async () => {
       let now = 0;
       const path = join(directory, "mcp.json");
-      const store = new McpServerStore({ path, now: () => now });
-      await store.initialize();
+      const store = await openStore({ path, now: () => now });
       await store.upsert(oauthEntry);
       expect(store.tokenFor("notion")).toBeUndefined();
       expect(store.oauthStatus("notion")).toEqual({ kind: "none" });
@@ -416,8 +296,7 @@ describe("MCP server store", () => {
       expect(store.get("notion")).toEqual(oauthEntry);
       expect(store.hasBearerToken("notion")).toBe(false);
 
-      const reopened = new McpServerStore({ path, now: () => now });
-      await reopened.initialize();
+      const reopened = await openStore({ path, now: () => now });
       expect(reopened.tokenFor("notion")).toBe("access-1");
 
       now = 10_000;
@@ -426,11 +305,7 @@ describe("MCP server store", () => {
     });
 
     it("keeps a sign-in across edits and drops it when the URL changes", async () => {
-      const store = new McpServerStore({
-        path: join(directory, "mcp.json"),
-        now: () => 0,
-      });
-      await store.initialize();
+      const store = await openStore({ now: () => 0 });
       await store.upsert(oauthEntry);
       await store.saveOAuth("notion", oauthEntry.url, credential);
 
@@ -442,11 +317,7 @@ describe("MCP server store", () => {
     });
 
     it("replaces only the sign-in a refresh token belongs to", async () => {
-      const store = new McpServerStore({
-        path: join(directory, "mcp.json"),
-        now: () => 0,
-      });
-      await store.initialize();
+      const store = await openStore({ now: () => 0 });
       await store.upsert(oauthEntry);
       const renewable = {
         ...credential,
@@ -490,8 +361,7 @@ describe("MCP server store", () => {
     });
 
     it("refuses a sign-in for a server that changed meanwhile", async () => {
-      const store = new McpServerStore({ path: join(directory, "mcp.json") });
-      await store.initialize();
+      const store = await openStore();
       await store.upsert(oauthEntry);
 
       await expect(

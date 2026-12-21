@@ -24,10 +24,13 @@ import { rename, rm, stat } from "node:fs/promises";
 import { posix } from "node:path";
 import { promisify } from "node:util";
 
-import { symbols, type Context } from "@deepseek-ai/cordis";
+import type { Context } from "@deepseek-ai/cordis";
 import type { Agent } from "@deepseek-ai/dsh-agent";
 
+import { errorMessage, isNotFound } from "../core/errors.js";
+import { originalService } from "../core/property.js";
 import type { RunnerClient } from "../core/runner-client.js";
+import { isObject } from "../core/validation.js";
 import { FileType } from "../gen/dsh/yawn/v1/runner_pb.js";
 import type { SandboxManager } from "../sandbox/manager/sandbox-manager.js";
 import { isInsideSandboxWorkspace } from "../sandbox/sandbox-path.js";
@@ -81,7 +84,7 @@ async function ensureTarball(
     }
     throw new Error(`"${tarballPath}" is not a regular file`);
   } catch (error) {
-    if ((error as NodeJS.ErrnoException).code !== "ENOENT") {
+    if (!isNotFound(error)) {
       throw error;
     }
   }
@@ -98,7 +101,7 @@ async function ensureTarball(
   } catch (error) {
     await rm(temporary, { force: true });
     throw new Error(
-      `could not archive the plugin package: ${error instanceof Error ? error.message : String(error)}`,
+      `could not archive the plugin package: ${errorMessage(error)}`,
       { cause: error },
     );
   }
@@ -141,22 +144,16 @@ interface StagedTarget {
   readonly hash: string;
 }
 
-/** The absolute path a spec names, after the local-path prefixes pnpm accepts. */
-function localPath(spec: string): string | undefined {
+/** The staged path for a spec inside this session's workspace, if any. */
+function sandboxPath(spec: string, workspace: string): string | undefined {
   const trimmed = spec.trim();
   const path = trimmed.startsWith("file:")
     ? trimmed.slice("file:".length)
     : trimmed.startsWith("link:")
       ? trimmed.slice("link:".length)
       : trimmed;
-  return posix.isAbsolute(path) ? path : undefined;
-}
-
-/** The staged path for a spec inside this session's workspace, if any. */
-function sandboxPath(spec: string, workspace: string): string | undefined {
-  const path = localPath(spec);
   if (
-    path === undefined ||
+    !posix.isAbsolute(path) ||
     path === workspace ||
     !isInsideSandboxWorkspace(path, workspace)
   ) {
@@ -317,7 +314,7 @@ async function stage(
 }
 
 function appendWarning(result: unknown, warning: string): void {
-  if (typeof result !== "object" || result === null) {
+  if (!isObject(result)) {
     return;
   }
   const record = result as InstallResultLike;
@@ -329,7 +326,7 @@ function appendWarning(result: unknown, warning: string): void {
 }
 
 function installSucceeded(result: unknown): boolean {
-  if (typeof result !== "object" || result === null) {
+  if (!isObject(result)) {
     return false;
   }
   const application = (result as InstallResultLike).application;
@@ -389,14 +386,6 @@ export function wrapPluginManager(
   profile: ProfileContextLike,
   agents: InitiatorAgents,
 ): () => void {
-  const installDescriptor = Object.getOwnPropertyDescriptor(
-    manager,
-    "installBundle",
-  );
-  const removeDescriptor = Object.getOwnPropertyDescriptor(
-    manager,
-    "removeBundle",
-  );
   const stockInstall = manager.installBundle.bind(manager);
   const stockRemove = manager.removeBundle.bind(manager);
   const wrappedInstall = async function (
@@ -438,32 +427,41 @@ export function wrapPluginManager(
       } catch (error) {
         appendWarning(
           result,
-          `The plugin was removed, but its stored source could not be deleted: ${error instanceof Error ? error.message : String(error)}`,
+          `The plugin was removed, but its stored source could not be deleted: ${errorMessage(error)}`,
         );
       }
       return result;
     });
   };
-  Object.defineProperty(manager, "installBundle", {
+  const restoreInstall = replaceMethod(
+    manager,
+    "installBundle",
+    wrappedInstall,
+  );
+  const restoreRemove = replaceMethod(manager, "removeBundle", wrappedRemove);
+  return () => {
+    restoreInstall();
+    restoreRemove();
+  };
+}
+
+/** Replace one own or inherited method and return the undo. */
+function replaceMethod(
+  manager: PluginManagerLike,
+  name: "installBundle" | "removeBundle",
+  value: unknown,
+): () => void {
+  const descriptor = Object.getOwnPropertyDescriptor(manager, name);
+  Object.defineProperty(manager, name, {
     configurable: true,
     writable: true,
-    value: wrappedInstall,
-  });
-  Object.defineProperty(manager, "removeBundle", {
-    configurable: true,
-    writable: true,
-    value: wrappedRemove,
+    value,
   });
   return () => {
-    if (installDescriptor !== undefined) {
-      Object.defineProperty(manager, "installBundle", installDescriptor);
+    if (descriptor !== undefined) {
+      Object.defineProperty(manager, name, descriptor);
     } else {
-      Reflect.deleteProperty(manager, "installBundle");
-    }
-    if (removeDescriptor !== undefined) {
-      Object.defineProperty(manager, "removeBundle", removeDescriptor);
-    } else {
-      Reflect.deleteProperty(manager, "removeBundle");
+      Reflect.deleteProperty(manager, name);
     }
   };
 }
@@ -476,8 +474,7 @@ export function apply(ctx: Context): void {
     (scope) => {
       const manager = scope.get("pluginManager") as PluginManagerLike;
       const profile = scope.get("profileContext") as ProfileContextLike;
-      const instance = (Reflect.get(manager, symbols.original) ??
-        manager) as unknown as PluginManagerLike;
+      const instance = originalService(manager);
       scope.effect(() =>
         wrapPluginManager(
           instance,

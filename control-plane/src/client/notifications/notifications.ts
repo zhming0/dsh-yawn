@@ -195,10 +195,11 @@ export function installTurnNotifications(
   runtime: TurnNotificationRuntime = browserRuntime,
 ): () => void {
   return watchTurnEnds(sessions.list, (summary) => {
-    if (!runtime.enabled() || runtime.permission() !== "granted") {
-      return;
-    }
-    if (runtime.looking()) {
+    if (
+      !runtime.enabled() ||
+      runtime.permission() !== "granted" ||
+      runtime.looking()
+    ) {
       return;
     }
     runtime.show({

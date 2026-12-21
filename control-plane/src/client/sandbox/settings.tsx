@@ -1,16 +1,21 @@
 import { useEffect, useState } from "react";
 
-import { Button } from "@deepseek-ai/dsh-client-ui-primitives";
 import type { SettingsSectionOwnerProps } from "@deepseek-ai/dsh-client-ui-settings/client";
 import type { JsonValue } from "@deepseek-ai/dsh-util-values";
 
 import type { SandboxSettingsView } from "../../sandbox/sandbox-settings-remote.js";
 import { describeError } from "../shared/errors.js";
 import {
-  introStyle,
-  sectionStyle,
-  titleStyle,
+  noteStyle,
+  pageErrorStyle,
+  pageSuccessStyle,
 } from "../shared/settings-page-style.js";
+import {
+  ErrorLine,
+  LoadingLine,
+  SettingsSection,
+  SmallButton,
+} from "../shared/settings-ui.js";
 import { DefaultsCard } from "./settings-defaults.js";
 import { ProfileForm } from "./settings-form.js";
 import { ProfileCard } from "./settings-profile-card.js";
@@ -57,10 +62,10 @@ export function SandboxesSettings({
   /** The profile being created or edited; undefined closes the form. */
   const [editing, setEditing] = useState<{
     draft: ProfileDraft;
-    /** The name it was opened under, absent for a new profile. */
-    originalName?: string;
+    /** The name it was opened under, undefined for a new profile. */
+    originalName: string | undefined;
     /** The backend it was opened under, so a rename keeps its token. */
-    originalBackend?: string;
+    originalBackend: string | undefined;
     seq: number;
   }>();
   /** The profile whose delete confirmation is open. */
@@ -74,8 +79,8 @@ export function SandboxesSettings({
     setConfirming(undefined);
     setEditing((current) => ({
       draft,
-      ...(originalName === undefined ? {} : { originalName }),
-      ...(originalBackend === undefined ? {} : { originalBackend }),
+      originalName,
+      originalBackend,
       seq: (current?.seq ?? 0) + 1,
     }));
   };
@@ -98,11 +103,6 @@ export function SandboxesSettings({
     };
   }, [getSandboxSettings]);
 
-  /** Re-read the host's view; callers decide what a failure means. */
-  const load = async (): Promise<void> => {
-    setView(await getSandboxSettings());
-  };
-
   /**
    * Run one settings write and re-read the combined view. A write failure is
    * reported and the view is re-read anyway, because the revision may have
@@ -119,26 +119,36 @@ export function SandboxesSettings({
     setPending(true);
     setError(undefined);
     setNotice(undefined);
+    let succeeded = false;
     try {
-      try {
-        await action(revision);
-      } catch (reason) {
-        setError(describeError(reason));
-        await load().catch(() => {});
-        return false;
-      }
-      // The write landed; a failed re-read only leaves the last view in place.
-      await load().catch(() => {});
-      return true;
+      await action(revision);
+      succeeded = true;
+    } catch (reason) {
+      setError(describeError(reason));
     } finally {
-      // Pending holds through the re-read, so a second action cannot send the
-      // revision this write already moved past.
+      // A failed re-read only leaves the last view in place. Pending holds
+      // through the re-read, so a second action cannot send the revision this
+      // write already moved past.
+      await getSandboxSettings().then(setView, () => {});
       setPending(false);
     }
+    return succeeded;
   };
 
-  const profileNames = view?.profiles.map((profile) => profile.name) ?? [];
-  const lockedNames = (view?.profiles ?? [])
+  /** Run a write and show a notice if it landed. */
+  const writeWithNotice = (
+    action: (revision: number) => Promise<unknown>,
+    noticeText: string,
+  ) =>
+    void write(action).then((saved) => {
+      if (saved) {
+        setNotice(noticeText);
+      }
+    });
+
+  const profiles = view?.profiles ?? [];
+  const profileNames = profiles.map((profile) => profile.name);
+  const lockedNames = profiles
     .filter((profile) => profile.locked)
     .map((profile) => profile.name);
 
@@ -156,7 +166,10 @@ export function SandboxesSettings({
     originalName?: string,
     originalBackend?: string,
   ): Promise<boolean> => {
-    const renamed = originalName !== undefined && originalName !== name;
+    const renamedFrom =
+      originalName !== undefined && originalName !== name
+        ? originalName
+        : undefined;
     // Deployment profile names are reserved: the host keeps the deployment's
     // definition for them, so a page entry under one would never apply.
     if (lockedNames.includes(name)) {
@@ -201,12 +214,10 @@ export function SandboxesSettings({
         : effectiveTokenCredential(
             originalName,
             originalBackend ?? "",
-            typeof editing?.draft.fields.tokenCredential === "string"
-              ? editing.draft.fields.tokenCredential
-              : undefined,
+            editing?.draft.fields.tokenCredential,
           );
     if (savedRef !== undefined && savedRef !== originalRef) {
-      const taken = tokenCredentialOwner(view?.profiles ?? [], name, savedRef);
+      const taken = tokenCredentialOwner(profiles, name, savedRef);
       if (taken !== undefined) {
         setError(
           `profile ${taken} already uses the API token credential ${savedRef}; pick another credential`,
@@ -221,7 +232,7 @@ export function SandboxesSettings({
           name,
           savedProfile,
           originalName,
-          renamed && view?.defaultProfile === originalName,
+          renamedFrom !== undefined && view?.defaultProfile === renamedFrom,
         ),
         revision,
       ),
@@ -232,35 +243,29 @@ export function SandboxesSettings({
     // A rename is already written. Close the form before touching the
     // credential, so a credential failure cannot leave it editing a name that
     // now exists; the operator fixes the token on the renamed profile.
-    if (renamed && originalName !== undefined) {
+    if (renamedFrom !== undefined) {
       setEditing(undefined);
     }
-    let tokenError: string | undefined;
     if (token !== "" && savedRef !== undefined) {
       setPending(true);
       try {
         await setCredential(savedRef, token);
       } catch (reason) {
-        const message = renamed
-          ? `the profile was renamed, but its token could not be stored: ${describeError(reason)}`
-          : `the profile was saved, but the token could not be stored: ${describeError(reason)}`;
-        if (!renamed) {
+        const verb = renamedFrom === undefined ? "saved" : "renamed";
+        const message = `the profile was ${verb}, but its token could not be stored: ${describeError(reason)}`;
+        setError(message);
+        if (renamedFrom === undefined) {
           // The profile itself is saved; keep the form open with the typed
           // token so Save retries only the credential write.
-          setError(message);
           return false;
         }
-        tokenError = message;
+        return true;
       } finally {
         setPending(false);
       }
     }
-    if (renamed && originalName !== undefined) {
-      if (tokenError !== undefined) {
-        setError(tokenError);
-      } else {
-        setNotice(`renamed profile ${originalName} to ${name}`);
-      }
+    if (renamedFrom !== undefined) {
+      setNotice(`renamed profile ${renamedFrom} to ${name}`);
       return true;
     }
     setNotice(`saved profile ${name}`);
@@ -285,7 +290,7 @@ export function SandboxesSettings({
   };
 
   const removeProfile = (name: string) => {
-    const target = view?.profiles.find((profile) => profile.name === name);
+    const target = profiles.find((profile) => profile.name === name);
     const tokenRef =
       target === undefined
         ? undefined
@@ -299,7 +304,7 @@ export function SandboxesSettings({
     // the same string. Removing the shared token would break that profile.
     const shared =
       tokenRef !== undefined &&
-      tokenCredentialOwner(view?.profiles ?? [], name, tokenRef) !== undefined;
+      tokenCredentialOwner(profiles, name, tokenRef) !== undefined;
     const clearDefault =
       view?.overridden.defaultProfile === true && view.defaultProfile === name;
     void write((revision) =>
@@ -333,58 +338,37 @@ export function SandboxesSettings({
     });
   };
 
-  const setTimer = (key: TimerKey, valueMs: number) => {
-    void write((revision) =>
-      updateSettings(NS, { [key]: valueMs }, revision),
-    ).then((saved) => {
-      if (saved) {
-        setNotice("saved");
-      }
-    });
-  };
+  const setTimer = (key: TimerKey, valueMs: number) =>
+    writeWithNotice(
+      (revision) => updateSettings(NS, { [key]: valueMs }, revision),
+      "saved",
+    );
 
-  const unsetField = (path: string[], note: string) => {
-    void write((revision) =>
-      mutateSettings(NS, [{ op: "unset", path }], revision),
-    ).then((done) => {
-      if (done) {
-        setNotice(note);
-      }
-    });
-  };
+  const unsetField = (path: string[], note: string) =>
+    writeWithNotice(
+      (revision) => mutateSettings(NS, [{ op: "unset", path }], revision),
+      note,
+    );
 
-  const setDefaultProfile = (name: string) => {
-    void write((revision) =>
-      updateSettings(NS, { defaultProfile: name }, revision),
-    ).then((saved) => {
-      if (saved) {
-        setNotice("saved the default profile");
-      }
-    });
-  };
+  const setDefaultProfile = (name: string) =>
+    writeWithNotice(
+      (revision) => updateSettings(NS, { defaultProfile: name }, revision),
+      "saved the default profile",
+    );
 
   const writable = view?.writable ?? false;
+  const disabled = pending || !writable;
   const anyOverride =
     view !== undefined &&
-    (view.overridden.defaultProfile ||
-      view.overridden.idleMs ||
-      view.overridden.expiresAfterMs ||
-      view.overridden.readyTimeoutMs ||
-      view.profiles.some((profile) => !profile.locked));
+    (Object.values(view.overridden).some(Boolean) ||
+      profiles.some((profile) => !profile.locked));
 
   return (
-    <section style={sectionStyle}>
-      <h2 style={titleStyle}>Sandboxes</h2>
-      <p style={introStyle}>
-        Sandbox profiles and lifecycle timers. Changes apply on the host without
-        a restart; sessions that already have a sandbox keep it.
-      </p>
-
-      {view === undefined && error === undefined ? (
-        <p style={{ margin: 0, color: "var(--dsw-alias-label-secondary)" }}>
-          Loading…
-        </p>
-      ) : null}
+    <SettingsSection
+      title="Sandboxes"
+      intro="Sandbox profiles and lifecycle timers. Changes apply on the host without a restart; sessions that already have a sandbox keep it."
+    >
+      {view === undefined && error === undefined ? <LoadingLine /> : null}
 
       {view !== undefined ? (
         <>
@@ -399,17 +383,14 @@ export function SandboxesSettings({
           >
             <h3 style={{ ...sectionHeadingStyle, margin: 0 }}>Profiles</h3>
             {editing === undefined ? (
-              <Button
-                type="button"
-                size="sm"
+              <SmallButton
+                label="New profile"
                 variant="primary"
-                disabled={pending || !writable}
+                disabled={disabled}
                 onClick={() =>
                   openEditor({ name: "", backend: "docker", fields: {} })
                 }
-              >
-                New profile
-              </Button>
+              />
             ) : null}
           </div>
 
@@ -432,7 +413,7 @@ export function SandboxesSettings({
                   profile={profile}
                   isDefault={view.defaultProfile === profile.name}
                   confirming={confirming === profile.name}
-                  disabled={pending || !writable}
+                  disabled={disabled}
                   onEdit={() =>
                     openEditor(
                       {
@@ -456,12 +437,8 @@ export function SandboxesSettings({
             <ProfileForm
               key={editing.seq}
               initial={editing.draft}
-              {...(editing.originalName === undefined
-                ? {}
-                : { originalName: editing.originalName })}
-              {...(editing.originalBackend === undefined
-                ? {}
-                : { originalBackend: editing.originalBackend })}
+              originalName={editing.originalName}
+              originalBackend={editing.originalBackend}
               writable={writable}
               pending={pending}
               describeCredentials={describeCredentials}
@@ -480,14 +457,10 @@ export function SandboxesSettings({
           ) : null}
 
           <DefaultsCard
-            {...(view.defaultProfile === undefined
-              ? {}
-              : { defaultProfile: view.defaultProfile })}
+            defaultProfile={view.defaultProfile}
             idleMs={view.idleMs}
             expiresAfterMs={view.expiresAfterMs}
-            {...(view.readyTimeoutMs === undefined
-              ? {}
-              : { readyTimeoutMs: view.readyTimeoutMs })}
+            readyTimeoutMs={view.readyTimeoutMs}
             overridden={view.overridden}
             profileNames={profileNames}
             writable={writable}
@@ -499,66 +472,37 @@ export function SandboxesSettings({
 
           {anyOverride ? (
             <p style={{ margin: 0 }}>
-              <Button
-                type="button"
-                size="sm"
+              <SmallButton
+                label="Reset everything to deployment settings"
                 variant="outline"
-                disabled={pending || !writable}
+                disabled={disabled}
                 onClick={() =>
-                  void write((revision) =>
-                    replaceSettings(NS, {}, revision),
-                  ).then((done) => {
-                    if (done) {
-                      setNotice(
-                        "returned every field to the deployment settings",
-                      );
-                    }
-                  })
+                  writeWithNotice(
+                    (revision) => replaceSettings(NS, {}, revision),
+                    "returned every field to the deployment settings",
+                  )
                 }
-              >
-                Reset everything to deployment settings
-              </Button>
+              />
             </p>
           ) : null}
         </>
       ) : null}
 
       {notice !== undefined ? (
-        <p
-          role="status"
-          style={{
-            margin: 0,
-            color: "var(--dsw-alias-state-success-primary)",
-          }}
-        >
+        <p role="status" style={pageSuccessStyle}>
           {notice}
         </p>
       ) : null}
       {error !== undefined ? (
-        <p
-          role="alert"
-          style={{
-            margin: 0,
-            color: "var(--dsw-alias-state-error-primary)",
-          }}
-        >
-          {error}
-        </p>
+        <ErrorLine message={error} style={pageErrorStyle} />
       ) : null}
 
-      <p
-        style={{
-          margin: 0,
-          color: "var(--dsw-alias-label-secondary)",
-          fontSize: 13,
-          lineHeight: 1.5,
-        }}
-      >
+      <p style={noteStyle}>
         Deployment profiles come from{" "}
         <code>/etc/dsh-yawn/sandbox-settings.yaml</code>. Edits persist into the
         profile patch, <code>$DSH_HOME/profiles/web/cordis.patch.yml</code>,
         which is also editable by hand.
       </p>
-    </section>
+    </SettingsSection>
   );
 }

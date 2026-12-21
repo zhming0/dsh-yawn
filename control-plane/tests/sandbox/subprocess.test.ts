@@ -38,6 +38,8 @@ interface FakeRunnerOptions {
   miss?: Error;
 }
 
+const RG_EXISTING: FakeRunnerOptions = { existing: ["/usr/local/bin/rg"] };
+
 function fakeRunnerClient(
   requests: ExecRequest[],
   resolves: string[],
@@ -61,6 +63,13 @@ function fakeRunnerClient(
       yield { event: { case: "exited", value: { exitCode: 0, signal: "" } } };
     },
   } as unknown as RunnerClient;
+}
+
+function runnerFixture(options: FakeRunnerOptions = {}) {
+  const requests: ExecRequest[] = [];
+  const resolves: string[] = [];
+  const client = fakeRunnerClient(requests, resolves, options);
+  return { requests, resolves, client };
 }
 
 /**
@@ -138,24 +147,19 @@ function spawn(
 
 describe("sandbox subprocess seam", () => {
   it("maps a session-frame workdir onto the sandbox workspace", async () => {
-    const requests: ExecRequest[] = [];
-    const client = fakeRunnerClient(requests, []);
+    const { requests, client } = runnerFixture();
     await spawn(runtimeWith(client), { cwd: `${SESSION_WORKSPACE}/nested` });
     expect(requests[0]?.cwd).toBe(`${SANDBOX_WORKSPACE}/nested`);
   });
 
   it("leaves sandbox-frame workdirs unchanged", async () => {
-    const requests: ExecRequest[] = [];
-    const client = fakeRunnerClient(requests, []);
+    const { requests, client } = runnerFixture();
     await spawn(runtimeWith(client), { cwd: `${SANDBOX_WORKSPACE}/nested` });
     expect(requests[0]?.cwd).toBe(`${SANDBOX_WORKSPACE}/nested`);
   });
 
   it("maps session-frame argv paths onto the sandbox workspace", async () => {
-    const requests: ExecRequest[] = [];
-    const client = fakeRunnerClient(requests, [], {
-      existing: ["/usr/local/bin/rg"],
-    });
+    const { requests, client } = runnerFixture(RG_EXISTING);
     // The stock grep row: session cwd, a --flag=value pair, and the model's
     // absolute search root behind `--`.
     await spawn(runtimeWith(client), {
@@ -181,10 +185,7 @@ describe("sandbox subprocess seam", () => {
   });
 
   it("leaves relative, sandbox-frame, and foreign absolute argv values unchanged", async () => {
-    const requests: ExecRequest[] = [];
-    const client = fakeRunnerClient(requests, [], {
-      existing: ["/usr/local/bin/rg"],
-    });
+    const { requests, client } = runnerFixture(RG_EXISTING);
     await spawn(runtimeWith(client), {
       argv: [
         "/usr/local/bin/rg",
@@ -208,9 +209,7 @@ describe("sandbox subprocess seam", () => {
   });
 
   it("runs a session-frame executable from its sandbox path without a lookup", async () => {
-    const requests: ExecRequest[] = [];
-    const resolves: string[] = [];
-    const client = fakeRunnerClient(requests, resolves);
+    const { requests, resolves, client } = runnerFixture();
     await spawn(runtimeWith(client), {
       argv: [`${SESSION_WORKSPACE}/scripts/check.sh`],
     });
@@ -221,9 +220,7 @@ describe("sandbox subprocess seam", () => {
   });
 
   it("resolves a host-only executable to the sandbox build of the same tool", async () => {
-    const requests: ExecRequest[] = [];
-    const resolves: string[] = [];
-    const client = fakeRunnerClient(requests, resolves, {
+    const { requests, resolves, client } = runnerFixture({
       onPath: { rg: "/usr/local/bin/rg" },
     });
     await spawn(runtimeWith(client), {
@@ -239,11 +236,7 @@ describe("sandbox subprocess seam", () => {
   });
 
   it("keeps executables the sandbox already has at the given path", async () => {
-    const requests: ExecRequest[] = [];
-    const resolves: string[] = [];
-    const client = fakeRunnerClient(requests, resolves, {
-      existing: ["/usr/local/bin/rg"],
-    });
+    const { requests, resolves, client } = runnerFixture(RG_EXISTING);
     await spawn(runtimeWith(client), {
       argv: ["/usr/local/bin/rg", "--files"],
     });
@@ -252,16 +245,13 @@ describe("sandbox subprocess seam", () => {
   });
 
   it("keeps the original executable when nothing resolves, so the runner reports the failure", async () => {
-    const requests: ExecRequest[] = [];
-    const client = fakeRunnerClient(requests, []);
+    const { requests, client } = runnerFixture();
     await spawn(runtimeWith(client), { argv: ["/host-only/tool", "--flag"] });
     expect(requests[0]?.argv).toEqual(["/host-only/tool", "--flag"]);
   });
 
   it("does not canonicalize executables inside the sandbox workspace", async () => {
-    const requests: ExecRequest[] = [];
-    const resolves: string[] = [];
-    const client = fakeRunnerClient(requests, resolves);
+    const { requests, resolves, client } = runnerFixture();
     await spawn(runtimeWith(client), {
       argv: [`${SANDBOX_WORKSPACE}/tool.sh`, "--flag"],
     });
@@ -273,9 +263,7 @@ describe("sandbox subprocess seam", () => {
   });
 
   it("does not canonicalize bare or relative executables", async () => {
-    const requests: ExecRequest[] = [];
-    const resolves: string[] = [];
-    const client = fakeRunnerClient(requests, resolves);
+    const { requests, resolves, client } = runnerFixture();
     await spawn(runtimeWith(client), { argv: ["rg", "--files"] });
     expect(resolves).toEqual([]);
     expect(requests[0]?.argv).toEqual(["rg", "--files"]);
@@ -363,8 +351,8 @@ describe("sandbox PTC channel", () => {
   });
 
   it("gives an ordinary spawn no control handle", async () => {
-    const requests: ExecRequest[] = [];
-    const handle = runtimeWith(fakeRunnerClient(requests, [])).spawn({
+    const { requests, client } = runnerFixture();
+    const handle = runtimeWith(client).spawn({
       argv: ["/usr/local/bin/rg"],
       cwd: SANDBOX_WORKSPACE,
       stdio: { stdin: "ignore", stdout: "pipe", stderr: "pipe" },

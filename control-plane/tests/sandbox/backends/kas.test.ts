@@ -7,6 +7,11 @@ import {
   testing as kasTesting,
 } from "../../../src/sandbox/backends/kas.js";
 
+const PROVISION_SPEC = {
+  sessionId: "session-one",
+  repositoryUrl: "https://github.com/example/repo.git",
+};
+
 describe("kubernetes backend", () => {
   it("derives stable claim names", () => {
     expect(kasTesting.claimNameFor("session one")).toMatch(
@@ -23,11 +28,7 @@ describe("kubernetes backend", () => {
               spec: {},
               status: { sandbox: { name: "sandbox-one" } },
             }
-          : {
-              status: {
-                conditions: [{ type: "Ready", status: "True" }],
-              },
-            };
+          : readySandbox();
       },
       async patchNamespacedCustomObject(request: {
         plural: string;
@@ -37,11 +38,7 @@ describe("kubernetes backend", () => {
         return {};
       },
     } as unknown as CustomObjectsApi;
-    const backend = new KasBackend(
-      { namespace: "test", warmPool: "test", registrationToken: "token-value" },
-      api,
-      secretsAccepted(),
-    );
+    const backend = kasBackend(api);
 
     const result = await backend.wake({
       claimName: "claim-one",
@@ -75,33 +72,13 @@ describe("kubernetes backend", () => {
       async getNamespacedCustomObject(request: { plural: string }) {
         reads.push(request.plural);
         return request.plural === "sandboxclaims"
-          ? {
-              status: {
-                sandbox: { name: "sandbox-one" },
-                conditions: [{ type: "Ready", status: "True" }],
-              },
-            }
-          : {
-              status: {
-                conditions: [{ type: "Ready", status: "True" }],
-              },
-            };
+          ? readyClaim()
+          : readySandbox();
       },
     } as unknown as CustomObjectsApi;
-    const backend = new KasBackend(
-      {
-        namespace: "test",
-        warmPool: "dsh-large",
-        registrationToken: "token-value",
-      },
-      api,
-      secretsAccepted(),
-    );
+    const backend = kasBackend(api, { warmPool: "dsh-large" });
 
-    const result = await backend.provision({
-      sessionId: "session-one",
-      repositoryUrl: "https://github.com/example/repo.git",
-    });
+    const result = await backend.provision(PROVISION_SPEC);
 
     expect(result).toEqual({
       sandboxId: "sandbox-one",
@@ -138,11 +115,7 @@ describe("kubernetes backend", () => {
         return {};
       },
     } as unknown as CoreV1Api;
-    const backend = new KasBackend(
-      { namespace: "test", warmPool: "test", registrationToken: "token-value" },
-      {} as unknown as CustomObjectsApi,
-      core,
-    );
+    const backend = kasBackend({} as unknown as CustomObjectsApi, { core });
 
     await backend.storeRegistrationToken();
 
@@ -168,11 +141,7 @@ describe("kubernetes backend", () => {
         return {};
       },
     } as unknown as CoreV1Api;
-    const backend = new KasBackend(
-      { namespace: "test", warmPool: "test", registrationToken: "token-value" },
-      {} as unknown as CustomObjectsApi,
-      core,
-    );
+    const backend = kasBackend({} as unknown as CustomObjectsApi, { core });
 
     await backend.storeRegistrationToken();
 
@@ -209,24 +178,12 @@ describe("kubernetes backend", () => {
       },
       async getNamespacedCustomObject(request: { plural: string }) {
         return request.plural === "sandboxclaims"
-          ? {
-              status: {
-                sandbox: { name: "sandbox-one" },
-                conditions: [{ type: "Ready", status: "True" }],
-              },
-            }
-          : { status: { conditions: [{ type: "Ready", status: "True" }] } };
+          ? readyClaim()
+          : readySandbox();
       },
     } as unknown as CustomObjectsApi;
-    const backend = new KasBackend(
-      { namespace: "test", warmPool: "test", registrationToken: "token-value" },
-      api,
-      core,
-    );
-    const spec = {
-      sessionId: "session-one",
-      repositoryUrl: "https://github.com/example/repo.git",
-    };
+    const backend = kasBackend(api, { core });
+    const spec = PROVISION_SPEC;
 
     // A warm pod could not read the token, so no claim is made at all.
     await expect(backend.provision(spec)).rejects.toThrow(
@@ -241,6 +198,38 @@ describe("kubernetes backend", () => {
     expect(claims).toHaveLength(1);
   });
 });
+
+function kasBackend(
+  api: CustomObjectsApi,
+  options: { core?: CoreV1Api; warmPool?: string } = {},
+): KasBackend {
+  return new KasBackend(
+    {
+      namespace: "test",
+      warmPool: options.warmPool ?? "test",
+      registrationToken: "token-value",
+    },
+    api,
+    options.core ?? secretsAccepted(),
+  );
+}
+
+function readyConditions() {
+  return [{ type: "Ready", status: "True" }];
+}
+
+function readyClaim() {
+  return {
+    status: {
+      sandbox: { name: "sandbox-one" },
+      conditions: readyConditions(),
+    },
+  };
+}
+
+function readySandbox() {
+  return { status: { conditions: readyConditions() } };
+}
 
 /** A core API that accepts every Secret patch. */
 function secretsAccepted(): CoreV1Api {

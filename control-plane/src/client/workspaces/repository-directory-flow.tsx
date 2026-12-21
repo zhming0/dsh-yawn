@@ -1,15 +1,15 @@
 import { useEffect, useRef, useState, type FormEvent } from "react";
 
-import { Button, Input, Modal } from "@deepseek-ai/dsh-client-ui-primitives";
+import { Input } from "@deepseek-ai/dsh-client-ui-primitives";
 import type { DirectoryFlowOwnerProps } from "@deepseek-ai/dsh-client-ui-workspace/client";
 
 import { describeError } from "../shared/errors.js";
 import {
-  dialogFormStyle,
-  errorStyle,
+  dialogErrorStyle,
   firstFieldLabelStyle,
   hintStyle,
 } from "../shared/settings-page-style.js";
+import { ErrorLine, FormModal } from "../shared/settings-ui.js";
 
 export interface RepositoryDirectoryFlowProps extends DirectoryFlowOwnerProps {
   createWorkspaceAnchor: (repositoryUrl: string) => Promise<string>;
@@ -55,71 +55,48 @@ export function RepositoryDirectoryFlow({
   };
 
   return (
-    <Modal
+    <FormModal
       open={open}
-      onClose={() => {
-        if (!disabled) {
-          onCancel();
-        }
-      }}
       title="Add repository"
       description="Create an isolated workspace from a Git repository."
-      closeLabel="Close"
-      footer={
-        <>
-          <Button type="button" onClick={onCancel} disabled={disabled}>
-            Cancel
-          </Button>
-          <Button
-            type="submit"
-            form="dsh-yawn-repository-form"
-            variant="primary"
-            disabled={disabled || repositoryUrl.trim().length === 0}
-          >
-            {disabled ? "Adding…" : "Add repository"}
-          </Button>
-        </>
-      }
+      formId="dsh-yawn-repository-form"
+      busy={disabled}
+      submitDisabled={disabled || repositoryUrl.trim().length === 0}
+      submitLabel={disabled ? "Adding…" : "Add repository"}
+      onSubmit={submit}
+      onCancel={onCancel}
     >
-      <form
-        id="dsh-yawn-repository-form"
-        onSubmit={submit}
-        style={dialogFormStyle}
-      >
-        <label htmlFor="dsh-yawn-repository-url" style={firstFieldLabelStyle}>
-          Repository URL
-        </label>
-        <Input
-          id="dsh-yawn-repository-url"
-          type="text"
-          inputMode="url"
-          autoComplete="url"
-          data-modal-autofocus
-          placeholder="https://github.com/owner/repository"
-          value={repositoryUrl}
-          disabled={disabled}
-          onChange={(event) => setRepositoryUrl(event.currentTarget.value)}
-          aria-describedby={
-            error === undefined
-              ? "dsh-yawn-repository-hint"
-              : "dsh-yawn-repository-error"
-          }
+      <label htmlFor="dsh-yawn-repository-url" style={firstFieldLabelStyle}>
+        Repository URL
+      </label>
+      <Input
+        id="dsh-yawn-repository-url"
+        type="text"
+        inputMode="url"
+        autoComplete="url"
+        data-modal-autofocus
+        placeholder="https://github.com/owner/repository"
+        value={repositoryUrl}
+        disabled={disabled}
+        onChange={(event) => setRepositoryUrl(event.currentTarget.value)}
+        aria-describedby={
+          error === undefined
+            ? "dsh-yawn-repository-hint"
+            : "dsh-yawn-repository-error"
+        }
+      />
+      {error === undefined ? (
+        <p id="dsh-yawn-repository-hint" style={hintStyle}>
+          Workspaces clone over HTTPS. An SSH URL is converted; private
+          repositories need a token for the host.
+        </p>
+      ) : (
+        <ErrorLine
+          id="dsh-yawn-repository-error"
+          message={error}
+          style={dialogErrorStyle}
         />
-        {error === undefined ? (
-          <p id="dsh-yawn-repository-hint" style={hintStyle}>
-            Workspaces clone over HTTPS. An SSH URL is converted; private
-            repositories need a token for the host.
-          </p>
-        ) : (
-          <p
-            id="dsh-yawn-repository-error"
-            role="alert"
-            style={{ ...errorStyle, margin: "8px 0 0" }}
-          >
-            {error}
-          </p>
-        )}
-      </form>
-    </Modal>
+      )}
+    </FormModal>
   );
 }

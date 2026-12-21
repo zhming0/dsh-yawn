@@ -1,5 +1,4 @@
-import { mkdtemp, readFile, realpath, stat } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { readFile, realpath, stat } from "node:fs/promises";
 import { join } from "node:path";
 
 import { Context, Service } from "@deepseek-ai/cordis";
@@ -7,75 +6,205 @@ import { agentEvents, type Agent } from "@deepseek-ai/dsh-agent";
 import type { SubprocessSpawnSpec } from "@deepseek-ai/dsh-subprocess";
 import { createUserMessage } from "@deepseek-ai/dsh-llm";
 import type { Session, SessionEvent } from "@deepseek-ai/dsh-session";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 
-import {
-  CredentialBroker,
-  GLOBAL_SECRET_SCOPE,
-} from "../../src/credentials/broker.js";
+import { GLOBAL_SECRET_SCOPE } from "../../src/credentials/broker.js";
 import { SandboxFileSystem } from "../../src/sandbox/fs.js";
 import { SandboxSubprocessRuntime } from "../../src/sandbox/subprocess.js";
 import { SandboxManager } from "../../src/sandbox/manager/index.js";
 import { SessionStore } from "../../src/core/state-store.js";
 import {
+  DelayedDestroyBackend,
   FakeBackend,
   FakeWorkspaceRegistry,
+  deferred,
+  fakeAgent,
   gatewayFor,
-  removeDirectory,
+  openBroker,
   sleep,
+  useTempDirectory,
 } from "../support/fakes.js";
 
-class DelayedDestroyBackend extends FakeBackend {
-  private destroyStartedResolve!: () => void;
-  readonly destroyStarted = new Promise<void>((resolve) => {
-    this.destroyStartedResolve = resolve;
+const REPOSITORY = "https://github.com/example/public.git";
+const FAST_TIMERS = { idleMs: 60_000, expiresAfterMs: 60_000 };
+
+type ManagerConfig = ConstructorParameters<typeof SandboxManager>[1];
+type ManagerDependencies = ConstructorParameters<typeof SandboxManager>[2];
+
+interface ManagerSetup {
+  backend?: FakeBackend;
+  ctx?: Context;
+  config?: Partial<ManagerConfig>;
+  deps?: Partial<ManagerDependencies>;
+  /** Keep production timer defaults instead of the suite's short ones. */
+  timers?: false;
+}
+
+/** A manager over the standard Docker profile with the suite's usual setup. */
+function managerFor(directory: string, setup: ManagerSetup = {}) {
+  const backend = setup.backend ?? new FakeBackend();
+  const ctx = setup.ctx ?? new Context();
+  const manager = new SandboxManager(
+    ctx,
+    {
+      profiles: { standard: { backend: "docker" } },
+      stateDir: directory,
+      repository: REPOSITORY,
+      ...(setup.timers === false ? {} : FAST_TIMERS),
+      ...setup.config,
+    },
+    {
+      backends: { standard: backend },
+      gateway: gatewayFor(backend),
+      ...setup.deps,
+    },
+  );
+  return { manager, backend, ctx };
+}
+
+/** The standard Docker plus macOS profile pair, sharing one fake backend. */
+function macSetup(
+  backend: FakeBackend,
+  options: {
+    config?: Partial<ManagerConfig>;
+    deps?: Partial<ManagerDependencies>;
+  } = {},
+): ManagerSetup {
+  return {
+    backend,
+    config: {
+      profiles: {
+        standard: { backend: "docker" },
+        mac: { backend: "docker", workspace: "/tmp/dsh-yawn/repository" },
+      },
+      ...options.config,
+    },
+    deps: {
+      backends: { standard: backend, mac: backend },
+      ...options.deps,
+    },
+  };
+}
+
+/** A parent session and its continuable subagent, with an agent lookup. */
+function parentAndChild() {
+  const parent = fakeAgent();
+  const child = fakeAgent("subagent-one", {
+    header: { parentSession: "session-one", origin: "subagent" },
   });
-  private releaseDestroyResolve!: () => void;
-  readonly destroyGate = new Promise<void>((resolve) => {
-    this.releaseDestroyResolve = resolve;
+  return {
+    parent,
+    child,
+    agentLookup: (sessionId: string): Agent | undefined =>
+      sessionId === "session-one"
+        ? parent
+        : sessionId === "subagent-one"
+          ? child
+          : undefined,
+  };
+}
+
+/** An agent with the session fields the pre-step hook reads. */
+function sessionAgent(
+  id = "session-one",
+  options: Parameters<typeof fakeAgent>[1] = {},
+): Agent {
+  return fakeAgent(id, {
+    ...options,
+    session: { events: [], surface: { nodes: [] }, ...options.session },
   });
-  override async destroy() {
-    this.destroyStartedResolve();
-    await this.destroyGate;
-    return super.destroy();
-  }
-  releaseDestroy(): void {
-    this.releaseDestroyResolve();
-  }
+}
+
+/** Read one record through the manager's persisted session state. */
+async function stateRecord(directory: string, sessionId: string) {
+  const store = new SessionStore(join(directory, "sessions.json"));
+  await store.initialize();
+  return store.get(sessionId);
+}
+
+type UserMessage = ReturnType<typeof createUserMessage>;
+
+function userMessage(text: string): UserMessage {
+  return createUserMessage({
+    content: [{ type: "text", text }],
+    source: { kind: "user" },
+  });
+}
+
+function runPreStep(ctx: Context, agent: Agent, messages: UserMessage[]) {
+  return agentEvents(ctx, agent).waterfall(
+    "agent/pre-step",
+    {
+      messages,
+      turn: 1,
+      step: 1,
+      signal: new AbortController().signal,
+      modelSelection: { provider: "test", model: "test" },
+    },
+    () => Promise.resolve({ kind: "enter" as const, messages }),
+  );
+}
+
+function preStepFor(ctx: Context, agent: Agent, text = "Continue the work.") {
+  const prompt = userMessage(text);
+  return {
+    prompt,
+    preStep: () => runPreStep(ctx, agent, [prompt]),
+  };
+}
+
+function startTurn(ctx: Context, session: Session): void {
+  ctx.emit("session/event", session, {
+    type: "turn/start",
+    data: { turn: 1 },
+  } as unknown as SessionEvent);
+}
+
+function endTurn(ctx: Context, session: Session): void {
+  ctx.emit("session/event", session, {
+    type: "turn/end",
+    data: { turn: 1, reason: { kind: "completed" } },
+  } as unknown as SessionEvent);
+}
+
+/** Provide the agent registry stub the manager reads for browser requests. */
+function provideAgent(ctx: Context, agent: Agent): void {
+  ctx.provide("agents", {
+    requireInitiator: () => agent,
+    get: () => agent,
+    list: () => [agent],
+  });
+}
+
+/** The context a tool runtime needs to route through the manager. */
+function toolContext(manager: SandboxManager, agent: Agent): Context {
+  const ctx = new Context();
+  ctx.provide("sandboxManager", {
+    get workspace() {
+      return manager.workspaceForAgent(agent);
+    },
+    clientForCurrentAgent: () => manager.ensureRunning(agent),
+    rootSessionIdForCurrentAgent: () => "session-one",
+  });
+  ctx.provide("agents", {
+    currentInitiator: () => agent,
+    requireInitiator: () => agent,
+  });
+  return ctx;
 }
 
 describe("sandbox lifecycle", () => {
-  let directory: string;
-
-  beforeEach(async () => {
-    directory = await mkdtemp(join(tmpdir(), "dsh-yawn-control-plane-"));
-  });
-
-  afterEach(async () => {
-    await removeDirectory(directory);
+  let directory = "";
+  useTempDirectory("dsh-yawn-control-plane-", (value) => {
+    directory = value;
   });
 
   it("provisions, hibernates, and wakes one sandbox per session", async () => {
-    const backend = new FakeBackend();
-    const ctx = new Context();
-    const manager = new SandboxManager(
-      ctx,
-      {
-        profiles: { standard: { backend: "docker" } },
-        stateDir: directory,
-        repository: "https://github.com/example/public.git",
-        // Idling is not this test's subject, and it asserts exact provision
-        // and wake counts around real broker file I/O: a 10ms window let the
-        // idle policy hibernate mid-test, which added a second wake.
-        idleMs: 60_000,
-        expiresAfterMs: 60_000,
-      },
-      { backends: { standard: backend }, gateway: gatewayFor(backend) },
-    );
-    const agent = {
-      id: "session-one",
-      session: { header: {} },
-    } as unknown as Agent;
+    // Idling is not this test's subject, and it asserts exact provision and
+    // wake counts around real broker file I/O: a 10ms window let the idle
+    // policy hibernate mid-test, which added a second wake.
+    const { manager, backend } = managerFor(directory);
+    const agent = fakeAgent();
 
     expect(manager.workspace).toBe("/workspace/repository");
     await manager.ensureRunning(agent);
@@ -84,10 +213,7 @@ describe("sandbox lifecycle", () => {
     expect(backend.client.setups).toBe(1);
     expect(backend.expiries).toBe(0);
 
-    const cliBroker = new CredentialBroker({
-      path: join(directory, "broker.json"),
-    });
-    await cliBroker.initialize();
+    const cliBroker = await openBroker(join(directory, "broker.json"));
     await cliBroker.setSecret(
       GLOBAL_SECRET_SCOPE,
       "UPDATED_IN_CLI",
@@ -113,32 +239,15 @@ describe("sandbox lifecycle", () => {
   });
 
   it("releases a session's sandbox on demand and is a no-op when absent", async () => {
-    const backend = new FakeBackend();
-    const ctx = new Context();
-    const manager = new SandboxManager(
-      ctx,
-      {
-        profiles: { standard: { backend: "docker" } },
-        stateDir: directory,
-        repository: "https://github.com/example/public.git",
-        idleMs: 60_000,
-        expiresAfterMs: 60_000,
-      },
-      { backends: { standard: backend }, gateway: gatewayFor(backend) },
-    );
-    const agent = {
-      id: "session-one",
-      session: { header: {} },
-    } as unknown as Agent;
+    const { manager, backend } = managerFor(directory);
+    const agent = fakeAgent();
 
     await manager.ensureRunning(agent);
     expect(backend.provisions).toBe(1);
 
     await manager.release("session-one");
     expect(backend.running).toBe(false);
-    const store = new SessionStore(join(directory, "sessions.json"));
-    await store.initialize();
-    expect(store.get("session-one")).toBeUndefined();
+    expect(await stateRecord(directory, "session-one")).toBeUndefined();
 
     // Releasing again is a no-op; the next turn provisions a fresh sandbox.
     await manager.release("session-one");
@@ -147,66 +256,30 @@ describe("sandbox lifecycle", () => {
   });
 
   it("does not release a sandbox under a live turn", async () => {
-    const backend = new FakeBackend();
-    const ctx = new Context();
-    const manager = new SandboxManager(
-      ctx,
-      {
-        profiles: { standard: { backend: "docker" } },
-        stateDir: directory,
-        repository: "https://github.com/example/public.git",
-        idleMs: 60_000,
-        expiresAfterMs: 60_000,
-      },
-      { backends: { standard: backend }, gateway: gatewayFor(backend) },
-    );
-    const agent = {
-      id: "session-one",
-      session: { header: {} },
-    } as unknown as Agent;
+    const { manager, backend, ctx } = managerFor(directory);
+    const agent = fakeAgent();
     const session = { id: "session-one" } as unknown as Session;
 
     await manager.ensureRunning(agent);
-    ctx.emit("session/event", session, {
-      type: "turn/start",
-      data: { turn: 1 },
-    } as unknown as SessionEvent);
+    startTurn(ctx, session);
     await manager.release("session-one");
     expect(backend.running).toBe(true);
-    const store = new SessionStore(join(directory, "sessions.json"));
-    await store.initialize();
-    expect(store.get("session-one")?.state).toBe("running");
+    expect((await stateRecord(directory, "session-one"))?.state).toBe(
+      "running",
+    );
 
     // The caller re-triggers after turn/end, and only then does release run.
-    ctx.emit("session/event", session, {
-      type: "turn/end",
-      data: { turn: 1, reason: { kind: "completed" } },
-    } as unknown as SessionEvent);
+    endTurn(ctx, session);
     await manager.release("session-one");
     expect(backend.running).toBe(false);
-    const released = new SessionStore(join(directory, "sessions.json"));
-    await released.initialize();
-    expect(released.get("session-one")).toBeUndefined();
+    expect(await stateRecord(directory, "session-one")).toBeUndefined();
   });
 
   it("suspends a session woken without a turn once its idle timer fires", async () => {
-    const backend = new FakeBackend();
-    const ctx = new Context();
-    const manager = new SandboxManager(
-      ctx,
-      {
-        profiles: { standard: { backend: "docker" } },
-        stateDir: directory,
-        repository: "https://github.com/example/public.git",
-        idleMs: 10,
-        expiresAfterMs: 60_000,
-      },
-      { backends: { standard: backend }, gateway: gatewayFor(backend) },
-    );
-    const agent = {
-      id: "session-one",
-      session: { header: {} },
-    } as unknown as Agent;
+    const { manager, backend } = managerFor(directory, {
+      config: { idleMs: 10 },
+    });
+    const agent = fakeAgent();
 
     // Provision, then wake again the way a Web UI session list does: the
     // cached client answers, no turn runs, and only a re-armed timer can
@@ -217,9 +290,7 @@ describe("sandbox lifecycle", () => {
 
     await sleep(100);
     expect(backend.hibernations).toBe(1);
-    const store = new SessionStore(join(directory, "sessions.json"));
-    await store.initialize();
-    const hibernated = store.get("session-one");
+    const hibernated = await stateRecord(directory, "session-one");
     expect(hibernated?.state).toBe("hibernated");
     // The expiry countdown only starts when hibernation happens.
     expect(
@@ -234,23 +305,10 @@ describe("sandbox lifecycle", () => {
   });
 
   it("suspends a sandbox whose runner could not be set up", async () => {
-    const backend = new FakeBackend();
-    const ctx = new Context();
-    const manager = new SandboxManager(
-      ctx,
-      {
-        profiles: { standard: { backend: "docker" } },
-        stateDir: directory,
-        repository: "https://github.com/example/public.git",
-        idleMs: 10,
-        expiresAfterMs: 60_000,
-      },
-      { backends: { standard: backend }, gateway: gatewayFor(backend) },
-    );
-    const agent = {
-      id: "session-one",
-      session: { header: {} },
-    } as unknown as Agent;
+    const { manager, backend } = managerFor(directory, {
+      config: { idleMs: 10 },
+    });
+    const agent = fakeAgent();
     // The sandbox is provisioned and its record written, then attaching its
     // runner fails. The turn fails, and nothing else looks at the sandbox.
     backend.client.setup = async () => {
@@ -264,28 +322,19 @@ describe("sandbox lifecycle", () => {
     // The running record still carries a countdown, so the sandbox hibernates.
     await sleep(100);
     expect(backend.hibernations).toBe(1);
-    const store = new SessionStore(join(directory, "sessions.json"));
-    await store.initialize();
-    expect(store.get("session-one")?.state).toBe("hibernated");
+    expect((await stateRecord(directory, "session-one"))?.state).toBe(
+      "hibernated",
+    );
   });
 
   it("uses the profile's own idle delay over the top-level one", async () => {
-    const backend = new FakeBackend();
-    const manager = new SandboxManager(
-      new Context(),
-      {
+    const { manager, backend } = managerFor(directory, {
+      config: {
         profiles: { standard: { backend: "docker", idleMs: 60_000 } },
-        stateDir: directory,
-        repository: "https://github.com/example/public.git",
         idleMs: 10,
-        expiresAfterMs: 60_000,
       },
-      { backends: { standard: backend }, gateway: gatewayFor(backend) },
-    );
-    const agent = {
-      id: "session-one",
-      session: { header: {} },
-    } as unknown as Agent;
+    });
+    const agent = fakeAgent();
 
     await manager.ensureRunning(agent);
     await sleep(100);
@@ -293,59 +342,27 @@ describe("sandbox lifecycle", () => {
   });
 
   it("does not suspend under a live turn and suspends after turn/end", async () => {
-    const backend = new FakeBackend();
-    const ctx = new Context();
-    const manager = new SandboxManager(
-      ctx,
-      {
-        profiles: { standard: { backend: "docker" } },
-        stateDir: directory,
-        repository: "https://github.com/example/public.git",
-        idleMs: 10,
-        expiresAfterMs: 60_000,
-      },
-      { backends: { standard: backend }, gateway: gatewayFor(backend) },
-    );
-    const agent = {
-      id: "session-one",
-      session: { header: {} },
-    } as unknown as Agent;
+    const { manager, backend, ctx } = managerFor(directory, {
+      config: { idleMs: 10 },
+    });
+    const agent = fakeAgent();
     const session = { id: "session-one" } as unknown as Session;
 
     await manager.ensureRunning(agent);
-    ctx.emit("session/event", session, {
-      type: "turn/start",
-      data: { turn: 1 },
-    } as unknown as SessionEvent);
+    startTurn(ctx, session);
     await sleep(100);
     expect(backend.hibernations).toBe(0);
 
-    ctx.emit("session/event", session, {
-      type: "turn/end",
-      data: { turn: 1, reason: { kind: "completed" } },
-    } as unknown as SessionEvent);
+    endTurn(ctx, session);
     await sleep(100);
     expect(backend.hibernations).toBe(1);
   });
 
   it("keeps a running sandbox awake across terminal activity", async () => {
-    const backend = new FakeBackend();
-    const ctx = new Context();
-    const manager = new SandboxManager(
-      ctx,
-      {
-        profiles: { standard: { backend: "docker" } },
-        stateDir: directory,
-        repository: "https://github.com/example/public.git",
-        idleMs: 100,
-        expiresAfterMs: 60_000,
-      },
-      { backends: { standard: backend }, gateway: gatewayFor(backend) },
-    );
-    const agent = {
-      id: "session-one",
-      session: { header: {} },
-    } as unknown as Agent;
+    const { manager, backend } = managerFor(directory, {
+      config: { idleMs: 100 },
+    });
+    const agent = fakeAgent();
 
     await manager.ensureRunning(agent);
     // Keystrokes arrive faster than the countdown, as they do in a terminal
@@ -362,23 +379,10 @@ describe("sandbox lifecycle", () => {
   });
 
   it("ignores terminal activity for a session with no running sandbox", async () => {
-    const backend = new FakeBackend();
-    const ctx = new Context();
-    const manager = new SandboxManager(
-      ctx,
-      {
-        profiles: { standard: { backend: "docker" } },
-        stateDir: directory,
-        repository: "https://github.com/example/public.git",
-        idleMs: 10,
-        expiresAfterMs: 60_000,
-      },
-      { backends: { standard: backend }, gateway: gatewayFor(backend) },
-    );
-    const agent = {
-      id: "session-one",
-      session: { header: {} },
-    } as unknown as Agent;
+    const { manager, backend } = managerFor(directory, {
+      config: { idleMs: 10 },
+    });
+    const agent = fakeAgent();
 
     manager.noteActivity(agent);
     await sleep(50);
@@ -387,36 +391,10 @@ describe("sandbox lifecycle", () => {
   });
 
   it("serves subagent sessions from the root session's sandbox", async () => {
-    const backend = new FakeBackend();
-    const ctx = new Context();
-    const parent = {
-      id: "session-one",
-      session: { header: {} },
-    } as unknown as Agent;
-    const child = {
-      id: "subagent-one",
-      session: { header: { parentSession: "session-one", origin: "subagent" } },
-    } as unknown as Agent;
-    const manager = new SandboxManager(
-      ctx,
-      {
-        profiles: { standard: { backend: "docker" } },
-        stateDir: directory,
-        repository: "https://github.com/example/public.git",
-        idleMs: 60_000,
-        expiresAfterMs: 60_000,
-      },
-      {
-        backends: { standard: backend },
-        gateway: gatewayFor(backend),
-        agentLookup: (sessionId) =>
-          sessionId === "session-one"
-            ? parent
-            : sessionId === "subagent-one"
-              ? child
-              : undefined,
-      },
-    );
+    const { parent, child, agentLookup } = parentAndChild();
+    const { manager, backend, ctx } = managerFor(directory, {
+      deps: { agentLookup },
+    });
 
     // The child's first tool call boots the root's sandbox; no second
     // sandbox is provisioned for the child session.
@@ -424,65 +402,29 @@ describe("sandbox lifecycle", () => {
     await manager.ensureRunning(child);
     expect(backend.provisions).toBe(1);
 
-    const store = new SessionStore(join(directory, "sessions.json"));
-    await store.initialize();
-    expect(store.get("session-one")?.state).toBe("running");
-    expect(store.get("subagent-one")).toBeUndefined();
+    expect((await stateRecord(directory, "session-one"))?.state).toBe(
+      "running",
+    );
+    expect(await stateRecord(directory, "subagent-one")).toBeUndefined();
 
     // A live child turn holds the shared sandbox, exactly as a parent turn
     // would: release waits for the turn to close.
     const childSession = { id: "subagent-one" } as unknown as Session;
-    ctx.emit("session/event", childSession, {
-      type: "turn/start",
-      data: { turn: 1 },
-    } as unknown as SessionEvent);
+    startTurn(ctx, childSession);
     await manager.release("session-one");
     expect(backend.running).toBe(true);
 
-    ctx.emit("session/event", childSession, {
-      type: "turn/end",
-      data: { turn: 1, reason: { kind: "completed" } },
-    } as unknown as SessionEvent);
+    endTurn(ctx, childSession);
     await manager.release("session-one");
     expect(backend.running).toBe(false);
   });
 
   it("resolves a subagent's workspace through its root session profile", async () => {
     const backend = new FakeBackend();
-    const ctx = new Context();
-    const parent = {
-      id: "session-one",
-      session: { header: {} },
-    } as unknown as Agent;
-    const child = {
-      id: "subagent-one",
-      session: { header: { parentSession: "session-one", origin: "subagent" } },
-    } as unknown as Agent;
-    const manager = new SandboxManager(
-      ctx,
-      {
-        profiles: {
-          standard: { backend: "docker" },
-          mac: {
-            backend: "docker",
-            workspace: "/tmp/dsh-yawn/repository",
-          },
-        },
-        stateDir: directory,
-        repository: "https://github.com/example/public.git",
-        idleMs: 60_000,
-        expiresAfterMs: 60_000,
-      },
-      {
-        backends: { standard: backend, mac: backend },
-        gateway: gatewayFor(backend),
-        agentLookup: (sessionId) =>
-          sessionId === "session-one"
-            ? parent
-            : sessionId === "subagent-one"
-              ? child
-              : undefined,
-      },
+    const { parent, child, agentLookup } = parentAndChild();
+    const { manager } = managerFor(
+      directory,
+      macSetup(backend, { deps: { agentLookup } }),
     );
     await manager.setSessionProfile("session-one", "mac");
     expect(manager.workspaceForAgent(parent)).toBe("/tmp/dsh-yawn/repository");
@@ -496,91 +438,37 @@ describe("sandbox lifecycle", () => {
   });
 
   it("keeps the shared sandbox live while a parent and child turn overlap", async () => {
-    const backend = new FakeBackend();
-    const ctx = new Context();
-    const parent = {
-      id: "session-one",
-      session: { header: {} },
-    } as unknown as Agent;
-    const child = {
-      id: "subagent-one",
-      session: { header: { parentSession: "session-one", origin: "subagent" } },
-    } as unknown as Agent;
-    const manager = new SandboxManager(
-      ctx,
-      {
-        profiles: { standard: { backend: "docker" } },
-        stateDir: directory,
-        repository: "https://github.com/example/public.git",
-        idleMs: 60_000,
-        expiresAfterMs: 60_000,
-      },
-      {
-        backends: { standard: backend },
-        gateway: gatewayFor(backend),
-        agentLookup: (sessionId) =>
-          sessionId === "session-one"
-            ? parent
-            : sessionId === "subagent-one"
-              ? child
-              : undefined,
-      },
-    );
+    const { parent, agentLookup } = parentAndChild();
+    const { manager, backend, ctx } = managerFor(directory, {
+      deps: { agentLookup },
+    });
     await manager.ensureRunning(parent);
 
     // Parent turn opens, background child turn opens, child turn closes:
     // the root must stay live under the parent's still-open turn.
     const parentSession = { id: "session-one" } as unknown as Session;
     const childSession = { id: "subagent-one" } as unknown as Session;
-    ctx.emit("session/event", parentSession, {
-      type: "turn/start",
-      data: { turn: 1 },
-    } as unknown as SessionEvent);
-    ctx.emit("session/event", childSession, {
-      type: "turn/start",
-      data: { turn: 1 },
-    } as unknown as SessionEvent);
-    ctx.emit("session/event", childSession, {
-      type: "turn/end",
-      data: { turn: 1, reason: { kind: "completed" } },
-    } as unknown as SessionEvent);
+    startTurn(ctx, parentSession);
+    startTurn(ctx, childSession);
+    endTurn(ctx, childSession);
     await manager.release("session-one");
     expect(backend.running).toBe(true);
 
-    ctx.emit("session/event", parentSession, {
-      type: "turn/end",
-      data: { turn: 1, reason: { kind: "completed" } },
-    } as unknown as SessionEvent);
+    endTurn(ctx, parentSession);
     await manager.release("session-one");
     expect(backend.running).toBe(false);
   });
 
   it("keeps a subagent on its root sandbox after the root stops resolving", async () => {
-    const backend = new FakeBackend();
-    const ctx = new Context();
-    const parent = {
-      id: "session-one",
-      session: { header: {} },
-    } as unknown as Agent;
-    const child = {
-      id: "subagent-one",
-      session: { header: { parentSession: "session-one", origin: "subagent" } },
-    } as unknown as Agent;
+    const parent = fakeAgent();
+    const child = fakeAgent("subagent-one", {
+      header: { parentSession: "session-one", origin: "subagent" },
+    });
     // The registry is live at resolution time; the Web UI can dispose a
     // top-level agent while a continuable child keeps running.
     let parentLive = true;
-    const manager = new SandboxManager(
-      ctx,
-      {
-        profiles: { standard: { backend: "docker" } },
-        stateDir: directory,
-        repository: "https://github.com/example/public.git",
-        idleMs: 60_000,
-        expiresAfterMs: 60_000,
-      },
-      {
-        backends: { standard: backend },
-        gateway: gatewayFor(backend),
+    const { manager, backend } = managerFor(directory, {
+      deps: {
         agentLookup: (sessionId) =>
           sessionId === "subagent-one"
             ? child
@@ -588,7 +476,7 @@ describe("sandbox lifecycle", () => {
               ? parent
               : undefined,
       },
-    );
+    });
     await manager.ensureRunning(child);
     expect(backend.provisions).toBe(1);
 
@@ -597,37 +485,21 @@ describe("sandbox lifecycle", () => {
     parentLive = false;
     await manager.ensureRunning(child);
     expect(backend.provisions).toBe(1);
-    const store = new SessionStore(join(directory, "sessions.json"));
-    await store.initialize();
-    expect(store.get("session-one")?.state).toBe("running");
-    expect(store.get("subagent-one")).toBeUndefined();
+    expect((await stateRecord(directory, "session-one"))?.state).toBe(
+      "running",
+    );
+    expect(await stateRecord(directory, "subagent-one")).toBeUndefined();
   });
 
   it("gives a fork child its own sandbox while the source is live", async () => {
-    const backend = new FakeBackend();
-    const ctx = new Context();
-    const source = {
-      id: "session-source",
-      session: { header: {} },
-    } as unknown as Agent;
+    const source = fakeAgent("session-source");
     // dsh records the fork source in `parentSession` and never sets `origin`,
     // so a fork child is a top-level session with its own sandbox.
-    const child = {
-      id: "session-fork",
-      session: { header: { parentSession: "session-source", isSeeded: true } },
-    } as unknown as Agent;
-    const manager = new SandboxManager(
-      ctx,
-      {
-        profiles: { standard: { backend: "docker" } },
-        stateDir: directory,
-        repository: "https://github.com/example/public.git",
-        idleMs: 60_000,
-        expiresAfterMs: 60_000,
-      },
-      {
-        backends: { standard: backend },
-        gateway: gatewayFor(backend),
+    const child = fakeAgent("session-fork", {
+      header: { parentSession: "session-source", isSeeded: true },
+    });
+    const { manager, backend } = managerFor(directory, {
+      deps: {
         agentLookup: (sessionId) =>
           sessionId === "session-source"
             ? source
@@ -635,7 +507,7 @@ describe("sandbox lifecycle", () => {
               ? child
               : undefined,
       },
-    );
+    });
     await manager.ensureRunning(source);
     await manager.hibernate("session-source");
     expect(backend.hibernations).toBe(1);
@@ -645,30 +517,19 @@ describe("sandbox lifecycle", () => {
     expect(backend.provisions).toBe(2);
     expect(backend.wakes).toBe(0);
 
-    const store = new SessionStore(join(directory, "sessions.json"));
-    await store.initialize();
-    expect(store.get("session-source")?.state).toBe("hibernated");
-    expect(store.get("session-fork")?.state).toBe("running");
+    expect((await stateRecord(directory, "session-source"))?.state).toBe(
+      "hibernated",
+    );
+    expect((await stateRecord(directory, "session-fork"))?.state).toBe(
+      "running",
+    );
   });
 
   it("leaves provisioning and waking to the first prompt, not session-start", async () => {
-    const backend = new FakeBackend();
-    const ctx = new Context();
-    const manager = new SandboxManager(
-      ctx,
-      {
-        profiles: { standard: { backend: "docker" } },
-        stateDir: directory,
-        repository: "https://github.com/example/public.git",
-        idleMs: 10,
-        expiresAfterMs: 60_000,
-      },
-      { backends: { standard: backend }, gateway: gatewayFor(backend) },
-    );
-    const agent = {
-      id: "session-one",
-      session: { header: {} },
-    } as unknown as Agent;
+    const { manager, backend, ctx } = managerFor(directory, {
+      config: { idleMs: 10 },
+    });
+    const agent = fakeAgent();
 
     // A blank session exists before the user has picked a profile, and every
     // UI action that resolves a cold session resumes it. Neither may schedule
@@ -687,13 +548,12 @@ describe("sandbox lifecycle", () => {
     agentEvents(ctx, agent).emit("agent/created", { source: "resume" });
     await sleep(50);
     expect(backend.wakes).toBe(0);
-    const store = new SessionStore(join(directory, "sessions.json"));
-    await store.initialize();
-    expect(store.get("session-one")?.state).toBe("hibernated");
+    expect((await stateRecord(directory, "session-one"))?.state).toBe(
+      "hibernated",
+    );
   });
 
   it("runs a preset without a sandbox without provisioning one", async () => {
-    const backend = new FakeBackend();
     const ctx = new Context();
     // A subagent is read through its own context, so the fake answers per
     // agent the way dsh's preset registry does.
@@ -704,38 +564,9 @@ describe("sandbox lifecycle", () => {
       composedPreset: (agentCtx: Context) =>
         agentCtx === subagentCtx ? subagentPreset : preset,
     });
-    const manager = new SandboxManager(
-      ctx,
-      {
-        profiles: { standard: { backend: "docker" } },
-        stateDir: directory,
-        repository: "https://github.com/example/public.git",
-        idleMs: 60_000,
-        expiresAfterMs: 60_000,
-      },
-      { backends: { standard: backend }, gateway: gatewayFor(backend) },
-    );
-    const agent = {
-      id: "session-one",
-      ctx,
-      session: { header: {}, events: [], surface: { nodes: [] } },
-    } as unknown as Agent;
-    const prompt = createUserMessage({
-      content: [{ type: "text", text: "Summarize this image." }],
-      source: { kind: "user" },
-    });
-    const preStep = () =>
-      agentEvents(ctx, agent).waterfall(
-        "agent/pre-step",
-        {
-          messages: [prompt],
-          turn: 1,
-          step: 1,
-          signal: new AbortController().signal,
-          modelSelection: { provider: "test", model: "test" },
-        },
-        () => Promise.resolve({ kind: "enter" as const, messages: [prompt] }),
-      );
+    const { manager, backend } = managerFor(directory, { ctx });
+    const agent = sessionAgent("session-one", { extra: { ctx } });
+    const { prompt, preStep } = preStepFor(ctx, agent, "Summarize this image.");
 
     // The chat preset has no file or shell tool, so its first prompt runs
     // without a sandbox and carries no notice about one.
@@ -745,22 +576,11 @@ describe("sandbox lifecycle", () => {
 
     // A browser read says why instead of asking for a prompt, and a live
     // turn no longer makes it provision one.
-    ctx.provide("agents", {
-      requireInitiator: () => agent,
-      get: () => agent,
-      list: () => [agent],
-    });
+    provideAgent(ctx, agent);
     await expect(manager.clientForCurrentAgent()).rejects.toThrow(
       "This session runs without a sandbox: its preset has no file or shell tool.",
     );
-    ctx.emit(
-      "session/event",
-      { id: "session-one" } as unknown as Session,
-      {
-        type: "turn/start",
-        data: { turn: 1 },
-      } as unknown as SessionEvent,
-    );
+    startTurn(ctx, { id: "session-one" } as unknown as Session);
     await expect(manager.clientForCurrentAgent()).rejects.toThrow(
       "runs without a sandbox",
     );
@@ -776,11 +596,10 @@ describe("sandbox lifecycle", () => {
     // A subagent is judged by its own composition, which joins the parent's
     // preset unless the delegation tool selected another; a session that
     // runs no preset keeps the default.
-    const subagent = {
-      id: "child",
-      ctx: subagentCtx,
-      session: { header: { origin: "subagent" } },
-    } as unknown as Agent;
+    const subagent = fakeAgent("child", {
+      header: { origin: "subagent" },
+      extra: { ctx: subagentCtx },
+    });
     preset = "chat";
     subagentPreset = "standard";
     expect(manager.needsSandbox(agent)).toBe(false);
@@ -796,28 +615,10 @@ describe("sandbox lifecycle", () => {
   });
 
   it("refuses a browser read before the first prompt creates a sandbox", async () => {
-    const backend = new FakeBackend();
     const ctx = new Context();
-    const agent = {
-      id: "session-one",
-      session: { header: {} },
-    } as unknown as Agent;
-    ctx.provide("agents", {
-      requireInitiator: () => agent,
-      get: () => agent,
-      list: () => [agent],
-    });
-    const manager = new SandboxManager(
-      ctx,
-      {
-        profiles: { standard: { backend: "docker" } },
-        stateDir: directory,
-        repository: "https://github.com/example/public.git",
-        idleMs: 60_000,
-        expiresAfterMs: 60_000,
-      },
-      { backends: { standard: backend }, gateway: gatewayFor(backend) },
-    );
+    const agent = fakeAgent();
+    provideAgent(ctx, agent);
+    const { manager, backend } = managerFor(directory, { ctx });
 
     // The PR panel's eager inspect is the case: a browser read on a blank
     // session must not provision anything.
@@ -829,36 +630,11 @@ describe("sandbox lifecycle", () => {
   });
 
   it("provisions for a browser read while the first turn is live", async () => {
-    const backend = new FakeBackend();
     const ctx = new Context();
-    const agent = {
-      id: "session-one",
-      session: { header: {} },
-    } as unknown as Agent;
-    ctx.provide("agents", {
-      requireInitiator: () => agent,
-      get: () => agent,
-      list: () => [agent],
-    });
-    const manager = new SandboxManager(
-      ctx,
-      {
-        profiles: { standard: { backend: "docker" } },
-        stateDir: directory,
-        repository: "https://github.com/example/public.git",
-        idleMs: 60_000,
-        expiresAfterMs: 60_000,
-      },
-      { backends: { standard: backend }, gateway: gatewayFor(backend) },
-    );
-    ctx.emit(
-      "session/event",
-      { id: "session-one" } as unknown as Session,
-      {
-        type: "turn/start",
-        data: { turn: 1 },
-      } as unknown as SessionEvent,
-    );
+    const agent = fakeAgent();
+    provideAgent(ctx, agent);
+    const { manager, backend } = managerFor(directory, { ctx });
+    startTurn(ctx, { id: "session-one" } as unknown as Session);
 
     // The first prompt's pre-step runs inside the turn, so the read that
     // backs its fs and subprocess calls may provision the sandbox.
@@ -867,28 +643,10 @@ describe("sandbox lifecycle", () => {
   });
 
   it("wakes a hibernated sandbox for a browser read outside a turn", async () => {
-    const backend = new FakeBackend();
     const ctx = new Context();
-    const agent = {
-      id: "session-one",
-      session: { header: {} },
-    } as unknown as Agent;
-    ctx.provide("agents", {
-      requireInitiator: () => agent,
-      get: () => agent,
-      list: () => [agent],
-    });
-    const manager = new SandboxManager(
-      ctx,
-      {
-        profiles: { standard: { backend: "docker" } },
-        stateDir: directory,
-        repository: "https://github.com/example/public.git",
-        idleMs: 60_000,
-        expiresAfterMs: 60_000,
-      },
-      { backends: { standard: backend }, gateway: gatewayFor(backend) },
-    );
+    const agent = fakeAgent();
+    provideAgent(ctx, agent);
+    const { manager, backend } = managerFor(directory, { ctx });
 
     await manager.ensureRunning(agent);
     await manager.hibernate("session-one");
@@ -902,21 +660,8 @@ describe("sandbox lifecycle", () => {
   });
 
   it("reports whether a session has a sandbox without provisioning one", async () => {
-    const backend = new FakeBackend();
-    const ctx = new Context();
-    const manager = new SandboxManager(
-      ctx,
-      {
-        profiles: { standard: { backend: "docker" } },
-        stateDir: directory,
-        repository: "https://github.com/example/public.git",
-      },
-      { backends: { standard: backend }, gateway: gatewayFor(backend) },
-    );
-    const agent = {
-      id: "session-one",
-      session: { header: {} },
-    } as unknown as Agent;
+    const { manager, backend } = managerFor(directory, { timers: false });
+    const agent = fakeAgent();
 
     expect(await manager.hasSandbox(agent)).toBe(false);
     expect(backend.provisions).toBe(0);
@@ -930,38 +675,9 @@ describe("sandbox lifecycle", () => {
   it("tells the model its workspace was restored from a checkpoint, once", async () => {
     const backend = new FakeBackend();
     backend.capabilities.supportsHibernate = false;
-    const ctx = new Context();
-    const manager = new SandboxManager(
-      ctx,
-      {
-        profiles: { standard: { backend: "docker" } },
-        stateDir: directory,
-        repository: "https://github.com/example/public.git",
-        idleMs: 60_000,
-        expiresAfterMs: 60_000,
-      },
-      { backends: { standard: backend }, gateway: gatewayFor(backend) },
-    );
-    const agent = {
-      id: "session-one",
-      session: { header: {}, events: [], surface: { nodes: [] } },
-    } as unknown as Agent;
-    const prompt = createUserMessage({
-      content: [{ type: "text", text: "Continue the work." }],
-      source: { kind: "user" },
-    });
-    const preStep = () =>
-      agentEvents(ctx, agent).waterfall(
-        "agent/pre-step",
-        {
-          messages: [prompt],
-          turn: 1,
-          step: 1,
-          signal: new AbortController().signal,
-          modelSelection: { provider: "test", model: "test" },
-        },
-        () => Promise.resolve({ kind: "enter" as const, messages: [prompt] }),
-      );
+    const { manager, ctx } = managerFor(directory, { backend });
+    const agent = sessionAgent();
+    const { prompt, preStep } = preStepFor(ctx, agent);
 
     // The backend cannot hibernate, so idling saves the tree and destroys
     // the sandbox; the next turn's pre-step restores it into a fresh one.
@@ -1008,41 +724,14 @@ describe("sandbox lifecycle", () => {
   it("tells the model when the checkpoint had to leave the artifacts behind", async () => {
     const backend = new FakeBackend();
     backend.capabilities.supportsHibernate = false;
-    const ctx = new Context();
-    const manager = new SandboxManager(
-      ctx,
-      {
-        profiles: { standard: { backend: "docker" } },
-        stateDir: directory,
-        repository: "https://github.com/example/public.git",
-        // A workspace that is not the default, so the notice proves it names
-        // the session's own artifacts folder rather than a fixed path.
-        workspace: "/custom/repository",
-        idleMs: 60_000,
-        expiresAfterMs: 60_000,
-      },
-      { backends: { standard: backend }, gateway: gatewayFor(backend) },
-    );
-    const agent = {
-      id: "session-one",
-      session: { header: {}, events: [], surface: { nodes: [] } },
-    } as unknown as Agent;
-    const prompt = createUserMessage({
-      content: [{ type: "text", text: "Continue the work." }],
-      source: { kind: "user" },
+    // A workspace that is not the default, so the notice proves it names
+    // the session's own artifacts folder rather than a fixed path.
+    const { manager, ctx } = managerFor(directory, {
+      backend,
+      config: { workspace: "/custom/repository" },
     });
-    const preStep = () =>
-      agentEvents(ctx, agent).waterfall(
-        "agent/pre-step",
-        {
-          messages: [prompt],
-          turn: 1,
-          step: 1,
-          signal: new AbortController().signal,
-          modelSelection: { provider: "test", model: "test" },
-        },
-        () => Promise.resolve({ kind: "enter" as const, messages: [prompt] }),
-      );
+    const agent = sessionAgent();
+    const { prompt, preStep } = preStepFor(ctx, agent);
 
     await manager.ensureRunning(agent);
     backend.client.execReplies.push({
@@ -1077,31 +766,11 @@ describe("sandbox lifecycle", () => {
 
   it("resolves an expired sandbox against the fresh default profile workspace", async () => {
     const backend = new FakeBackend();
-    const ctx = new Context();
-    const manager = new SandboxManager(
-      ctx,
-      {
-        profiles: {
-          standard: { backend: "docker" },
-          mac: {
-            backend: "docker",
-            workspace: "/tmp/dsh-yawn/repository",
-          },
-        },
-        stateDir: directory,
-        repository: "https://github.com/example/public.git",
-        idleMs: 60_000,
-        expiresAfterMs: 20,
-      },
-      {
-        backends: { standard: backend, mac: backend },
-        gateway: gatewayFor(backend),
-      },
+    const { manager } = managerFor(
+      directory,
+      macSetup(backend, { config: { expiresAfterMs: 20 } }),
     );
-    const agent = {
-      id: "session-one",
-      session: { header: {} },
-    } as unknown as Agent;
+    const agent = fakeAgent();
     await manager.setSessionProfile("session-one", "mac");
     await manager.ensureRunning(agent);
     expect(backend.client.setupRequests[0]?.workspace).toBe(
@@ -1120,28 +789,8 @@ describe("sandbox lifecycle", () => {
 
   it("targets the fresh workspace when a file request waits for a sandbox release", async () => {
     const backend = new DelayedDestroyBackend();
-    const ctx = new Context();
-    const manager = new SandboxManager(
-      ctx,
-      {
-        profiles: {
-          standard: { backend: "docker" },
-          mac: { backend: "docker", workspace: "/tmp/dsh-yawn/repository" },
-        },
-        stateDir: directory,
-        repository: "https://github.com/example/public.git",
-        idleMs: 60_000,
-        expiresAfterMs: 60_000,
-      },
-      {
-        backends: { standard: backend, mac: backend },
-        gateway: gatewayFor(backend),
-      },
-    );
-    const agent = {
-      id: "session-one",
-      session: { header: { cwd: "/anchor" } },
-    } as unknown as Agent;
+    const { manager } = managerFor(directory, macSetup(backend));
+    const agent = fakeAgent("session-one", { header: { cwd: "/anchor" } });
     await manager.setSessionProfile("session-one", "mac");
     await manager.ensureRunning(agent);
     expect(backend.client.setupRequests[0]?.workspace).toBe(
@@ -1149,19 +798,7 @@ describe("sandbox lifecycle", () => {
     );
     const releasing = manager.release("session-one");
     await backend.destroyStarted;
-    const fsContext = new Context();
-    fsContext.provide("sandboxManager", {
-      get workspace() {
-        return manager.workspaceForAgent(agent);
-      },
-      clientForCurrentAgent: () => manager.ensureRunning(agent),
-      rootSessionIdForCurrentAgent: () => "session-one",
-    });
-    fsContext.provide("agents", {
-      currentInitiator: () => agent,
-      requireInitiator: () => agent,
-    });
-    const files = new SandboxFileSystem(fsContext);
+    const files = new SandboxFileSystem(toolContext(manager, agent));
     const resolving = files.resolve("/anchor/notes.txt");
     backend.releaseDestroy();
     await releasing;
@@ -1180,45 +817,13 @@ describe("sandbox lifecycle", () => {
 
   it("targets the fresh workspace for terminal and subprocess spawns after a release", async () => {
     const backend = new DelayedDestroyBackend();
-    const ctx = new Context();
-    const manager = new SandboxManager(
-      ctx,
-      {
-        profiles: {
-          standard: { backend: "docker" },
-          mac: { backend: "docker", workspace: "/tmp/dsh-yawn/repository" },
-        },
-        stateDir: directory,
-        repository: "https://github.com/example/public.git",
-        idleMs: 60_000,
-        expiresAfterMs: 60_000,
-      },
-      {
-        backends: { standard: backend, mac: backend },
-        gateway: gatewayFor(backend),
-      },
-    );
-    const agent = {
-      id: "session-one",
-      session: { header: { cwd: "/anchor" } },
-    } as unknown as Agent;
+    const { manager } = managerFor(directory, macSetup(backend));
+    const agent = fakeAgent("session-one", { header: { cwd: "/anchor" } });
     await manager.setSessionProfile("session-one", "mac");
     await manager.ensureRunning(agent);
     const releasing = manager.release("session-one");
     await backend.destroyStarted;
-    const runtimeContext = new Context();
-    runtimeContext.provide("sandboxManager", {
-      get workspace() {
-        return manager.workspaceForAgent(agent);
-      },
-      clientForCurrentAgent: () => manager.ensureRunning(agent),
-      rootSessionIdForCurrentAgent: () => "session-one",
-    });
-    runtimeContext.provide("agents", {
-      requireInitiator: () => agent,
-      currentInitiator: () => agent,
-    });
-    const runtime = new SandboxSubprocessRuntime(runtimeContext);
+    const runtime = new SandboxSubprocessRuntime(toolContext(manager, agent));
     const allocating = runtime.spawnTerminal({
       argv: ["/bin/bash"],
       cwd: "/anchor",
@@ -1255,28 +860,19 @@ describe("sandbox lifecycle", () => {
   it("uses the profile workspace for setup, checkpoints, and agent queries", async () => {
     const backend = new FakeBackend();
     backend.capabilities.supportsHibernate = false;
-    const ctx = new Context();
-    const manager = new SandboxManager(
-      ctx,
-      {
+    const { manager } = managerFor(directory, {
+      backend,
+      config: {
         profiles: {
           standard: {
             backend: "docker",
             workspace: "/tmp/dsh-yawn/repository",
           },
         },
-        stateDir: directory,
-        repository: "https://github.com/example/public.git",
         workspace: "/workspace/repository",
-        idleMs: 60_000,
-        expiresAfterMs: 60_000,
       },
-      { backends: { standard: backend }, gateway: gatewayFor(backend) },
-    );
-    const agent = {
-      id: "session-one",
-      session: { header: {} },
-    } as unknown as Agent;
+    });
+    const agent = fakeAgent();
 
     expect(manager.workspaceForAgent(agent)).toBe("/tmp/dsh-yawn/repository");
     await manager.ensureRunning(agent);
@@ -1303,38 +899,9 @@ describe("sandbox lifecycle", () => {
   it("tells the model its sandbox woke on a new machine, once", async () => {
     const backend = new FakeBackend();
     backend.capabilities.wakeKeepsFilesystem = false;
-    const ctx = new Context();
-    const manager = new SandboxManager(
-      ctx,
-      {
-        profiles: { standard: { backend: "docker" } },
-        stateDir: directory,
-        repository: "https://github.com/example/public.git",
-        idleMs: 60_000,
-        expiresAfterMs: 60_000,
-      },
-      { backends: { standard: backend }, gateway: gatewayFor(backend) },
-    );
-    const agent = {
-      id: "session-one",
-      session: { header: {}, events: [], surface: { nodes: [] } },
-    } as unknown as Agent;
-    const prompt = createUserMessage({
-      content: [{ type: "text", text: "Continue the work." }],
-      source: { kind: "user" },
-    });
-    const preStep = () =>
-      agentEvents(ctx, agent).waterfall(
-        "agent/pre-step",
-        {
-          messages: [prompt],
-          turn: 1,
-          step: 1,
-          signal: new AbortController().signal,
-          modelSelection: { provider: "test", model: "test" },
-        },
-        () => Promise.resolve({ kind: "enter" as const, messages: [prompt] }),
-      );
+    const { manager, ctx } = managerFor(directory, { backend });
+    const agent = sessionAgent();
+    const { prompt, preStep } = preStepFor(ctx, agent);
 
     // The sandbox hibernates, then the next turn's pre-step wakes it.
     await manager.ensureRunning(agent);
@@ -1369,39 +936,9 @@ describe("sandbox lifecycle", () => {
   });
 
   it("tells the model a wake reused the machine when the backend keeps it", async () => {
-    const backend = new FakeBackend();
-    const ctx = new Context();
-    const manager = new SandboxManager(
-      ctx,
-      {
-        profiles: { standard: { backend: "docker" } },
-        stateDir: directory,
-        repository: "https://github.com/example/public.git",
-        idleMs: 60_000,
-        expiresAfterMs: 60_000,
-      },
-      { backends: { standard: backend }, gateway: gatewayFor(backend) },
-    );
-    const agent = {
-      id: "session-one",
-      session: { header: {}, events: [], surface: { nodes: [] } },
-    } as unknown as Agent;
-    const prompt = createUserMessage({
-      content: [{ type: "text", text: "Continue the work." }],
-      source: { kind: "user" },
-    });
-    const preStep = () =>
-      agentEvents(ctx, agent).waterfall(
-        "agent/pre-step",
-        {
-          messages: [prompt],
-          turn: 1,
-          step: 1,
-          signal: new AbortController().signal,
-          modelSelection: { provider: "test", model: "test" },
-        },
-        () => Promise.resolve({ kind: "enter" as const, messages: [prompt] }),
-      );
+    const { manager, ctx } = managerFor(directory);
+    const agent = sessionAgent();
+    const { prompt, preStep } = preStepFor(ctx, agent);
 
     await manager.ensureRunning(agent);
     await manager.hibernate("session-one");
@@ -1430,46 +967,22 @@ describe("sandbox lifecycle", () => {
 });
 
 describe("archive release", () => {
-  let directory: string;
-
-  beforeEach(async () => {
-    directory = await mkdtemp(join(tmpdir(), "dsh-yawn-control-plane-"));
+  let directory = "";
+  useTempDirectory("dsh-yawn-control-plane-", (value) => {
+    directory = value;
   });
 
-  afterEach(async () => {
-    await removeDirectory(directory);
-  });
-
-  function persistedRecord(sessionId: string) {
-    const store = new SessionStore(join(directory, "sessions.json"));
-    return store.initialize().then(() => store.get(sessionId));
-  }
-
-  function managerConfig() {
-    return {
-      profiles: { standard: { backend: "docker" as const } },
-      stateDir: directory,
-      repository: "https://github.com/example/public.git",
-      // Keep the idle policy out of the way: with a short window it could
-      // hibernate before the archive reconcile this suite asserts on.
-      idleMs: 60_000,
-      expiresAfterMs: 60_000,
-    };
-  }
+  const persistedRecord = (sessionId: string) =>
+    stateRecord(directory, sessionId);
 
   it("releases the sandbox and its record when the session is archived", async () => {
-    const backend = new FakeBackend();
     const workspaceRegistry = new FakeWorkspaceRegistry();
-    const ctx = new Context();
-    const manager = new SandboxManager(ctx, managerConfig(), {
-      backends: { standard: backend },
-      gateway: gatewayFor(backend),
-      workspaceRegistry,
+    // Keep the idle policy out of the way: with a short window it could
+    // hibernate before the archive reconcile this suite asserts on.
+    const { manager, backend, ctx } = managerFor(directory, {
+      deps: { workspaceRegistry },
     });
-    const agent = {
-      id: "session-one",
-      session: { header: {} },
-    } as unknown as Agent;
+    const agent = fakeAgent();
 
     await manager.ensureRunning(agent);
     expect(await persistedRecord("session-one")).toBeDefined();
@@ -1514,13 +1027,10 @@ describe("archive release", () => {
       updatedAt: new Date().toISOString(),
     });
 
-    let loadStore: () => void = () => {};
-    const storeLoading = new Promise<void>((resolve) => {
-      loadStore = resolve;
-    });
+    const loadStore = deferred();
     class GatedStore extends SessionStore {
       async initialize(): Promise<void> {
-        await storeLoading;
+        await loadStore.promise;
         return super.initialize();
       }
     }
@@ -1533,10 +1043,10 @@ describe("archive release", () => {
       ctx.get("workspaceRegistry") as unknown as MountedWorkspaceRegistry
     ).fake.archivedSessionIds.push("session-one");
 
-    const manager = new SandboxManager(ctx, managerConfig(), {
-      backends: { standard: backend },
-      store: new GatedStore(join(directory, "sessions.json")),
-      gateway: gatewayFor(backend),
+    const { manager } = managerFor(directory, {
+      backend,
+      ctx,
+      deps: { store: new GatedStore(join(directory, "sessions.json")) },
     });
 
     // Let the boot trigger's dispatch drain: the reconcile is parked on the
@@ -1544,7 +1054,7 @@ describe("archive release", () => {
     await sleep(10);
     expect(backend.destroys).toBe(0);
 
-    loadStore();
+    loadStore.resolve();
     // Settles once the host stores are loaded; the release itself no-ops on
     // the unknown session.
     await manager.release("unknown-session");
@@ -1581,33 +1091,18 @@ class MountedWorkspaceRegistry extends Service {
 }
 
 describe("repository workspaces and instructions", () => {
-  let directory: string;
-
-  beforeEach(async () => {
-    directory = await mkdtemp(join(tmpdir(), "dsh-yawn-control-plane-"));
-  });
-
-  afterEach(async () => {
-    await removeDirectory(directory);
+  let directory = "";
+  useTempDirectory("dsh-yawn-control-plane-", (value) => {
+    directory = value;
   });
 
   it("registers a repository anchor before a Web session is created", async () => {
-    const backend = new FakeBackend();
     const workspaceRegistry = new FakeWorkspaceRegistry();
-    const ctx = new Context();
-    const manager = new SandboxManager(
-      ctx,
-      {
-        profiles: { standard: { backend: "docker" } },
-        stateDir: directory,
-        repository: "https://github.com/example/fallback.git",
-      },
-      {
-        backends: { standard: backend },
-        gateway: gatewayFor(backend),
-        workspaceRegistry,
-      },
-    );
+    const { manager, backend, ctx } = managerFor(directory, {
+      timers: false,
+      config: { repository: "https://github.com/example/fallback.git" },
+      deps: { workspaceRegistry },
+    });
     const anchor = await manager.createRepositoryWorkspace(
       "https://github.com/example/public.git",
     );
@@ -1616,43 +1111,13 @@ describe("repository workspaces and instructions", () => {
       "https://github.com/example/public.git",
       "Run the repository tests.",
     );
-    const agent = {
-      id: "session-one",
-      session: {
-        header: { cwd: anchor },
-        events: [],
-        surface: { nodes: [] },
-      },
-    } as unknown as Agent;
+    const agent = sessionAgent("session-one", { header: { cwd: anchor } });
 
     await manager.ensureRunning(agent);
 
-    const emptyDecision = await agentEvents(ctx, agent).waterfall(
-      "agent/pre-step",
-      {
-        messages: [],
-        turn: 1,
-        step: 1,
-        signal: new AbortController().signal,
-        modelSelection: { provider: "test", model: "test" },
-      },
-      () => Promise.resolve({ kind: "enter", messages: [] }),
-    );
-    const prompt = createUserMessage({
-      content: [{ type: "text", text: "What instructions apply?" }],
-      source: { kind: "user" },
-    });
-    const decision = await agentEvents(ctx, agent).waterfall(
-      "agent/pre-step",
-      {
-        messages: [prompt],
-        turn: 1,
-        step: 1,
-        signal: new AbortController().signal,
-        modelSelection: { provider: "test", model: "test" },
-      },
-      () => Promise.resolve({ kind: "enter", messages: [prompt] }),
-    );
+    const emptyDecision = await runPreStep(ctx, agent, []);
+    const prompt = userMessage("What instructions apply?");
+    const decision = await runPreStep(ctx, agent, [prompt]);
 
     expect(workspaceRegistry.creates).toEqual([
       { path: anchor, title: "example/public" },
@@ -1707,21 +1172,12 @@ describe("repository workspaces and instructions", () => {
   });
 
   it("scopes secrets per workspace and pushes the effective set to the runner", async () => {
-    const backend = new FakeBackend();
     const workspaceRegistry = new FakeWorkspaceRegistry();
-    const manager = new SandboxManager(
-      new Context(),
-      {
-        profiles: { standard: { backend: "docker" } },
-        stateDir: directory,
-        repository: "https://github.com/example/fallback.git",
-      },
-      {
-        backends: { standard: backend },
-        gateway: gatewayFor(backend),
-        workspaceRegistry,
-      },
-    );
+    const { manager, backend } = managerFor(directory, {
+      timers: false,
+      config: { repository: "https://github.com/example/fallback.git" },
+      deps: { workspaceRegistry },
+    });
     const anchor = await manager.createRepositoryWorkspace(
       "https://github.com/example/public.git",
     );
@@ -1765,10 +1221,9 @@ describe("repository workspaces and instructions", () => {
       ),
     ).rejects.toThrow("not registered");
 
-    await manager.ensureRunning({
-      id: "session-one",
-      session: { header: { cwd: anchor } },
-    } as unknown as Agent);
+    await manager.ensureRunning(
+      fakeAgent("session-one", { header: { cwd: anchor } }),
+    );
 
     expect(backend.repositoryUrls).toEqual([
       "https://github.com/example/public",
@@ -1787,10 +1242,7 @@ describe("repository workspaces and instructions", () => {
 
     // The in-process read refreshes the broker first, then applies the
     // repository scope and the host normalization.
-    const cliBroker = new CredentialBroker({
-      path: join(directory, "broker.json"),
-    });
-    await cliBroker.initialize();
+    const cliBroker = await openBroker(join(directory, "broker.json"));
     await cliBroker.setSecret(
       GLOBAL_SECRET_SCOPE,
       "GITHUB_TOKEN",
@@ -1814,21 +1266,12 @@ describe("repository workspaces and instructions", () => {
   });
 
   it("stores a new SSH workspace as HTTPS and serves its host", async () => {
-    const backend = new FakeBackend();
     const workspaceRegistry = new FakeWorkspaceRegistry();
-    const manager = new SandboxManager(
-      new Context(),
-      {
-        profiles: { standard: { backend: "docker" } },
-        stateDir: directory,
-        repository: "https://github.com/example/fallback.git",
-      },
-      {
-        backends: { standard: backend },
-        gateway: gatewayFor(backend),
-        workspaceRegistry,
-      },
-    );
+    const { manager, backend } = managerFor(directory, {
+      timers: false,
+      config: { repository: "https://github.com/example/fallback.git" },
+      deps: { workspaceRegistry },
+    });
 
     const anchor = await manager.createRepositoryWorkspace(
       "git@git.fml128.ch:FML128/repo.git",
@@ -1840,10 +1283,9 @@ describe("repository workspaces and instructions", () => {
       { host: "git.fml128.ch", username: "oauth2", secret: "FORGE_TOKEN" },
     ]);
 
-    await manager.ensureRunning({
-      id: "session-one",
-      session: { header: { cwd: anchor } },
-    } as unknown as Agent);
+    await manager.ensureRunning(
+      fakeAgent("session-one", { header: { cwd: anchor } }),
+    );
 
     expect(backend.repositoryUrls).toEqual([
       "https://git.fml128.ch/FML128/repo",
@@ -1860,21 +1302,12 @@ describe("repository workspaces and instructions", () => {
   });
 
   it("uses a workspace-scoped secret for a converted workspace", async () => {
-    const backend = new FakeBackend();
     const workspaceRegistry = new FakeWorkspaceRegistry();
-    const manager = new SandboxManager(
-      new Context(),
-      {
-        profiles: { standard: { backend: "docker" } },
-        stateDir: directory,
-        repository: "https://github.com/example/fallback.git",
-      },
-      {
-        backends: { standard: backend },
-        gateway: gatewayFor(backend),
-        workspaceRegistry,
-      },
-    );
+    const { manager, backend } = managerFor(directory, {
+      timers: false,
+      config: { repository: "https://github.com/example/fallback.git" },
+      deps: { workspaceRegistry },
+    });
 
     const anchor = await manager.createRepositoryWorkspace(
       "git@git.fml128.ch:FML128/repo.git",
@@ -1886,10 +1319,9 @@ describe("repository workspaces and instructions", () => {
     );
     await manager.setGitHost("git.fml128.ch", "oauth2", "FORGE_TOKEN");
 
-    await manager.ensureRunning({
-      id: "session-one",
-      session: { header: { cwd: anchor } },
-    } as unknown as Agent);
+    await manager.ensureRunning(
+      fakeAgent("session-one", { header: { cwd: anchor } }),
+    );
 
     expect(backend.client.setupRepositoryUrls).toEqual([
       "https://git.fml128.ch/FML128/repo",
@@ -1900,20 +1332,11 @@ describe("repository workspaces and instructions", () => {
   });
 
   it("rejects SSH URLs with a port, HTTP, and git:// workspaces", async () => {
-    const backend = new FakeBackend();
-    const manager = new SandboxManager(
-      new Context(),
-      {
-        profiles: { standard: { backend: "docker" } },
-        stateDir: directory,
-        repository: "https://github.com/example/fallback.git",
-      },
-      {
-        backends: { standard: backend },
-        gateway: gatewayFor(backend),
-        workspaceRegistry: new FakeWorkspaceRegistry(),
-      },
-    );
+    const { manager } = managerFor(directory, {
+      timers: false,
+      config: { repository: "https://github.com/example/fallback.git" },
+      deps: { workspaceRegistry: new FakeWorkspaceRegistry() },
+    });
 
     await expect(
       manager.createRepositoryWorkspace(
@@ -1929,25 +1352,11 @@ describe("repository workspaces and instructions", () => {
   });
 
   it("does not create repository anchors without the Web workspace service", async () => {
-    const manager = new SandboxManager(
-      new Context(),
-      {
-        profiles: { standard: { backend: "docker" } },
-        stateDir: directory,
-        repository: "https://github.com/example/fallback",
-      },
-      (() => {
-        const backend = new FakeBackend();
-        return {
-          backends: { standard: backend },
-          gateway: gatewayFor(backend),
-        };
-      })(),
-    );
-    await manager.ensureRunning({
-      id: "headless-session",
-      session: { header: {} },
-    } as unknown as Agent);
+    const { manager } = managerFor(directory, {
+      timers: false,
+      config: { repository: "https://github.com/example/fallback" },
+    });
+    await manager.ensureRunning(fakeAgent("headless-session"));
 
     await expect(
       manager.createRepositoryWorkspace("https://github.com/example/public"),
@@ -1958,15 +1367,11 @@ describe("repository workspaces and instructions", () => {
   it("prepares backends at boot and keeps the runner token across restarts", async () => {
     const boot = async (backend: FakeBackend) => {
       const ctx = new Context();
-      const manager = new SandboxManager(
+      const { manager } = managerFor(directory, {
+        backend,
         ctx,
-        {
-          profiles: { standard: { backend: "docker" } },
-          stateDir: directory,
-          repository: "https://github.com/example/public.git",
-        },
-        { backends: { standard: backend }, gateway: gatewayFor(backend) },
-      );
+        timers: false,
+      });
       // Any host call waits for boot.
       await manager.getSecrets();
       await ctx.fiber.dispose();
@@ -1984,61 +1389,32 @@ describe("repository workspaces and instructions", () => {
 });
 
 describe("Scratch workspace", () => {
-  let directory: string;
-
-  beforeEach(async () => {
-    directory = await mkdtemp(join(tmpdir(), "dsh-yawn-control-plane-"));
-  });
-
-  afterEach(async () => {
-    await removeDirectory(directory);
+  let directory = "";
+  useTempDirectory("dsh-yawn-control-plane-", (value) => {
+    directory = value;
   });
 
   function boot(backend: FakeBackend, ctx = new Context()) {
     const workspaceRegistry = new FakeWorkspaceRegistry();
-    const manager = new SandboxManager(
+    const { manager } = managerFor(directory, {
+      backend,
       ctx,
-      {
-        profiles: { standard: { backend: "docker" } },
-        stateDir: directory,
+      config: {
         // The fallback a session outside any anchor would use; the Scratch
         // Workspace must not.
         repository: "https://github.com/example/fallback.git",
-        idleMs: 60_000,
-        expiresAfterMs: 60_000,
       },
-      {
-        backends: { standard: backend },
-        gateway: gatewayFor(backend),
-        workspaceRegistry,
-      },
-    );
+      deps: { workspaceRegistry },
+    });
     return { manager, workspaceRegistry };
   }
 
   function sessionIn(cwd: string): Agent {
-    return {
-      id: "session-one",
-      session: { header: { cwd }, events: [], surface: { nodes: [] } },
-    } as unknown as Agent;
+    return sessionAgent("session-one", { header: { cwd } });
   }
 
   function preStep(ctx: Context, agent: Agent) {
-    const prompt = createUserMessage({
-      content: [{ type: "text", text: "Continue the work." }],
-      source: { kind: "user" },
-    });
-    return agentEvents(ctx, agent).waterfall(
-      "agent/pre-step",
-      {
-        messages: [prompt],
-        turn: 1,
-        step: 1,
-        signal: new AbortController().signal,
-        modelSelection: { provider: "test", model: "test" },
-      },
-      () => Promise.resolve({ kind: "enter" as const, messages: [prompt] }),
-    );
+    return runPreStep(ctx, agent, [userMessage("Continue the work.")]);
   }
 
   it("lives in the state directory and is no settings scope", async () => {

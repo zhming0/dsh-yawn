@@ -162,7 +162,7 @@ export class SandboxFileSystem extends FileSystem {
     signal?: AbortSignal,
   ): Promise<FsInfo | undefined> {
     const client = await this.runner(signal);
-    try {
+    return this.fileCall("stat", target.displayPath, signal, async () => {
       const result = await client.stat(
         { path: this.processPath(target), followSymlinks: true },
         signalOptions(signal),
@@ -170,16 +170,8 @@ export class SandboxFileSystem extends FileSystem {
       if (!result.exists) {
         return undefined;
       }
-      return {
-        version: FsVersion(result.version),
-        type: fsType(result.type),
-        ...(result.type === FileType.REGULAR
-          ? { size: safeNumber(result.size) }
-          : {}),
-      };
-    } catch (error) {
-      throw mapFileError(error, "stat", target.displayPath, signal);
-    }
+      return entryInfo(result, fsType(result.type));
+    });
   }
 
   async lstat(
@@ -192,7 +184,7 @@ export class SandboxFileSystem extends FileSystem {
       ...(signal === undefined ? {} : { signal }),
     });
     const client = await this.runner(signal);
-    try {
+    return this.fileCall("lstat", target.displayPath, signal, async () => {
       const result = await client.stat(
         { path: target.displayPath, followSymlinks: false },
         signalOptions(signal),
@@ -200,16 +192,8 @@ export class SandboxFileSystem extends FileSystem {
       if (!result.exists) {
         return undefined;
       }
-      return {
-        version: FsVersion(result.version),
-        type: pathType(result.type),
-        ...(result.type === FileType.REGULAR
-          ? { size: safeNumber(result.size) }
-          : {}),
-      };
-    } catch (error) {
-      throw mapFileError(error, "lstat", target.displayPath, signal);
-    }
+      return entryInfo(result, pathType(result.type));
+    });
   }
 
   async readText(target: FsTarget, signal?: AbortSignal): Promise<string> {
@@ -235,15 +219,13 @@ export class SandboxFileSystem extends FileSystem {
     maxBytes: number,
   ): Promise<Uint8Array> {
     const client = await this.runner(signal);
-    try {
+    return this.fileCall("read", target.displayPath, signal, async () => {
       const result = await client.readFile(
         { path: this.processPath(target), maxBytes: BigInt(maxBytes) },
         signalOptions(signal),
       );
       return result.content;
-    } catch (error) {
-      throw mapFileError(error, "read", target.displayPath, signal);
-    }
+    });
   }
 
   async readByteRange(
@@ -252,7 +234,7 @@ export class SandboxFileSystem extends FileSystem {
     signal?: AbortSignal,
   ): Promise<Uint8Array> {
     const client = await this.runner(signal);
-    try {
+    return this.fileCall("read", target.displayPath, signal, async () => {
       const result = await client.readFileRange(
         {
           path: this.processPath(target),
@@ -262,14 +244,12 @@ export class SandboxFileSystem extends FileSystem {
         signalOptions(signal),
       );
       return result.content;
-    } catch (error) {
-      throw mapFileError(error, "read", target.displayPath, signal);
-    }
+    });
   }
 
   async listDir(target: FsTarget, signal?: AbortSignal): Promise<FsDirEntry[]> {
     const client = await this.runner(signal);
-    try {
+    return this.fileCall("list", target.displayPath, signal, async () => {
       const result = await client.list(
         this.processPath(target),
         signalOptions(signal),
@@ -286,9 +266,7 @@ export class SandboxFileSystem extends FileSystem {
           ? { size: safeNumber(entry.size) }
           : {}),
       }));
-    } catch (error) {
-      throw mapFileError(error, "list", target.displayPath, signal);
-    }
+    });
   }
 
   async writeText(
@@ -308,7 +286,7 @@ export class SandboxFileSystem extends FileSystem {
     mode?: number,
   ): Promise<FsWriteOutcome> {
     const client = await this.runner(signal);
-    try {
+    return this.fileCall("write", target.displayPath, signal, async () => {
       const result = await client.writeFile(
         {
           path: this.processPath(target),
@@ -331,9 +309,7 @@ export class SandboxFileSystem extends FileSystem {
           : null,
         after: normalizeLineEndings(content),
       };
-    } catch (error) {
-      throw mapFileError(error, "write", target.displayPath, signal);
-    }
+    });
   }
 
   async editText(
@@ -346,7 +322,7 @@ export class SandboxFileSystem extends FileSystem {
       throw new FsError("old_string must not be empty", "FS_EDIT_NOT_FOUND");
     }
     const client = await this.runner(signal);
-    try {
+    return this.fileCall("edit", target.displayPath, signal, async () => {
       const result = await client.editFile(
         {
           path: this.processPath(target),
@@ -367,9 +343,7 @@ export class SandboxFileSystem extends FileSystem {
           decodeText(result.after, target.displayPath),
         ),
       };
-    } catch (error) {
-      throw mapFileError(error, "edit", target.displayPath, signal);
-    }
+    });
   }
 
   async patchText(
@@ -417,7 +391,7 @@ export class SandboxFileSystem extends FileSystem {
     signal?: AbortSignal,
   ): Promise<void> {
     const client = await this.runner(signal);
-    try {
+    await this.fileCall("delete", target.displayPath, signal, async () => {
       await client.deleteFile(
         {
           path: this.processPath(target),
@@ -426,9 +400,7 @@ export class SandboxFileSystem extends FileSystem {
         },
         signalOptions(signal),
       );
-    } catch (error) {
-      throw mapFileError(error, "delete", target.displayPath, signal);
-    }
+    });
   }
 
   async moveFile(
@@ -449,19 +421,13 @@ export class SandboxFileSystem extends FileSystem {
     }
     const sourceInfo = await this.runnerStat(source, signal);
     if (sourceInfo === undefined) {
-      throw new FsError(
-        `cannot move "${source.displayPath}": file changed since it was read`,
-        "FS_STALE_VERSION",
-      );
+      throw staleMoveError(source);
     }
     if (
       options.expectedSource !== undefined &&
       sourceInfo.version !== String(options.expectedSource.version)
     ) {
-      throw new FsError(
-        `cannot move "${source.displayPath}": file changed since it was read`,
-        "FS_STALE_VERSION",
-      );
+      throw staleMoveError(source);
     }
     const original = await this.readText(source, signal);
     const sourceBefore = normalizeLineEndings(original);
@@ -543,7 +509,7 @@ export class SandboxFileSystem extends FileSystem {
     signal?: AbortSignal,
   ): Promise<{ version: string; mode: number } | undefined> {
     const client = await this.runner(signal);
-    try {
+    return this.fileCall("stat", target.displayPath, signal, async () => {
       const result = await client.stat(
         { path: this.processPath(target), followSymlinks: true },
         signalOptions(signal),
@@ -551,8 +517,19 @@ export class SandboxFileSystem extends FileSystem {
       return result.exists
         ? { version: result.version, mode: result.mode }
         : undefined;
+    });
+  }
+
+  private async fileCall<T>(
+    operation: string,
+    path: string,
+    signal: AbortSignal | undefined,
+    call: () => Promise<T>,
+  ): Promise<T> {
+    try {
+      return await call();
     } catch (error) {
-      throw mapFileError(error, "stat", target.displayPath, signal);
+      throw mapFileError(error, operation, path, signal);
     }
   }
 
@@ -701,6 +678,26 @@ function fsType(type: FileType): "file" | "directory" | "other" {
     return "directory";
   }
   return "other";
+}
+
+function entryInfo<T extends FsPathInfo["type"]>(
+  result: { version: string; type: FileType; size: bigint },
+  type: T,
+): { version: ReturnType<typeof FsVersion>; type: T; size?: number } {
+  return {
+    version: FsVersion(result.version),
+    type,
+    ...(result.type === FileType.REGULAR
+      ? { size: safeNumber(result.size) }
+      : {}),
+  };
+}
+
+function staleMoveError(source: FsTarget): FsError {
+  return new FsError(
+    `cannot move "${source.displayPath}": file changed since it was read`,
+    "FS_STALE_VERSION",
+  );
 }
 
 function pathType(type: FileType): "file" | "directory" | "symlink" | "other" {

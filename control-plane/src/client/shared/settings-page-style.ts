@@ -3,6 +3,11 @@ import type { CSSProperties } from "react";
 // Every settings page this package contributes takes its sizes and tokens from
 // the stock Agent presets page, so they read as one surface.
 
+const secondary = "var(--dsw-alias-label-secondary)";
+const tertiary = "var(--dsw-alias-label-tertiary)";
+const error = "var(--dsw-alias-state-error-primary)";
+const success = "var(--dsw-alias-state-success-primary)";
+
 export const sectionStyle: CSSProperties = {
   maxWidth: 720,
   display: "flex",
@@ -20,8 +25,17 @@ export const titleStyle: CSSProperties = {
 export const introStyle: CSSProperties = {
   margin: 0,
   fontSize: 13,
-  color: "var(--dsw-alias-label-tertiary)",
+  color: tertiary,
 };
+
+export const loadingStyle: CSSProperties = { margin: 0, color: secondary };
+
+export const secondaryTextStyle: CSSProperties = {
+  color: "var(--dsw-alias-label-secondary)",
+  fontSize: 13,
+};
+
+export const messageStyle: CSSProperties = { ...loadingStyle, lineHeight: 1.5 };
 
 export const groupStyle: CSSProperties = {
   display: "flex",
@@ -35,7 +49,7 @@ export const groupHeadStyle: CSSProperties = {
   fontWeight: 600,
   letterSpacing: "0.06em",
   textTransform: "uppercase",
-  color: "var(--dsw-alias-label-tertiary)",
+  color: tertiary,
 };
 
 export const listStyle: CSSProperties = {
@@ -151,8 +165,21 @@ export const hintStyle: CSSProperties = {
   lineHeight: 1.5,
 };
 
+export const noteStyle: CSSProperties = { ...messageStyle, fontSize: 13 };
+
 export const errorStyle: CSSProperties = {
   margin: 0,
   fontSize: 13,
-  color: "var(--dsw-alias-state-error-primary)",
+  color: error,
 };
+
+export const dialogErrorStyle: CSSProperties = {
+  ...errorStyle,
+  margin: "8px 0 0",
+};
+
+export const pageErrorStyle: CSSProperties = { margin: 0, color: error };
+
+export const pageSuccessStyle: CSSProperties = { margin: 0, color: success };
+
+export const fullWidthInputStyle: CSSProperties = { width: "100%" };

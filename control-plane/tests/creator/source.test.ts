@@ -1,11 +1,10 @@
-import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { mkdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 
 import { Context } from "@deepseek-ai/cordis";
 import type { Agent } from "@deepseek-ai/dsh-agent";
-import type { ToolDefinition, ToolRunContext } from "@deepseek-ai/dsh-tools";
-import { afterEach, describe, expect, it } from "vitest";
+import type { ToolRunContext } from "@deepseek-ai/dsh-tools";
+import { describe, expect, it } from "vitest";
 
 import type { RunnerClient } from "../../src/core/runner-client.js";
 import { FileType } from "../../src/gen/dsh/yawn/v1/runner_pb.js";
@@ -21,21 +20,10 @@ import {
   type PackageSnapshot,
 } from "../../src/creator/store.js";
 import type { SandboxManager } from "../../src/sandbox/manager/sandbox-manager.js";
+import { flush, tempDirectoryFactory, toolsAgent } from "../support/fakes.js";
 
-const temporaryDirectories: string[] = [];
+const temporary = tempDirectoryFactory("dsh-yawn-source-");
 const HASH = "a".repeat(64);
-
-async function temporary(): Promise<string> {
-  const directory = await mkdtemp(join(tmpdir(), "dsh-yawn-source-"));
-  temporaryDirectories.push(directory);
-  return directory;
-}
-
-afterEach(async () => {
-  for (const directory of temporaryDirectories.splice(0)) {
-    await rm(directory, { recursive: true, force: true });
-  }
-});
 
 function snapshot(files: Record<string, string>): PackageSnapshot {
   return {
@@ -168,6 +156,26 @@ async function profileWithLink(home: string, version: string): Promise<string> {
   return profile;
 }
 
+/** A stored plugin and its profile link, plus a run bound to both. */
+async function storedFixture(
+  options: {
+    client?: Parameters<typeof fakeClient>[0];
+    stored?: boolean;
+  } = {},
+) {
+  const home = await temporary();
+  const profileDir =
+    options.stored === false
+      ? join(home, "profiles", "web")
+      : await profileWithLink(home, await storedPlugin(home));
+  const fake = fakeClient(options.client);
+  return {
+    fake,
+    action: (args: Record<string, unknown>) =>
+      run({ home, profileDir, sandbox: fakeSandbox(fake.client) }, args),
+  };
+}
+
 describe("plugin_source host", () => {
   it("declares the tool independent of the execution machine", () => {
     const tools = createPluginSourceTools({
@@ -181,17 +189,9 @@ describe("plugin_source host", () => {
 
 describe("plugin_source list", () => {
   it("reports the stored versions and the profile's installed version", async () => {
-    const home = await temporary();
-    const version = await storedPlugin(home);
-    const profileDir = await profileWithLink(home, version);
-    const client = fakeClient();
+    const { action } = await storedFixture();
 
-    expect(
-      await run(
-        { home, profileDir, sandbox: fakeSandbox(client.client) },
-        { action: "list" },
-      ),
-    ).toEqual({
+    expect(await action({ action: "list" })).toEqual({
       plugins: [
         {
           name: "demo",
@@ -210,32 +210,20 @@ describe("plugin_source list", () => {
   });
 
   it("returns an empty list before the first creator install", async () => {
-    const home = await temporary();
-    const client = fakeClient();
-    expect(
-      await run(
-        {
-          home,
-          profileDir: join(home, "profiles", "web"),
-          sandbox: fakeSandbox(client.client),
-        },
-        { action: "list" },
-      ),
-    ).toEqual({ plugins: [] });
+    const { action } = await storedFixture({ stored: false });
+    expect(await action({ action: "list" })).toEqual({ plugins: [] });
   });
 });
 
 describe("plugin_source checkout", () => {
   it("copies a version and writes its source marker", async () => {
-    const home = await temporary();
-    const version = await storedPlugin(home);
-    const profileDir = await profileWithLink(home, version);
-    const fake = fakeClient();
+    const { fake, action } = await storedFixture();
 
-    const result = await run(
-      { home, profileDir, sandbox: fakeSandbox(fake.client) },
-      { action: "checkout", name: "demo", path: "plugins/demo" },
-    );
+    const result = await action({
+      action: "checkout",
+      name: "demo",
+      path: "plugins/demo",
+    });
 
     expect(result).toEqual({
       name: "demo",
@@ -257,104 +245,70 @@ describe("plugin_source checkout", () => {
   });
 
   it("accepts an existing empty destination directory", async () => {
-    const home = await temporary();
-    const version = await storedPlugin(home);
-    const profileDir = await profileWithLink(home, version);
-    const fake = fakeClient({
-      destinationExists: true,
-      destinationDirectory: true,
-      destinationEntries: 0,
+    const { action } = await storedFixture({
+      client: {
+        destinationExists: true,
+        destinationDirectory: true,
+        destinationEntries: 0,
+      },
     });
     await expect(
-      run(
-        { home, profileDir, sandbox: fakeSandbox(fake.client) },
-        { action: "checkout", name: "demo" },
-      ),
+      action({ action: "checkout", name: "demo" }),
     ).resolves.toMatchObject({ name: "demo" });
   });
 
   it("refuses a non-empty destination directory", async () => {
-    const home = await temporary();
-    const version = await storedPlugin(home);
-    const profileDir = await profileWithLink(home, version);
-    const fake = fakeClient({
-      destinationExists: true,
-      destinationDirectory: true,
-      destinationEntries: 1,
+    const { action } = await storedFixture({
+      client: {
+        destinationExists: true,
+        destinationDirectory: true,
+        destinationEntries: 1,
+      },
     });
-    await expect(
-      run(
-        { home, profileDir, sandbox: fakeSandbox(fake.client) },
-        { action: "checkout", name: "demo" },
-      ),
-    ).rejects.toThrow(/not empty/);
+    await expect(action({ action: "checkout", name: "demo" })).rejects.toThrow(
+      /not empty/,
+    );
   });
 
   it("removes files written before a failed checkout", async () => {
-    const home = await temporary();
-    const version = await storedPlugin(home);
-    const profileDir = await profileWithLink(home, version);
-    const fake = fakeClient({ failWriteAt: 2 });
-    await expect(
-      run(
-        { home, profileDir, sandbox: fakeSandbox(fake.client) },
-        { action: "checkout", name: "demo" },
-      ),
-    ).rejects.toThrow(/write failed/);
+    const { fake, action } = await storedFixture({
+      client: { failWriteAt: 2 },
+    });
+    await expect(action({ action: "checkout", name: "demo" })).rejects.toThrow(
+      /write failed/,
+    );
     expect(fake.deleted).toEqual(["/workspace/plugins/demo/index.js"]);
   });
 
   it("refuses a destination whose parent resolves outside the workspace", async () => {
-    const home = await temporary();
-    const version = await storedPlugin(home);
-    const profileDir = await profileWithLink(home, version);
-    const fake = fakeClient({ canonicalPath: "/outside/demo" });
-    await expect(
-      run(
-        { home, profileDir, sandbox: fakeSandbox(fake.client) },
-        { action: "checkout", name: "demo" },
-      ),
-    ).rejects.toThrow(/resolves outside/);
+    const { action } = await storedFixture({
+      client: { canonicalPath: "/outside/demo" },
+    });
+    await expect(action({ action: "checkout", name: "demo" })).rejects.toThrow(
+      /resolves outside/,
+    );
   });
 
   it("refuses an existing destination", async () => {
-    const home = await temporary();
-    const version = await storedPlugin(home);
-    const profileDir = await profileWithLink(home, version);
-    const fake = fakeClient({ destinationExists: true });
-    await expect(
-      run(
-        { home, profileDir, sandbox: fakeSandbox(fake.client) },
-        { action: "checkout", name: "demo" },
-      ),
-    ).rejects.toThrow(/already exists/);
+    const { action } = await storedFixture({
+      client: { destinationExists: true },
+    });
+    await expect(action({ action: "checkout", name: "demo" })).rejects.toThrow(
+      /already exists/,
+    );
   });
 
   it("refuses a destination outside the workspace", async () => {
-    const home = await temporary();
-    const version = await storedPlugin(home);
-    const profileDir = await profileWithLink(home, version);
-    const fake = fakeClient();
+    const { action } = await storedFixture();
     await expect(
-      run(
-        { home, profileDir, sandbox: fakeSandbox(fake.client) },
-        { action: "checkout", name: "demo", path: "../escape" },
-      ),
+      action({ action: "checkout", name: "demo", path: "../escape" }),
     ).rejects.toThrow(/inside this session's workspace/);
   });
 
   it("reports an unknown stored plugin", async () => {
-    const home = await temporary();
-    const fake = fakeClient();
+    const { action } = await storedFixture({ stored: false });
     await expect(
-      run(
-        {
-          home,
-          profileDir: join(home, "profiles", "web"),
-          sandbox: fakeSandbox(fake.client),
-        },
-        { action: "checkout", name: "missing" },
-      ),
+      action({ action: "checkout", name: "missing" }),
     ).rejects.toThrow(/no stored source/);
   });
 });
@@ -367,48 +321,15 @@ interface Harness {
   selectPreset: (preset: string | undefined) => void;
 }
 
-const flush = (): Promise<void> =>
-  new Promise((resolve) => setImmediate(resolve));
-
 function makeHarness(
   options: { preset?: string; origin?: "subagent" } = {},
 ): Harness {
   const ctx = new Context();
   let preset: string | undefined = options.preset ?? "cordis";
-  const registered: string[] = [];
-  const agent = {
+  const { agent, registered } = toolsAgent({
     id: "session-1",
-    session: { header: { origin: options.origin } },
-    ctx: {
-      inject: (_services: string[], callback: (scope: unknown) => void) => {
-        const effects: Array<() => void> = [];
-        const scopedTools = {
-          register: (definition: ToolDefinition) => {
-            registered.push(definition.name);
-            return () => {
-              const index = registered.indexOf(definition.name);
-              if (index >= 0) {
-                registered.splice(index, 1);
-              }
-            };
-          },
-        };
-        callback({
-          tools: scopedTools,
-          effect: (factory: () => () => void) => {
-            effects.push(factory());
-          },
-        });
-        return {
-          dispose: () => {
-            for (const dispose of effects.splice(0)) {
-              dispose();
-            }
-          },
-        };
-      },
-    },
-  } as unknown as Agent;
+    header: { origin: options.origin },
+  });
   const agents: Agent[] = [];
   ctx.provide("agents", { list: () => agents });
   ctx.provide("sandboxManager", {

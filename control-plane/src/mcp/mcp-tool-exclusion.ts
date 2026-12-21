@@ -52,6 +52,8 @@ import type {
 import type {} from "@deepseek-ai/dsh-tools";
 import z from "@deepseek-ai/schemastery";
 
+import { errorMessage } from "../core/errors.js";
+import type { AgentPresetsLike } from "../core/types.js";
 import { isToolOfServer } from "./mcp-store.js";
 
 /** Presets excluded unless the row config names another list. */
@@ -228,16 +230,6 @@ interface SessionMcpLike {
   hiddenMcpServers(agent: Agent): SessionHiddenServers;
 }
 
-/**
- * The live-preset read face of the agent-preset registry. Only the Web
- * surface mounts the registry; a profile without it composes no presets, so
- * every agent runs the host composition and nothing is excluded.
- */
-interface AgentPresetsLike {
-  /** Read the preset a live agent runs, or undefined when it runs none. */
-  composedPreset(ctx: Context): string | undefined;
-}
-
 /** The part of a Cordis fiber this module owns. */
 interface FiberLike {
   dispose(): unknown;
@@ -265,10 +257,6 @@ function sameNames(
     left.length === right.length &&
     left.every((name, index) => name === right[index])
   );
-}
-
-function describe(error: unknown): string {
-  return error instanceof Error ? error.message : String(error);
 }
 
 /** Hides MCP tools from the matching agents and tracks them until disposal. */
@@ -372,9 +360,7 @@ export class McpToolExclusion {
             try {
               next = scope.tools.restrict({ deny: [...names] });
             } catch (error) {
-              this.options.warn(
-                `mcp-tool-exclusion: could not hide MCP tools from agent ${agent.id}: ${describe(error)}`,
-              );
+              this.warnAgent("hide MCP tools from", agent, error);
               return;
             }
           }
@@ -387,9 +373,7 @@ export class McpToolExclusion {
       });
     } catch (error) {
       this.agents.delete(agent);
-      this.options.warn(
-        `mcp-tool-exclusion: could not watch agent ${agent.id}: ${describe(error)}`,
-      );
+      this.warnAgent("watch", agent, error);
       return;
     }
   }
@@ -403,15 +387,11 @@ export class McpToolExclusion {
     this.agents.delete(agent);
     policy.disposed = true;
     try {
-      void Promise.resolve(policy.fiber.dispose()).catch((error: unknown) => {
-        this.options.warn(
-          `mcp-tool-exclusion: could not release agent ${agent.id}: ${describe(error)}`,
-        );
-      });
-    } catch (error) {
-      this.options.warn(
-        `mcp-tool-exclusion: could not release agent ${agent.id}: ${describe(error)}`,
+      void Promise.resolve(policy.fiber.dispose()).catch((error: unknown) =>
+        this.warnAgent("release", agent, error),
       );
+    } catch (error) {
+      this.warnAgent("release", agent, error);
     }
   }
 
@@ -458,6 +438,12 @@ export class McpToolExclusion {
     for (const agent of [...this.agents.keys()]) {
       this.remove(agent);
     }
+  }
+
+  private warnAgent(action: string, agent: Agent, error: unknown): void {
+    this.options.warn(
+      `mcp-tool-exclusion: could not ${action} agent ${agent.id}: ${errorMessage(error)}`,
+    );
   }
 }
 
@@ -514,10 +500,7 @@ export function apply(ctx: Context, config: Config): void {
       "system-prompt/assemble",
       async (_assembly, context, next): Promise<PromptPresentation> => {
         const assembly = await next();
-        const hidden =
-          context.agent === undefined
-            ? undefined
-            : exclusion.hiddenServers(context.agent);
+        const hidden = context.agent && exclusion.hiddenServers(context.agent);
         if (hidden === undefined || hidden === "all") {
           return assembly;
         }

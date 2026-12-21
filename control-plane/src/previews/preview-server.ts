@@ -7,6 +7,7 @@ import {
 
 import { parsePreviewHost } from "./preview.js";
 import { PreviewRelay, type PreviewGateway } from "./preview-relay.js";
+import { listenOn, listeningPort } from "../core/net.js";
 
 /**
  * Answers 200 so an HTTP load balancer can health-check the port. Only a host
@@ -49,10 +50,8 @@ export class PreviewServer {
   constructor(private readonly options: PreviewServerOptions) {
     this.relay = new PreviewRelay({
       gateway: options.gateway,
-      ...(options.log === undefined ? {} : { log: options.log }),
-      ...(options.onPreviewHit === undefined
-        ? {}
-        : { onPreviewHit: options.onPreviewHit }),
+      log: options.log,
+      onPreviewHit: options.onPreviewHit,
     });
     this.server = createServer((request, response) => {
       void this.handleRequest(request, response);
@@ -78,22 +77,12 @@ export class PreviewServer {
   }
 
   listen(): Promise<void> {
-    return new Promise((resolve, reject) => {
-      this.server.once("error", reject);
-      this.server.listen(this.options.port, this.options.bind, () => {
-        this.server.off("error", reject);
-        resolve();
-      });
-    });
+    return listenOn(this.server, this.options.port, this.options.bind);
   }
 
   /** The bound port; useful when constructed with port 0 in tests. */
   port(): number {
-    const address = this.server.address();
-    if (address === null || typeof address === "string") {
-      throw new Error("preview server is not listening");
-    }
-    return address.port;
+    return listeningPort(this.server, "preview server");
   }
 
   async close(): Promise<void> {

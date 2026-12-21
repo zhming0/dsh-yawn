@@ -37,14 +37,7 @@ func TestHttpProxyRoundTrip(t *testing.T) {
 	defer origin.Close()
 	port := portOf(t, origin)
 
-	s := New("box")
-	mux := http.NewServeMux()
-	mux.Handle(yawnv1connect.NewRunnerServiceHandler(s))
-	server := httptest.NewUnstartedServer(mux)
-	server.EnableHTTP2 = true
-	server.StartTLS()
-	defer server.Close()
-	client := yawnv1connect.NewRunnerServiceClient(server.Client(), server.URL)
+	client := newRunnerClient(t)
 
 	proxy := func(head *v1.HttpProxyRequestHead, body ...[]byte) (int, http.Header, string) {
 		stream := client.HttpProxy(context.Background())
@@ -133,14 +126,7 @@ func TestHttpProxyPassesRedirectsThrough(t *testing.T) {
 	}))
 	defer origin.Close()
 
-	s := New("box")
-	mux := http.NewServeMux()
-	mux.Handle(yawnv1connect.NewRunnerServiceHandler(s))
-	server := httptest.NewUnstartedServer(mux)
-	server.EnableHTTP2 = true
-	server.StartTLS()
-	defer server.Close()
-	client := yawnv1connect.NewRunnerServiceClient(server.Client(), server.URL)
+	client := newRunnerClient(t)
 
 	stream := client.HttpProxy(context.Background())
 	if err := stream.Send(&v1.HttpProxyRequest{Part: &v1.HttpProxyRequest_Head{Head: &v1.HttpProxyRequestHead{
@@ -174,20 +160,43 @@ func TestHttpProxyPassesRedirectsThrough(t *testing.T) {
 }
 
 func TestHttpProxyNothingListening(t *testing.T) {
-	s := New("box")
-	mux := http.NewServeMux()
-	mux.Handle(yawnv1connect.NewRunnerServiceHandler(s))
-	server := httptest.NewUnstartedServer(mux)
-	server.EnableHTTP2 = true
-	server.StartTLS()
-	defer server.Close()
-	client := yawnv1connect.NewRunnerServiceClient(server.Client(), server.URL)
-
 	// Port 1 has no listener on the loopback in test environments.
-	stream := client.HttpProxy(context.Background())
-	if err := stream.Send(&v1.HttpProxyRequest{Part: &v1.HttpProxyRequest_Head{Head: &v1.HttpProxyRequestHead{
+	streamError := proxyError(t, newRunnerClient(t), &v1.HttpProxyRequestHead{
 		Method: http.MethodGet, Target: "/", Port: 1,
-	}}}); err != nil {
+	})
+	if connect.CodeOf(streamError) != connect.CodeUnavailable {
+		t.Fatalf("code = %v (%v)", connect.CodeOf(streamError), streamError)
+	}
+}
+
+func TestHttpProxyValidatesTheHead(t *testing.T) {
+	client := newRunnerClient(t)
+
+	cases := []struct {
+		name string
+		head *v1.HttpProxyRequestHead
+		code connect.Code
+	}{
+		{"zero port", &v1.HttpProxyRequestHead{Method: http.MethodGet, Target: "/"}, connect.CodeInvalidArgument},
+		{"port over 65535", &v1.HttpProxyRequestHead{Method: http.MethodGet, Target: "/", Port: 65536}, connect.CodeInvalidArgument},
+		{"target without slash", &v1.HttpProxyRequestHead{Method: http.MethodGet, Target: "http://elsewhere/", Port: 80}, connect.CodeInvalidArgument},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			streamError := proxyError(t, client, c.head)
+			if connect.CodeOf(streamError) != c.code {
+				t.Fatalf("code = %v (%v)", connect.CodeOf(streamError), streamError)
+			}
+		})
+	}
+}
+
+// proxyError sends one head on its own stream and returns the stream error, if
+// any, after the server ends it.
+func proxyError(t *testing.T, client yawnv1connect.RunnerServiceClient, head *v1.HttpProxyRequestHead) error {
+	t.Helper()
+	stream := client.HttpProxy(context.Background())
+	if err := stream.Send(&v1.HttpProxyRequest{Part: &v1.HttpProxyRequest_Head{Head: head}}); err != nil {
 		t.Fatal(err)
 	}
 	if err := stream.CloseRequest(); err != nil {
@@ -203,54 +212,7 @@ func TestHttpProxyNothingListening(t *testing.T) {
 			break
 		}
 	}
-	if connect.CodeOf(streamError) != connect.CodeUnavailable {
-		t.Fatalf("code = %v (%v)", connect.CodeOf(streamError), streamError)
-	}
-}
-
-func TestHttpProxyValidatesTheHead(t *testing.T) {
-	s := New("box")
-	mux := http.NewServeMux()
-	mux.Handle(yawnv1connect.NewRunnerServiceHandler(s))
-	server := httptest.NewUnstartedServer(mux)
-	server.EnableHTTP2 = true
-	server.StartTLS()
-	defer server.Close()
-	client := yawnv1connect.NewRunnerServiceClient(server.Client(), server.URL)
-
-	cases := []struct {
-		name string
-		head *v1.HttpProxyRequestHead
-		code connect.Code
-	}{
-		{"zero port", &v1.HttpProxyRequestHead{Method: http.MethodGet, Target: "/"}, connect.CodeInvalidArgument},
-		{"port over 65535", &v1.HttpProxyRequestHead{Method: http.MethodGet, Target: "/", Port: 65536}, connect.CodeInvalidArgument},
-		{"target without slash", &v1.HttpProxyRequestHead{Method: http.MethodGet, Target: "http://elsewhere/", Port: 80}, connect.CodeInvalidArgument},
-	}
-	for _, c := range cases {
-		t.Run(c.name, func(t *testing.T) {
-			stream := client.HttpProxy(context.Background())
-			if err := stream.Send(&v1.HttpProxyRequest{Part: &v1.HttpProxyRequest_Head{Head: c.head}}); err != nil {
-				t.Fatal(err)
-			}
-			if err := stream.CloseRequest(); err != nil {
-				t.Fatal(err)
-			}
-			var streamError error
-			for {
-				_, err := stream.Receive()
-				if err != nil {
-					if !errors.Is(err, io.EOF) {
-						streamError = err
-					}
-					break
-				}
-			}
-			if connect.CodeOf(streamError) != c.code {
-				t.Fatalf("code = %v (%v)", connect.CodeOf(streamError), streamError)
-			}
-		})
-	}
+	return streamError
 }
 
 func headerValue(headers []*v1.HttpProxyHeader, name string) string {

@@ -26,8 +26,10 @@ import {
 } from "../../src/mcp/mcp-oauth.js";
 import { McpPool } from "../../src/mcp/mcp-pool.js";
 import { McpServerStore } from "../../src/mcp/mcp-store.js";
+import { mcpServer, upsertMcpServer } from "../support/mcp.js";
 
 const ORIGIN = "http://dsh.localhost:8080";
+const CIMD_ONLY = { cimd: true, registration: false };
 
 /**
  * One local server playing both parts the MCP authorization spec describes:
@@ -385,12 +387,9 @@ describe("MCP OAuth sign-in", () => {
     });
     protectedServer = await startProtectedServer();
     extraServers = [];
-    await store.upsert({
-      serverName: "notion",
+    await upsertMcpServer(store, "notion", {
       url: protectedServer.url,
       auth: "oauth",
-      enabled: true,
-      offByDefault: false,
     });
   });
 
@@ -402,6 +401,28 @@ describe("MCP OAuth sign-in", () => {
     }
     await rm(directory, { recursive: true, force: true });
   });
+
+  async function completeSignIn(authorizationUrl: string): Promise<URL> {
+    const callback = await approve(authorizationUrl);
+    await oauth.finish(callback.searchParams);
+    return callback;
+  }
+
+  async function signIn(serverName = "notion", origin = ORIGIN): Promise<URL> {
+    return completeSignIn(await oauth.start(serverName, origin));
+  }
+
+  async function addOAuthServer(
+    options: Parameters<typeof startProtectedServer>[0] = {},
+  ) {
+    const server = await startProtectedServer(options);
+    extraServers.push(server);
+    await upsertMcpServer(store, "linear", {
+      url: server.url,
+      auth: "oauth",
+    });
+    return server;
+  }
 
   it("waits for a sign-in, then mounts with the access token", async () => {
     await pool.sync();
@@ -440,10 +461,8 @@ describe("MCP OAuth sign-in", () => {
   }, 30_000);
 
   it("reuses the client registration when signing in again", async () => {
-    const first = await approve(await oauth.start("notion", ORIGIN));
-    await oauth.finish(first.searchParams);
-    const second = await approve(await oauth.start("notion", ORIGIN));
-    await oauth.finish(second.searchParams);
+    await signIn();
+    await signIn();
     expect(protectedServer.registrations()).toBe(1);
 
     // Another address is another redirect URI, so it registers again.
@@ -453,18 +472,7 @@ describe("MCP OAuth sign-in", () => {
 
   it("uses Client ID Metadata Documents when the server advertises them", async () => {
     // No registration endpoint: only CIMD can complete this sign-in.
-    const cimdServer = await startProtectedServer({
-      cimd: true,
-      registration: false,
-    });
-    extraServers.push(cimdServer);
-    await store.upsert({
-      serverName: "linear",
-      url: cimdServer.url,
-      auth: "oauth",
-      enabled: true,
-      offByDefault: false,
-    });
+    const cimdServer = await addOAuthServer(CIMD_ONLY);
     const origin = "https://dsh.example";
     const clientId = `${origin}${MCP_OAUTH_CLIENT_METADATA_PATH}`;
     const authorizationUrl = new URL(await oauth.start("linear", origin));
@@ -507,49 +515,25 @@ describe("MCP OAuth sign-in", () => {
   }, 30_000);
 
   it("reuses a dynamic registration when CIMD arrives later", async () => {
-    const server = await startProtectedServer();
-    extraServers.push(server);
-    await store.upsert({
-      serverName: "linear",
-      url: server.url,
-      auth: "oauth",
-      enabled: true,
-      offByDefault: false,
-    });
+    const server = await addOAuthServer();
     const origin = "https://dsh.example";
     const first = new URL(await oauth.start("linear", origin));
     expect(first.searchParams.get("client_id")).toBe("client-1");
-    const callback = await approve(first.href);
-    await oauth.finish(callback.searchParams);
+    await completeSignIn(first.href);
 
     // The saved registration wins over the newly advertised CIMD.
     server.setCimd(true);
     const again = new URL(await oauth.start("linear", origin));
     expect(again.searchParams.get("client_id")).toBe("client-1");
-    const secondCallback = await approve(again.href);
-    await oauth.finish(secondCallback.searchParams);
+    await completeSignIn(again.href);
     expect(server.clientIds()).toEqual(["client-1", "client-1"]);
     expect(server.tokenClientIds()).toEqual(["client-1", "client-1"]);
     expect(server.registrations()).toBe(1);
   }, 30_000);
 
   it("renews a CIMD sign-in without registering", async () => {
-    const cimdServer = await startProtectedServer({
-      cimd: true,
-      registration: false,
-    });
-    extraServers.push(cimdServer);
-    await store.upsert({
-      serverName: "linear",
-      url: cimdServer.url,
-      auth: "oauth",
-      enabled: true,
-      offByDefault: false,
-    });
-    const callback = await approve(
-      await oauth.start("linear", "https://dsh.example"),
-    );
-    await oauth.finish(callback.searchParams);
+    const cimdServer = await addOAuthServer(CIMD_ONLY);
+    await signIn("linear", "https://dsh.example");
     const client = store.oauthFor("linear")?.client;
 
     skewMs = 3600_000 - 5 * 60_000;
@@ -563,15 +547,7 @@ describe("MCP OAuth sign-in", () => {
   }, 30_000);
 
   it("keeps dynamic registration on a plain-HTTP origin", async () => {
-    const cimdServer = await startProtectedServer({ cimd: true });
-    extraServers.push(cimdServer);
-    await store.upsert({
-      serverName: "linear",
-      url: cimdServer.url,
-      auth: "oauth",
-      enabled: true,
-      offByDefault: false,
-    });
+    const cimdServer = await addOAuthServer({ cimd: true });
     const authorizationUrl = new URL(await oauth.start("linear", ORIGIN));
     expect(authorizationUrl.searchParams.get("client_id")).toBe("client-1");
     expect(cimdServer.registrations()).toBe(1);
@@ -620,8 +596,7 @@ describe("MCP OAuth sign-in", () => {
   });
 
   it("renews an access token close to expiry and remounts with it", async () => {
-    const callback = await approve(await oauth.start("notion", ORIGIN));
-    await oauth.finish(callback.searchParams);
+    await signIn();
     await waitFor(() =>
       pool.views()[0]?.status === "connected" ? true : undefined,
     );
@@ -653,8 +628,7 @@ describe("MCP OAuth sign-in", () => {
   }, 30_000);
 
   it("stops renewing once the refresh token is refused", async () => {
-    const callback = await approve(await oauth.start("notion", ORIGIN));
-    await oauth.finish(callback.searchParams);
+    await signIn();
     protectedServer.refuseRefresh("invalid_grant");
     skewMs = 3600_000 - 5 * 60_000;
 
@@ -675,8 +649,7 @@ describe("MCP OAuth sign-in", () => {
   }, 30_000);
 
   it("drops the sign-in when the client is refused, without registering", async () => {
-    const callback = await approve(await oauth.start("notion", ORIGIN));
-    await oauth.finish(callback.searchParams);
+    await signIn();
     protectedServer.refuseRefresh("invalid_client");
     skewMs = 3600_000 - 5 * 60_000;
 
@@ -691,8 +664,7 @@ describe("MCP OAuth sign-in", () => {
   }, 30_000);
 
   it("retries a failed renewal later, not on every tick", async () => {
-    const callback = await approve(await oauth.start("notion", ORIGIN));
-    await oauth.finish(callback.searchParams);
+    await signIn();
     protectedServer.refuseRefresh("server_error");
     skewMs = 3600_000 - 5 * 60_000;
 
@@ -721,13 +693,7 @@ describe("MCP OAuth sign-in", () => {
   });
 
   it("refuses a server that does not use OAuth", async () => {
-    await store.upsert({
-      serverName: "plain",
-      url: protectedServer.url,
-      auth: "none",
-      enabled: true,
-      offByDefault: false,
-    });
+    await store.upsert(mcpServer("plain", { url: protectedServer.url }));
     await expect(oauth.start("plain", ORIGIN)).rejects.toThrow(
       "does not use OAuth",
     );

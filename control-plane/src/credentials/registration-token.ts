@@ -2,6 +2,8 @@ import { randomBytes } from "node:crypto";
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 
+import { isNotFound } from "../core/errors.js";
+
 /**
  * The token runners present when they dial the tunnel. The control plane
  * generates it on first boot and keeps it in stateDir, so sandboxes started
@@ -16,7 +18,7 @@ export function loadRegistrationToken(stateDir: string): string {
       return existing;
     }
   } catch (error) {
-    if ((error as NodeJS.ErrnoException).code !== "ENOENT") {
+    if (!isNotFound(error)) {
       throw error;
     }
   }

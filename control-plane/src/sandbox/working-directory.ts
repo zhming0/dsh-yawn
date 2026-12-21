@@ -36,11 +36,12 @@
  * @module @zhming0/dsh-yawn/working-directory
  */
 
-import { symbols, type Context } from "@deepseek-ai/cordis";
+import type { Context } from "@deepseek-ai/cordis";
 import type { Agent } from "@deepseek-ai/dsh-agent";
 import type { Session } from "@deepseek-ai/dsh-session";
 import type { WorkingDirectoryService } from "@deepseek-ai/dsh-working-directory";
 
+import { originalService, replaceProperty } from "../core/property.js";
 import { pathInSandbox } from "./sandbox-path.js";
 
 type Initiators = Pick<Context["agents"], "currentInitiator" | "withInitiator">;
@@ -107,16 +108,12 @@ export function useSandboxFrame(
     },
   };
 
-  for (const [method, value] of Object.entries(wrappers)) {
-    Object.defineProperty(directories, method, {
-      configurable: true,
-      writable: true,
-      value,
-    });
-  }
+  const undo = Object.entries(wrappers).map(([method, value]) =>
+    replaceProperty(directories, method, value),
+  );
   return () => {
-    for (const method of Object.keys(wrappers)) {
-      Reflect.deleteProperty(directories, method);
+    for (const restore of undo) {
+      restore();
     }
   };
 }
@@ -131,10 +128,7 @@ export function apply(ctx: Context): void {
   ctx.inject(["workingDirectory", "agents", "sandboxManager"], (scope) => {
     // `scope.workingDirectory` is a cordis proxy that rebinds `this.ctx` per
     // caller; define the wrappers on the instance behind it.
-    const directories =
-      (Reflect.get(scope.workingDirectory, symbols.original) as
-        | WorkingDirectoryService
-        | undefined) ?? scope.workingDirectory;
+    const directories = originalService(scope.workingDirectory);
     scope.effect(() =>
       useSandboxFrame(
         directories,

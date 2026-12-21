@@ -1,11 +1,6 @@
 import { useEffect, useState, type CSSProperties, type FormEvent } from "react";
 
-import {
-  Button,
-  Input,
-  Modal,
-  Tag,
-} from "@deepseek-ai/dsh-client-ui-primitives";
+import { Input, Tag } from "@deepseek-ai/dsh-client-ui-primitives";
 import type { SettingsSectionOwnerProps } from "@deepseek-ai/dsh-client-ui-settings/client";
 
 import { gitHostsForSecret } from "../../credentials/git-hosts.js";
@@ -17,10 +12,11 @@ import {
   addButtonStyle,
   cardStyle,
   codeStyle,
-  dialogFormStyle,
-  errorStyle,
+  dialogErrorStyle,
   fieldLabelStyle,
   firstFieldLabelStyle,
+  firstRowStyle,
+  fullWidthInputStyle,
   groupHeadStyle,
   groupStyle,
   hintStyle,
@@ -30,9 +26,16 @@ import {
   monoStyle,
   mutedStyle,
   rowStyle,
-  sectionStyle,
-  titleStyle,
 } from "../shared/settings-page-style.js";
+import {
+  ConfirmActions,
+  ErrorLine,
+  FormModal,
+  LoadingLine,
+  SettingsSection,
+  SmallButton,
+} from "../shared/settings-ui.js";
+import { useSettingsResource } from "../shared/use-settings-resource.js";
 
 interface SecretsActions {
   getSecrets: () => Promise<SecretSettingsView>;
@@ -48,10 +51,6 @@ interface SecretsActions {
     name: string,
   ) => Promise<SecretSettingsView>;
 }
-
-interface SecretsSettingsProps
-  extends SettingsSectionOwnerProps,
-    SecretsActions {}
 
 /** One secret, addressed by its scope: GLOBAL_SCOPE or a repository URL. */
 interface SecretRef {
@@ -74,45 +73,29 @@ export function SecretsSettings({
   setWorkspaceSecret,
   deleteGlobalSecret,
   deleteWorkspaceSecret,
-}: SecretsSettingsProps) {
-  const [settings, setSettings] = useState<SecretSettingsView>();
+}: SettingsSectionOwnerProps & SecretsActions) {
+  const { settings, pending, error, run, act } =
+    useSettingsResource(getSecrets);
   const [dialog, setDialog] = useState<Dialog>();
   const [confirming, setConfirming] = useState<SecretRef>();
-  const [pending, setPending] = useState(false);
-  const [error, setError] = useState<string>();
 
-  useEffect(() => {
-    getSecrets().then(setSettings, (reason) => setError(describeError(reason)));
-  }, [getSecrets]);
-
-  /** Run one write; the caller decides where a failure shows. */
-  const run = async (action: () => Promise<SecretSettingsView>) => {
-    setPending(true);
-    try {
-      setSettings(await action());
-    } finally {
-      setPending(false);
-    }
-  };
-
-  const save = (scope: string, name: string, value: string) =>
-    run(() =>
+  const save = async (scope: string, name: string, value: string) => {
+    await run(() =>
       scope === GLOBAL_SCOPE
         ? setGlobalSecret(name, value)
         : setWorkspaceSecret(scope, name, value),
     );
+  };
 
   const remove = async ({ scope, name }: SecretRef) => {
-    setError(undefined);
-    try {
-      await run(() =>
+    if (
+      await act(() =>
         scope === GLOBAL_SCOPE
           ? deleteGlobalSecret(name)
           : deleteWorkspaceSecret(scope, name),
-      );
+      )
+    ) {
       setConfirming(undefined);
-    } catch (reason) {
-      setError(describeError(reason));
     }
   };
 
@@ -127,33 +110,61 @@ export function SecretsSettings({
   // its first row, so that one goes without.
   const rows = (scope: string, names: string[], divideFirst: boolean) =>
     names.map((name, index) => (
-      <SecretRow
+      <li
         key={name}
-        name={name}
-        divider={divideFirst || index > 0}
-        gitHosts={gitHostsForName(name)}
-        overridesGlobal={scope !== GLOBAL_SCOPE && globalNames.includes(name)}
-        confirming={confirming?.scope === scope && confirming.name === name}
-        disabled={pending}
-        onReplace={() => {
-          setConfirming(undefined);
-          setDialog({ kind: "replace", scope, name });
-        }}
-        onDelete={() => setConfirming({ scope, name })}
-        onCancelDelete={() => setConfirming(undefined)}
-        onConfirmDelete={() => void remove({ scope, name })}
-      />
+        style={divideFirst || index > 0 ? rowStyle : firstRowStyle}
+      >
+        <span style={identityStyle}>
+          <code style={codeStyle}>{name}</code>
+          {gitHostsForName(name).map((host) => (
+            <Tag key={host} tone="outline">
+              Git: {host}
+            </Tag>
+          ))}
+          {scope !== GLOBAL_SCOPE && globalNames.includes(name) ? (
+            <Tag tone="outline">overrides global</Tag>
+          ) : null}
+        </span>
+        <span style={actionsStyle}>
+          {confirming?.scope === scope && confirming.name === name ? (
+            <ConfirmActions
+              prompt="Delete?"
+              promptStyle={{ ...mutedStyle, marginRight: 4 }}
+              confirmAriaLabel={`Confirm delete ${name}`}
+              disabled={pending}
+              onCancel={() => setConfirming(undefined)}
+              onConfirm={() => void remove({ scope, name })}
+            />
+          ) : (
+            <>
+              <SmallButton
+                label="Replace"
+                disabled={pending}
+                onClick={() => {
+                  setConfirming(undefined);
+                  setDialog({ kind: "replace", scope, name });
+                }}
+                ariaLabel={`Replace ${name}`}
+              />
+              <SmallButton
+                label="Delete"
+                disabled={pending}
+                onClick={() => setConfirming({ scope, name })}
+                ariaLabel={`Delete ${name}`}
+              />
+            </>
+          )}
+        </span>
+      </li>
     ));
 
   return (
-    <section style={sectionStyle}>
-      <h2 style={titleStyle}>Secrets</h2>
-      <p style={introStyle}>
-        Environment variables for sandbox commands. Values are write-only.
-      </p>
-
+    <SettingsSection
+      title="Secrets"
+      intro="Environment variables for sandbox commands. Values are write-only."
+    >
       {settings === undefined && error === undefined ? (
-        <p style={introStyle}>Loading…</p>
+        <LoadingLine style={introStyle} />
       ) : null}
 
       {settings !== undefined ? (
@@ -162,7 +173,7 @@ export function SecretsSettings({
             <h3 style={groupHeadStyle}>Global</h3>
             <ul style={{ ...cardStyle, ...listStyle }}>
               {globalNames.length === 0 ? (
-                <li style={{ ...rowStyle, ...mutedStyle, borderTop: "none" }}>
+                <li style={{ ...firstRowStyle, ...mutedStyle }}>
                   No global secrets yet.
                 </li>
               ) : (
@@ -214,99 +225,8 @@ export function SecretsSettings({
         </>
       ) : null}
 
-      {error !== undefined ? (
-        <p role="alert" style={errorStyle}>
-          {error}
-        </p>
-      ) : null}
-    </section>
-  );
-}
-
-interface SecretRowProps {
-  name: string;
-  divider: boolean;
-  gitHosts: string[];
-  overridesGlobal: boolean;
-  confirming: boolean;
-  disabled: boolean;
-  onReplace: () => void;
-  onDelete: () => void;
-  onCancelDelete: () => void;
-  onConfirmDelete: () => void;
-}
-
-/** One secret name with its actions; Delete asks once before it removes. */
-function SecretRow({
-  name,
-  divider,
-  gitHosts,
-  overridesGlobal,
-  confirming,
-  disabled,
-  onReplace,
-  onDelete,
-  onCancelDelete,
-  onConfirmDelete,
-}: SecretRowProps) {
-  return (
-    <li style={divider ? rowStyle : { ...rowStyle, borderTop: "none" }}>
-      <span style={identityStyle}>
-        <code style={codeStyle}>{name}</code>
-        {gitHosts.map((host) => (
-          <Tag key={host} tone="outline">
-            Git: {host}
-          </Tag>
-        ))}
-        {overridesGlobal ? <Tag tone="outline">overrides global</Tag> : null}
-      </span>
-      <span style={actionsStyle}>
-        {confirming ? (
-          <>
-            <span style={{ ...mutedStyle, marginRight: 4 }}>Delete?</span>
-            <Button
-              type="button"
-              size="sm"
-              disabled={disabled}
-              onClick={onCancelDelete}
-            >
-              Cancel
-            </Button>
-            <Button
-              type="button"
-              size="sm"
-              variant="primary"
-              disabled={disabled}
-              onClick={onConfirmDelete}
-              aria-label={`Confirm delete ${name}`}
-            >
-              Delete
-            </Button>
-          </>
-        ) : (
-          <>
-            <Button
-              type="button"
-              size="sm"
-              disabled={disabled}
-              onClick={onReplace}
-              aria-label={`Replace ${name}`}
-            >
-              Replace
-            </Button>
-            <Button
-              type="button"
-              size="sm"
-              disabled={disabled}
-              onClick={onDelete}
-              aria-label={`Delete ${name}`}
-            >
-              Delete
-            </Button>
-          </>
-        )}
-      </span>
-    </li>
+      {error !== undefined ? <ErrorLine message={error} /> : null}
+    </SettingsSection>
   );
 }
 
@@ -343,24 +263,21 @@ function SecretDialog({
 
   const replacing = dialog?.kind === "replace";
   const trimmed = name.trim();
-  const namesIn = (target: string) =>
-    target === GLOBAL_SCOPE
-      ? settings.global
-      : (settings.workspaces.find(
-          (workspace) => workspace.repositoryUrl === target,
-        )?.names ?? []);
-  const scopeTitle =
-    settings.workspaces.find((workspace) => workspace.repositoryUrl === scope)
-      ?.title ?? scope;
-
+  const workspace = settings.workspaces.find(
+    (candidate) => candidate.repositoryUrl === scope,
+  );
+  const namesInScope =
+    scope === GLOBAL_SCOPE ? settings.global : (workspace?.names ?? []);
   const replaceNote = `${
-    scope === GLOBAL_SCOPE ? "Global secret" : `Secret for ${scopeTitle}`
+    scope === GLOBAL_SCOPE
+      ? "Global secret"
+      : `Secret for ${workspace?.title ?? scope}`
   }. The new value replaces the saved one.`;
 
   // Hints help pick a name and scope, so only adding shows them.
   const hints: string[] = [];
   if (!replacing) {
-    if (namesIn(scope).includes(trimmed)) {
+    if (namesInScope.includes(trimmed)) {
       hints.push("Already set here; saving replaces its value.");
     } else if (scope !== GLOBAL_SCOPE && settings.global.includes(trimmed)) {
       hints.push("Overrides the global value in this workspace.");
@@ -385,90 +302,71 @@ function SecretDialog({
   };
 
   return (
-    <Modal
+    <FormModal
       open={dialog !== undefined}
-      onClose={() => {
-        if (!pending) {
-          onClose();
-        }
-      }}
       title={replacing ? `Replace ${dialog.name}` : "Add secret"}
-      {...(replacing ? { description: replaceNote } : {})}
-      closeLabel="Close"
-      footer={
-        <>
-          <Button type="button" disabled={pending} onClick={onClose}>
-            Cancel
-          </Button>
-          <Button
-            type="submit"
-            form="dsh-yawn-secret-form"
-            variant="primary"
-            disabled={pending || trimmed === "" || value === ""}
-          >
-            {pending ? "Saving…" : "Save"}
-          </Button>
-        </>
-      }
+      description={replacing ? replaceNote : undefined}
+      formId="dsh-yawn-secret-form"
+      busy={pending}
+      submitDisabled={pending || trimmed === "" || value === ""}
+      submitLabel={pending ? "Saving…" : "Save"}
+      onSubmit={submit}
+      onCancel={onClose}
     >
-      <form id="dsh-yawn-secret-form" onSubmit={submit} style={dialogFormStyle}>
-        {replacing ? null : (
-          <>
-            <label htmlFor="dsh-yawn-secret-name" style={firstFieldLabelStyle}>
-              Name
-            </label>
-            <Input
-              id="dsh-yawn-secret-name"
-              data-modal-autofocus
-              placeholder="GITHUB_TOKEN"
-              autoComplete="off"
-              spellCheck={false}
-              value={name}
-              disabled={pending}
-              onChange={(event) => setName(event.currentTarget.value)}
-              style={{ width: "100%" }}
-            />
-          </>
-        )}
-        <label
-          htmlFor="dsh-yawn-secret-value"
-          style={replacing ? firstFieldLabelStyle : fieldLabelStyle}
-        >
-          Value
-        </label>
-        <Input
-          id="dsh-yawn-secret-value"
-          {...(replacing ? { "data-modal-autofocus": true } : {})}
-          type="password"
-          autoComplete="off"
-          value={value}
-          disabled={pending}
-          onChange={(event) => setValue(event.currentTarget.value)}
-          style={{ width: "100%" }}
-        />
-        {replacing ? null : (
-          <>
-            <label htmlFor="dsh-yawn-secret-scope" style={fieldLabelStyle}>
-              Scope
-            </label>
-            <ScopeSelector
-              id="dsh-yawn-secret-scope"
-              workspaces={settings.workspaces}
-              scope={scope}
-              disabled={pending}
-              onScopeChange={setScope}
-              style={selectStyle}
-            />
-          </>
-        )}
-        {hints.length > 0 ? <p style={hintStyle}>{hints.join(" ")}</p> : null}
-        {error !== undefined ? (
-          <p role="alert" style={{ ...errorStyle, margin: "8px 0 0" }}>
-            {error}
-          </p>
-        ) : null}
-      </form>
-    </Modal>
+      {replacing ? null : (
+        <>
+          <label htmlFor="dsh-yawn-secret-name" style={firstFieldLabelStyle}>
+            Name
+          </label>
+          <Input
+            id="dsh-yawn-secret-name"
+            data-modal-autofocus
+            placeholder="GITHUB_TOKEN"
+            autoComplete="off"
+            spellCheck={false}
+            value={name}
+            disabled={pending}
+            onChange={(event) => setName(event.currentTarget.value)}
+            style={fullWidthInputStyle}
+          />
+        </>
+      )}
+      <label
+        htmlFor="dsh-yawn-secret-value"
+        style={replacing ? firstFieldLabelStyle : fieldLabelStyle}
+      >
+        Value
+      </label>
+      <Input
+        id="dsh-yawn-secret-value"
+        {...(replacing ? { "data-modal-autofocus": true } : {})}
+        type="password"
+        autoComplete="off"
+        value={value}
+        disabled={pending}
+        onChange={(event) => setValue(event.currentTarget.value)}
+        style={fullWidthInputStyle}
+      />
+      {replacing ? null : (
+        <>
+          <label htmlFor="dsh-yawn-secret-scope" style={fieldLabelStyle}>
+            Scope
+          </label>
+          <ScopeSelector
+            id="dsh-yawn-secret-scope"
+            workspaces={settings.workspaces}
+            scope={scope}
+            disabled={pending}
+            onScopeChange={setScope}
+            style={selectStyle}
+          />
+        </>
+      )}
+      {hints.length > 0 ? <p style={hintStyle}>{hints.join(" ")}</p> : null}
+      {error !== undefined ? (
+        <ErrorLine message={error} style={dialogErrorStyle} />
+      ) : null}
+    </FormModal>
   );
 }
 

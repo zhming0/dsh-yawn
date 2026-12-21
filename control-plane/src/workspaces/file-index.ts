@@ -1,5 +1,6 @@
-import { mkdir, readFile, rename, rm, writeFile } from "node:fs/promises";
+import { mkdir, rm } from "node:fs/promises";
 import { join } from "node:path";
+import { readIfExists, writeFileAtomic } from "../core/fs.js";
 
 import { FileType } from "../gen/dsh/yawn/v1/runner_pb.js";
 import type { RunnerClient } from "../core/runner-client.js";
@@ -60,21 +61,14 @@ export class FileIndexStore {
   async save(sessionId: string, index: FileIndex): Promise<void> {
     await mkdir(this.directory, { recursive: true, mode: 0o700 });
     const path = this.pathFor(sessionId);
-    const temporary = `${path}.${process.pid}.tmp`;
     const file: FileIndexFile = { version: 1, ...index };
-    await writeFile(temporary, JSON.stringify(file), { mode: 0o600 });
-    await rename(temporary, path);
+    await writeFileAtomic(path, JSON.stringify(file));
   }
 
   async load(sessionId: string): Promise<FileIndex | undefined> {
-    let text: string;
-    try {
-      text = await readFile(this.pathFor(sessionId), "utf8");
-    } catch (error) {
-      if (isNotFound(error)) {
-        return undefined;
-      }
-      throw error;
+    const text = await readIfExists(this.pathFor(sessionId), "utf8");
+    if (text === undefined) {
+      return undefined;
     }
     const parsed = JSON.parse(text) as Partial<FileIndexFile>;
     if (parsed.version !== 1 || !Array.isArray(parsed.entries)) {
@@ -90,8 +84,4 @@ export class FileIndexStore {
   private pathFor(sessionId: string): string {
     return join(this.directory, `${encodeURIComponent(sessionId)}.json`);
   }
-}
-
-function isNotFound(error: unknown): error is NodeJS.ErrnoException {
-  return error instanceof Error && "code" in error && error.code === "ENOENT";
 }

@@ -4,6 +4,8 @@ import type {
   TypertSchema,
 } from "@deepseek-ai/dsh-typert-protocol";
 
+import { describeRemote } from "../core/typert.js";
+import { isRecord, isStringArray } from "../core/validation.js";
 import { isGitHostCredential, type GitHostCredential } from "./git-hosts.js";
 
 export interface SecretWorkspaceView {
@@ -48,98 +50,45 @@ export interface SandboxSecretsRemote {
   deleteGitHost(host: string): Promise<RemoteResult<SecretSettingsView>>;
 }
 
-const stringSchema: TypertSchema<string> = {
-  parse(value: unknown): string {
-    if (typeof value !== "string") {
-      throw new TypeError("expected a string");
-    }
-    return value;
-  },
-};
-
 const settingsSchema: TypertSchema<SecretSettingsView> = {
   parse(value: unknown): SecretSettingsView {
     if (
-      typeof value !== "object" ||
-      value === null ||
-      !("global" in value) ||
-      !Array.isArray(value.global) ||
-      !("workspaces" in value) ||
+      !isRecord(value) ||
+      !isStringArray(value.global) ||
       !Array.isArray(value.workspaces) ||
-      // Array.isArray narrows to any[]; widen so the entry checks stay typed.
-      (value.workspaces as unknown[]).some(
-        (entry) =>
-          typeof entry !== "object" ||
-          entry === null ||
-          !("repositoryUrl" in entry) ||
-          typeof entry.repositoryUrl !== "string" ||
-          !("title" in entry) ||
-          typeof entry.title !== "string" ||
-          !("names" in entry) ||
-          !Array.isArray(entry.names) ||
-          entry.names.some((name) => typeof name !== "string"),
-      ) ||
-      !("gitHosts" in value) ||
+      !value.workspaces.every(isWorkspaceView) ||
       !Array.isArray(value.gitHosts) ||
-      (value.gitHosts as unknown[]).some((entry) => !isGitHostCredential(entry))
+      !value.gitHosts.every((entry) => isGitHostCredential(entry))
     ) {
       throw new TypeError("expected a secret settings view");
     }
-    return value as SecretSettingsView;
+    return value as unknown as SecretSettingsView;
   },
 };
 
-function describe(
-  method: string,
-  parameters: Array<{ name: string; schema: TypertSchema }>,
-): InvocationDescriptor {
-  const id = `@zhming0/dsh-yawn#sandboxManager/${method}`;
-  return {
-    id,
-    // The gateway accepts one wire namespace per host service, so the secret
-    // methods live in the manager's own namespace.
-    service: "sandboxManager",
-    namespace: "sandboxManager",
-    method,
-    invocation: { kind: "direct" },
-    parameters: parameters.map(({ name, schema }) => ({
-      name,
-      wire: name,
-      source: "json",
-      codec: {
-        mode: "strict",
-        typeSymbol: `${id}:${name}`,
-        create: () => schema,
-      },
-    })),
-    result: {
-      mode: "strict",
-      typeSymbol: `${id}:result`,
-      create: () => settingsSchema,
-    },
-  };
+function isWorkspaceView(value: unknown): boolean {
+  return (
+    isRecord(value) &&
+    typeof value.repositoryUrl === "string" &&
+    typeof value.title === "string" &&
+    isStringArray(value.names)
+  );
 }
 
 export const sandboxSecretsDescriptors: InvocationDescriptor[] = [
-  describe("getSecrets", []),
-  describe("setGlobalSecret", [
-    { name: "name", schema: stringSchema },
-    { name: "value", schema: stringSchema },
-  ]),
-  describe("setWorkspaceSecret", [
-    { name: "repositoryUrl", schema: stringSchema },
-    { name: "name", schema: stringSchema },
-    { name: "value", schema: stringSchema },
-  ]),
-  describe("deleteGlobalSecret", [{ name: "name", schema: stringSchema }]),
-  describe("deleteWorkspaceSecret", [
-    { name: "repositoryUrl", schema: stringSchema },
-    { name: "name", schema: stringSchema },
-  ]),
-  describe("setGitHost", [
-    { name: "host", schema: stringSchema },
-    { name: "username", schema: stringSchema },
-    { name: "secret", schema: stringSchema },
-  ]),
-  describe("deleteGitHost", [{ name: "host", schema: stringSchema }]),
+  describeRemote("getSecrets", [], settingsSchema),
+  describeRemote("setGlobalSecret", ["name", "value"], settingsSchema),
+  describeRemote(
+    "setWorkspaceSecret",
+    ["repositoryUrl", "name", "value"],
+    settingsSchema,
+  ),
+  describeRemote("deleteGlobalSecret", ["name"], settingsSchema),
+  describeRemote(
+    "deleteWorkspaceSecret",
+    ["repositoryUrl", "name"],
+    settingsSchema,
+  ),
+  describeRemote("setGitHost", ["host", "username", "secret"], settingsSchema),
+  describeRemote("deleteGitHost", ["host"], settingsSchema),
 ];

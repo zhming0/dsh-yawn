@@ -26,8 +26,11 @@ import {
   TerminalQueryKind,
   TerminalService,
 } from "../gen/dsh/yawn/v1/terminal_pb.js";
+import { followAbort, SerialQueue } from "../core/async.js";
+import { toError } from "../core/errors.js";
 import { MessageQueue } from "../core/message-queue.js";
 import type { RunnerClient } from "../core/runner-client.js";
+import { definedEnv, exitOutcome } from "../core/types.js";
 import { pathInSandbox, type PathFrames } from "../sandbox/sandbox-path.js";
 
 type TerminalClient = Client<typeof TerminalService>;
@@ -62,14 +65,7 @@ export class TerminalPool {
     frame: () => PathFrames,
   ): Promise<SubprocessTerminalHandle> {
     const allocation = new AbortController();
-    const cancelAllocation = (): void => allocation.abort(spec.signal?.reason);
-    if (spec.signal !== undefined) {
-      if (spec.signal.aborted) {
-        cancelAllocation();
-      } else {
-        spec.signal.addEventListener("abort", cancelAllocation, { once: true });
-      }
-    }
+    const stopForwarding = followAbort(spec.signal, allocation);
     const terminal = new RemoteTerminal(
       await client,
       spec,
@@ -83,11 +79,11 @@ export class TerminalPool {
     try {
       await terminal.start();
     } catch (error) {
-      spec.signal?.removeEventListener("abort", cancelAllocation);
+      stopForwarding();
       await terminal.terminate().catch(() => {});
       throw error;
     }
-    spec.signal?.removeEventListener("abort", cancelAllocation);
+    stopForwarding();
     return terminal;
   }
 
@@ -113,7 +109,7 @@ class RemoteTerminal implements SubprocessTerminalHandle {
   /** Resolves when the response stream ends, after every output write. */
   private readonly finished = new Deferred<void>();
   /** Serializes control sends; query and signal replies arrive in this order. */
-  private control: Promise<unknown> = Promise.resolve();
+  private readonly control = new SerialQueue();
   private closed = false;
   /** True once the runner reported the terminal quiescent (a `closed` event). */
   private quiescent = false;
@@ -149,11 +145,7 @@ class RemoteTerminal implements SubprocessTerminalHandle {
             frame.sessionWorkspace,
             frame.sandboxWorkspace,
           ),
-          env: Object.fromEntries(
-            Object.entries(spec.env ?? {}).filter(
-              (entry): entry is [string, string] => entry[1] !== undefined,
-            ),
-          ),
+          env: definedEnv(spec.env),
           rows: spec.rows,
           cols: spec.cols,
           terminalType: spec.terminalType,
@@ -235,13 +227,7 @@ class RemoteTerminal implements SubprocessTerminalHandle {
     const response = await this.query(TerminalQueryKind.ACTIVITY);
     const state = (response.event.value as { state: TerminalActivityState })
       .state;
-    return this.observeActivity(
-      state === TerminalActivityState.IDLE
-        ? "idle"
-        : state === TerminalActivityState.BUSY
-          ? "busy"
-          : "unknown",
-    );
+    return this.observeActivity(ACTIVITY_STATES.get(state) ?? "unknown");
   }
 
   private observeActivity(
@@ -295,7 +281,7 @@ class RemoteTerminal implements SubprocessTerminalHandle {
             send((message) => this.requests.push(message));
           } catch (error) {
             this.replies.pop();
-            reject(error instanceof Error ? error : new Error(String(error)));
+            reject(toError(error));
           }
         }),
     );
@@ -306,17 +292,12 @@ class RemoteTerminal implements SubprocessTerminalHandle {
    * not break the chain: the next control still sees a settled predecessor.
    */
   private serialized<T>(operation: () => T | PromiseLike<T>): Promise<T> {
-    const pending = this.control.then(() => {
+    return this.control.run(undefined, async () => {
       if (this.closed) {
         throw new Error("terminal is closed");
       }
       return operation();
     });
-    this.control = pending.then(
-      () => undefined,
-      () => undefined,
-    );
-    return pending;
   }
 
   private async consume(
@@ -336,12 +317,7 @@ class RemoteTerminal implements SubprocessTerminalHandle {
             this.outputPipe.write(response.event.value);
             break;
           case "exited": {
-            const exit = response.event.value;
-            this.completion.resolve({
-              exitCode: exit.signal === "" ? exit.exitCode : null,
-              signal:
-                exit.signal === "" ? null : (exit.signal as NodeJS.Signals),
-            });
+            this.completion.resolve(exitOutcome(response.event.value));
             break;
           }
           case "closed":
@@ -381,27 +357,24 @@ class RemoteTerminal implements SubprocessTerminalHandle {
   private fail(error: unknown): void {
     this.closed = true;
     this.requests.end();
-    if (!this.started.settled) {
-      this.started.reject(error);
-    }
-    if (!this.completion.settled) {
-      this.completion.reject(error);
-    }
+    this.started.reject(error);
+    this.completion.reject(error);
     for (const reply of this.replies.splice(0)) {
       reply.reject(error);
     }
-    this.outputPipe.destroy(
-      error instanceof Error ? error : new Error(String(error)),
-    );
+    this.outputPipe.destroy(toError(error));
     this.finish();
   }
 
   private finish(): void {
-    if (!this.finished.settled) {
-      this.finished.resolve();
-    }
+    this.finished.resolve();
   }
 }
+
+const ACTIVITY_STATES = new Map<TerminalActivityState, "idle" | "busy">([
+  [TerminalActivityState.IDLE, "idle"],
+  [TerminalActivityState.BUSY, "busy"],
+]);
 
 interface PendingReply {
   resolve: (response: TerminalResponseMessage) => void;
@@ -410,36 +383,28 @@ interface PendingReply {
 
 /** A promise with a settled flag, for streams that may end before or after. */
 class Deferred<T> {
-  private readonly promiseValue: Promise<T>;
+  readonly promise: Promise<T>;
   private resolveValue!: (value: T) => void;
   private rejectValue!: (error: unknown) => void;
-  private done = false;
+  settled = false;
 
   constructor() {
-    this.promiseValue = new Promise<T>((resolve, reject) => {
+    this.promise = new Promise<T>((resolve, reject) => {
       this.resolveValue = resolve;
       this.rejectValue = reject;
     });
   }
 
-  get promise(): Promise<T> {
-    return this.promiseValue;
-  }
-
-  get settled(): boolean {
-    return this.done;
-  }
-
   resolve(value: T): void {
-    if (!this.done) {
-      this.done = true;
+    if (!this.settled) {
+      this.settled = true;
       this.resolveValue(value);
     }
   }
 
   reject(error: unknown): void {
-    if (!this.done) {
-      this.done = true;
+    if (!this.settled) {
+      this.settled = true;
       this.rejectValue(error);
     }
   }

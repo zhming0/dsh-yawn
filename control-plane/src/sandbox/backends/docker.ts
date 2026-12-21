@@ -1,7 +1,7 @@
-import { createHash } from "node:crypto";
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
 
+import { shortHash } from "../../core/text.js";
 import { SandboxNotFoundError } from "../../core/types.js";
 import type {
   BackendReference,
@@ -102,46 +102,24 @@ export class DockerBackend implements SandboxBackend {
     try {
       await this.command(["stop", "--time", "10", ref.containerId]);
     } catch (error) {
-      if (isMissingContainer(error)) {
-        throw new SandboxNotFoundError(
-          `Docker container ${ref.containerId} no longer exists`,
-          { cause: error },
-        );
-      }
-      throw error;
+      throw this.containerNotFound(error, ref);
     }
   }
 
   async wake(reference: BackendReference): Promise<SandboxHandle> {
     const ref = dockerReference(reference);
-    const timer = this.expiryTimers.get(ref.containerId);
-    if (timer !== undefined) {
-      clearTimeout(timer);
-    }
-    this.expiryTimers.delete(ref.containerId);
+    this.clearExpiry(ref.containerId);
     try {
       await this.command(["start", ref.containerId]);
     } catch (error) {
-      if (isMissingContainer(error)) {
-        throw new SandboxNotFoundError(
-          `Docker container ${ref.containerId} no longer exists`,
-          {
-            cause: error,
-          },
-        );
-      }
-      throw error;
+      throw this.containerNotFound(error, ref);
     }
     return { sandboxId: ref.sandboxId, reference: ref };
   }
 
   async destroy(reference: BackendReference): Promise<void> {
     const ref = dockerReference(reference);
-    const timer = this.expiryTimers.get(ref.containerId);
-    if (timer !== undefined) {
-      clearTimeout(timer);
-    }
-    this.expiryTimers.delete(ref.containerId);
+    this.clearExpiry(ref.containerId);
     try {
       await this.command(["rm", "--force", "--volumes", ref.containerId]);
     } catch (error) {
@@ -153,10 +131,7 @@ export class DockerBackend implements SandboxBackend {
 
   async expireAt(reference: BackendReference, deadline: Date): Promise<void> {
     const ref = dockerReference(reference);
-    const prior = this.expiryTimers.get(ref.containerId);
-    if (prior !== undefined) {
-      clearTimeout(prior);
-    }
+    this.clearExpiry(ref.containerId);
     const delay = Math.max(0, deadline.getTime() - Date.now());
     const timer = setTimeout(
       () => void this.destroy(ref).catch(() => {}),
@@ -184,6 +159,14 @@ export class DockerBackend implements SandboxBackend {
     }
   }
 
+  private clearExpiry(containerId: string): void {
+    const timer = this.expiryTimers.get(containerId);
+    if (timer !== undefined) {
+      clearTimeout(timer);
+    }
+    this.expiryTimers.delete(containerId);
+  }
+
   private command(arguments_: string[]) {
     return run(this.binary, arguments_, {
       maxBuffer: 4 * 1024 * 1024,
@@ -194,6 +177,15 @@ export class DockerBackend implements SandboxBackend {
         DSH_YAWN_REGISTRATION_TOKEN: this.options.registrationToken,
       },
     });
+  }
+
+  private containerNotFound(error: unknown, ref: DockerReference): unknown {
+    return isMissingContainer(error)
+      ? new SandboxNotFoundError(
+          `Docker container ${ref.containerId} no longer exists`,
+          { cause: error },
+        )
+      : error;
   }
 }
 
@@ -208,11 +200,7 @@ function dockerReference(value: BackendReference): DockerReference {
 }
 
 function sandboxName(sessionId: string): string {
-  const hash = createHash("sha256")
-    .update(sessionId)
-    .digest("hex")
-    .slice(0, 16);
-  return `dsh-${hash}`;
+  return `dsh-${shortHash(sessionId, 16)}`;
 }
 
 function isMissingContainer(error: unknown): boolean {

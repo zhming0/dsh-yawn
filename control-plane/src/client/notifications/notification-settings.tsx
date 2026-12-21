@@ -1,14 +1,14 @@
 import { useState } from "react";
 
 import { Button, Switch } from "@deepseek-ai/dsh-client-ui-primitives";
-import type { SettingsSectionOwnerProps } from "@deepseek-ai/dsh-client-ui-settings/client";
 
 import { describeError } from "../shared/errors.js";
 import {
-  introStyle,
-  sectionStyle,
-  titleStyle,
+  messageStyle,
+  noteStyle,
+  pageErrorStyle,
 } from "../shared/settings-page-style.js";
+import { ErrorLine, SettingsSection } from "../shared/settings-ui.js";
 import {
   notificationBlockedReason,
   notificationPermission,
@@ -19,13 +19,8 @@ import {
   type NotificationPermissionState,
 } from "./notifications.js";
 
-const messageStyle = {
-  color: "var(--dsw-alias-label-secondary)",
-  lineHeight: 1.5,
-} as const;
-
 /** Settings page for browser notifications when a turn finishes. */
-export function NotificationsSettings(_props: SettingsSectionOwnerProps) {
+export function NotificationsSettings() {
   const [enabled, setEnabled] = useState(notificationsEnabled);
   const [permission, setPermission] = useState<NotificationPermissionState>(
     notificationPermission,
@@ -33,6 +28,12 @@ export function NotificationsSettings(_props: SettingsSectionOwnerProps) {
   const [error, setError] = useState<string>();
   const blocked = notificationBlockedReason();
   const active = enabled && permission === "granted";
+  const blockedMessage =
+    blocked === "insecure"
+      ? "This page cannot show notifications. Browsers allow them only on https:// pages, or on localhost."
+      : blocked === "unsupported"
+        ? "This browser does not offer notifications to web pages, so there is nothing to turn on here. On an iPhone or iPad, use Safari 16.4 or later, and add this page to the Home Screen."
+        : undefined;
 
   const toggle = async (next: boolean) => {
     setError(undefined);
@@ -55,25 +56,12 @@ export function NotificationsSettings(_props: SettingsSectionOwnerProps) {
   };
 
   return (
-    <section style={sectionStyle}>
-      <h2 style={titleStyle}>Notifications</h2>
-      <p style={introStyle}>
-        Shows a browser notification when a turn finishes while you are looking
-        at another tab or window. The choice is stored in this browser, not on
-        the control plane.
-      </p>
-
-      {blocked === "insecure" ? (
-        <p style={{ margin: 0, ...messageStyle }}>
-          This page cannot show notifications. Browsers allow them only on
-          https:// pages, or on localhost.
-        </p>
-      ) : blocked === "unsupported" ? (
-        <p style={{ margin: 0, ...messageStyle }}>
-          This browser does not offer notifications to web pages, so there is
-          nothing to turn on here. On an iPhone or iPad, use Safari 16.4 or
-          later, and add this page to the Home Screen.
-        </p>
+    <SettingsSection
+      title="Notifications"
+      intro="Shows a browser notification when a turn finishes while you are looking at another tab or window. The choice is stored in this browser, not on the control plane."
+    >
+      {blockedMessage !== undefined ? (
+        <p style={messageStyle}>{blockedMessage}</p>
       ) : (
         <div style={{ display: "flex", alignItems: "center", gap: 12 }}>
           <Switch
@@ -86,7 +74,7 @@ export function NotificationsSettings(_props: SettingsSectionOwnerProps) {
       )}
 
       {permission === "denied" ? (
-        <p role="alert" style={{ margin: 0, ...messageStyle }}>
+        <p role="alert" style={messageStyle}>
           This browser has blocked notifications for this site. Allow them in
           the browser's site settings, then reload this page.
         </p>
@@ -101,29 +89,19 @@ export function NotificationsSettings(_props: SettingsSectionOwnerProps) {
       ) : null}
 
       {error !== undefined ? (
-        <p
-          role="alert"
-          style={{
-            margin: 0,
-            color: "var(--dsw-alias-state-error-primary)",
-          }}
-        >
-          {error}
-        </p>
+        <ErrorLine message={error} style={pageErrorStyle} />
       ) : null}
 
       <p
         style={{
-          margin: 0,
+          ...noteStyle,
           color: "var(--dsw-alias-label-tertiary)",
-          fontSize: 13,
-          lineHeight: 1.5,
         }}
       >
         Notifications need this page to stay open in a tab; a fully closed
         browser receives nothing. A background tab may delay one until the
         browser wakes it.
       </p>
-    </section>
+    </SettingsSection>
   );
 }

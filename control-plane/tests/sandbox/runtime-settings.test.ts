@@ -3,9 +3,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 
 import { Context } from "@deepseek-ai/cordis";
-import type { Agent } from "@deepseek-ai/dsh-agent";
 import type { Volatile } from "@deepseek-ai/cosmokit";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { describe, expect, it } from "vitest";
 
 import {
   resolveDegradingRuntime,
@@ -15,7 +14,16 @@ import {
 import { SandboxManager } from "../../src/sandbox/manager/index.js";
 import { ProfileRegistry } from "../../src/sandbox/manager/profile-registry.js";
 import { RuntimeSettings } from "../../src/sandbox/manager/runtime-settings.js";
-import { FakeBackend, gatewayFor } from "../support/fakes.js";
+import {
+  FakeBackend,
+  deferred,
+  fakeAgent,
+  gatewayFor,
+  useTempDirectory,
+} from "../support/fakes.js";
+
+type ManagerConfig = ConstructorParameters<typeof SandboxManager>[1];
+type ManagerDependencies = ConstructorParameters<typeof SandboxManager>[2];
 
 /** A stand-in for the Loader's volatile reference over one field. */
 function setting<T>(initial: T | undefined): {
@@ -38,40 +46,33 @@ function setting<T>(initial: T | undefined): {
  * read.
  */
 describe("sandbox-manager settings", () => {
-  let directory: string;
-
-  beforeEach(async () => {
-    directory = await mkdtemp(join(tmpdir(), "dsh-yawn-settings-"));
+  let directory = "";
+  useTempDirectory("dsh-yawn-settings-", (value) => {
+    directory = value;
   });
 
-  afterEach(async () => {
-    await rm(directory, { recursive: true, force: true });
-  });
-
-  it("does not describe the live profile backend while a cached runner remains", async () => {
-    class NamedFakeBackend extends FakeBackend {
-      constructor(readonly name: string) {
-        super();
-      }
-    }
-    const ctx = new Context();
-    const oldBackend = new NamedFakeBackend("kas");
-    oldBackend.capabilities.supportsHibernate = true;
-    oldBackend.capabilities.wakeKeepsFilesystem = false;
-    const newBackend = new NamedFakeBackend("docker");
-    newBackend.capabilities.supportsHibernate = true;
-    newBackend.capabilities.wakeKeepsFilesystem = true;
-    const backends: Record<string, FakeBackend> = { standard: oldBackend };
+  /**
+   * A manager over volatile settings; the returned `profiles` handle writes
+   * through the same references the manager reads on its next call.
+   */
+  function managerFor(
+    initialProfiles: Record<string, ProfileConfig>,
+    options: {
+      ctx?: Context;
+      backend?: FakeBackend;
+      config?: Partial<ManagerConfig>;
+      deps?: Partial<ManagerDependencies>;
+      repository?: string | null;
+    } = {},
+  ) {
+    const ctx = options.ctx ?? new Context();
+    const backend = options.backend ?? new FakeBackend();
+    const profiles = setting<Record<string, ProfileConfig>>(initialProfiles);
     const credentials = { resolve: async () => undefined };
-    const profiles = setting<Record<string, ProfileConfig>>({
-      standard: {
-        backend: "kas",
-        namespace: "dsh-yawn",
-        warmPool: "dsh-yawn-universal",
-        workspace: "/workspace/repository",
-        readyTimeoutMs: 3000,
-      },
-    });
+    const repository =
+      options.repository === undefined
+        ? "https://github.com/example/public.git"
+        : options.repository;
     const manager = new SandboxManager(
       ctx,
       {
@@ -80,18 +81,45 @@ describe("sandbox-manager settings", () => {
         idleMs: setting<number>(60_000).ref,
         expiresAfterMs: setting<number>(60_000).ref,
         stateDir: directory,
-        repository: "https://github.com/example/public.git",
+        ...(repository === null ? {} : { repository }),
+        ...options.config,
       },
       {
-        backends,
-        gateway: gatewayFor(oldBackend),
+        backends: { standard: backend },
+        gateway: gatewayFor(backend),
         credentials,
+        ...options.deps,
       },
     );
-    const agent = {
-      id: "session-one",
-      session: { header: {} },
-    } as unknown as Agent;
+    return { manager, profiles, backend, ctx };
+  }
+
+  it("does not describe the live profile backend while a cached runner remains", async () => {
+    class NamedFakeBackend extends FakeBackend {
+      constructor(readonly name: string) {
+        super();
+      }
+    }
+    const oldBackend = new NamedFakeBackend("kas");
+    oldBackend.capabilities.supportsHibernate = true;
+    oldBackend.capabilities.wakeKeepsFilesystem = false;
+    const newBackend = new NamedFakeBackend("docker");
+    newBackend.capabilities.supportsHibernate = true;
+    newBackend.capabilities.wakeKeepsFilesystem = true;
+    const backends: Record<string, FakeBackend> = { standard: oldBackend };
+    const { manager, profiles } = managerFor(
+      {
+        standard: {
+          backend: "kas",
+          namespace: "dsh-yawn",
+          warmPool: "dsh-yawn-universal",
+          workspace: "/workspace/repository",
+          readyTimeoutMs: 3000,
+        },
+      },
+      { backend: oldBackend, deps: { backends } },
+    );
+    const agent = fakeAgent();
     const first = await manager.ensureRunning(agent);
     expect(manager.sandboxCapabilitiesFor(agent)?.wakeKeepsFilesystem).toBe(
       false,
@@ -109,32 +137,10 @@ describe("sandbox-manager settings", () => {
   });
 
   it("keeps the provisioned platform across a profile platform edit", async () => {
-    const ctx = new Context();
-    const backend = new FakeBackend();
-    const credentials = { resolve: async () => undefined };
-    const profiles = setting<Record<string, ProfileConfig>>({
+    const { manager, profiles } = managerFor({
       standard: { backend: "docker", workspace: "/workspace/repository" },
     });
-    const manager = new SandboxManager(
-      ctx,
-      {
-        profiles: profiles.ref,
-        defaultProfile: setting<string>(undefined).ref,
-        idleMs: setting<number>(60_000).ref,
-        expiresAfterMs: setting<number>(60_000).ref,
-        stateDir: directory,
-        repository: "https://github.com/example/public.git",
-      },
-      {
-        backends: { standard: backend },
-        gateway: gatewayFor(backend),
-        credentials,
-      },
-    );
-    const agent = {
-      id: "session-one",
-      session: { header: {} },
-    } as unknown as Agent;
+    const agent = fakeAgent();
     await manager.ensureRunning(agent);
     expect(manager.platformForAgent(agent)).toBe("linux");
 
@@ -148,19 +154,13 @@ describe("sandbox-manager settings", () => {
     await manager.ensureRunning(agent);
     expect(manager.platformForAgent(agent)).toBe("linux");
 
-    const newAgent = {
-      id: "session-two",
-      session: { header: {} },
-    } as unknown as Agent;
+    const newAgent = fakeAgent("session-two");
     await manager.ensureRunning(newAgent);
     expect(manager.platformForAgent(newAgent)).toBe("macos");
   });
 
   it("does not keep an invalid backend change selectable for fresh sessions", async () => {
-    const ctx = new Context();
-    const backend = new FakeBackend();
-    const credentials = { resolve: async () => undefined };
-    const profiles = setting<Record<string, ProfileConfig>>({
+    const { manager, profiles, backend } = managerFor({
       standard: {
         backend: "buildkite",
         organization: "acme",
@@ -169,22 +169,6 @@ describe("sandbox-manager settings", () => {
         workspace: "/tmp/dsh-yawn/repository",
       },
     });
-    const manager = new SandboxManager(
-      ctx,
-      {
-        profiles: profiles.ref,
-        defaultProfile: setting<string>(undefined).ref,
-        idleMs: setting<number>(60_000).ref,
-        expiresAfterMs: setting<number>(60_000).ref,
-        stateDir: directory,
-        repository: "https://github.com/example/public.git",
-      },
-      {
-        backends: { standard: backend },
-        gateway: gatewayFor(backend),
-        credentials,
-      },
-    );
     expect(
       (await manager.getSessionProfile("session-one")).profiles.map(
         (profile) => profile.name,
@@ -205,10 +189,7 @@ describe("sandbox-manager settings", () => {
         (profile) => profile.name,
       ),
     ).toEqual([]);
-    const agent = {
-      id: "session-two",
-      session: { header: {} },
-    } as unknown as Agent;
+    const agent = fakeAgent("session-two");
     await expect(manager.ensureRunning(agent)).rejects.toThrow(
       /no sandbox profile is configured/,
     );
@@ -217,52 +198,29 @@ describe("sandbox-manager settings", () => {
 
   it("pins the workspace while a sandbox is provisioning", async () => {
     class DelayedBackend extends FakeBackend {
-      private startedResolve!: () => void;
-      readonly started = new Promise<void>((resolve) => {
-        this.startedResolve = resolve;
-      });
-      private releaseResolve!: () => void;
-      readonly release = new Promise<void>((resolve) => {
-        this.releaseResolve = resolve;
-      });
+      private readonly startedGate = deferred();
+      private readonly releaseGate = deferred();
+      readonly started = this.startedGate.promise;
       override async provision(spec: Parameters<FakeBackend["provision"]>[0]) {
-        this.startedResolve();
-        await this.release;
+        this.startedGate.resolve();
+        await this.releaseGate.promise;
         return super.provision(spec);
       }
       unblock(): void {
-        this.releaseResolve();
+        this.releaseGate.resolve();
       }
     }
-    const ctx = new Context();
     const backend = new DelayedBackend();
-    const credentials = { resolve: async () => undefined };
-    const profiles = setting<Record<string, ProfileConfig>>({
-      standard: {
-        backend: "docker",
-        workspace: "/tmp/old/repository",
-      },
-    });
-    const manager = new SandboxManager(
-      ctx,
+    const { manager, profiles } = managerFor(
       {
-        profiles: profiles.ref,
-        defaultProfile: setting<string>(undefined).ref,
-        idleMs: setting<number>(60_000).ref,
-        expiresAfterMs: setting<number>(60_000).ref,
-        stateDir: directory,
-        repository: "https://github.com/example/public.git",
+        standard: {
+          backend: "docker",
+          workspace: "/tmp/old/repository",
+        },
       },
-      {
-        backends: { standard: backend },
-        gateway: gatewayFor(backend),
-        credentials,
-      },
+      { backend },
     );
-    const agent = {
-      id: "session-one",
-      session: { header: {} },
-    } as unknown as Agent;
+    const agent = fakeAgent();
     const running = manager.ensureRunning(agent);
     await backend.started;
     profiles.set({
@@ -285,24 +243,12 @@ describe("sandbox-manager settings", () => {
   });
 
   it("applies a profile added through the settings form without a restart", async () => {
-    const ctx = new Context();
     const standard = new FakeBackend();
     // An empty credential store: Buildkite tokens resolve per request, so a
     // profile can be added and applied before its token is entered.
-    const credentials = { resolve: async () => undefined };
-    const profiles = setting<Record<string, ProfileConfig>>({
-      standard: { backend: "docker" },
-    });
-    const manager = new SandboxManager(
-      ctx,
-      {
-        profiles: profiles.ref,
-        defaultProfile: setting<string>(undefined).ref,
-        idleMs: setting<number>(60_000).ref,
-        expiresAfterMs: setting<number>(60_000).ref,
-        stateDir: directory,
-      },
-      { backends: { standard }, gateway: gatewayFor(standard), credentials },
+    const { manager, profiles } = managerFor(
+      { standard: { backend: "docker" } },
+      { backend: standard, repository: null },
     );
 
     const names = async () =>

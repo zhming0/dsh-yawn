@@ -1,5 +1,3 @@
-import { createHash } from "node:crypto";
-
 import {
   CoreV1Api,
   CustomObjectsApi,
@@ -8,6 +6,8 @@ import {
   setHeaderOptions,
 } from "@kubernetes/client-node";
 
+import { errorMessage } from "../../core/errors.js";
+import { shortHash } from "../../core/text.js";
 import { SandboxNotFoundError } from "../../core/types.js";
 import type {
   BackendReference,
@@ -108,7 +108,7 @@ export class KasBackend implements SandboxBackend {
       await this.writeRegistrationToken(name, namespace);
     } catch (error) {
       throw new Error(
-        `could not store the runner token in Secret ${namespace}/${name}: ${error instanceof Error ? error.message : String(error)}`,
+        `could not store the runner token in Secret ${namespace}/${name}: ${errorMessage(error)}`,
         { cause: error },
       );
     }
@@ -197,13 +197,7 @@ export class KasBackend implements SandboxBackend {
       await this.patchSandbox(ref.sandboxId, "Suspended");
       await this.waitForSandboxCondition(ref.sandboxId, "Suspended");
     } catch (error) {
-      if (isKubernetesStatus(error, 404)) {
-        throw new SandboxNotFoundError(
-          `Sandbox ${ref.sandboxId} no longer exists`,
-          { cause: error },
-        );
-      }
-      throw error;
+      throwSandboxNotFound(error, `Sandbox ${ref.sandboxId} no longer exists`);
     }
   }
 
@@ -217,15 +211,10 @@ export class KasBackend implements SandboxBackend {
       await this.waitForSandboxCondition(ref.sandboxId, "Ready");
       return { sandboxId: ref.sandboxId, reference: ref };
     } catch (error) {
-      if (isKubernetesStatus(error, 404)) {
-        throw new SandboxNotFoundError(
-          `SandboxClaim ${ref.claimName} no longer exists`,
-          {
-            cause: error,
-          },
-        );
-      }
-      throw error;
+      throwSandboxNotFound(
+        error,
+        `SandboxClaim ${ref.claimName} no longer exists`,
+      );
     }
   }
 
@@ -233,15 +222,11 @@ export class KasBackend implements SandboxBackend {
     const ref = kasReference(reference);
     try {
       await this.api.deleteNamespacedCustomObject({
-        group: EXTENSION_GROUP,
-        version: API_VERSION,
-        namespace: this.options.namespace,
-        plural: "sandboxclaims",
-        name: ref.claimName,
+        ...this.claimTarget(ref.claimName),
         propagationPolicy: "Foreground",
       });
     } catch (error) {
-      if (!isKubernetesNotFound(error)) {
+      if (!isKubernetesStatus(error, 404)) {
         throw error;
       }
     }
@@ -251,11 +236,7 @@ export class KasBackend implements SandboxBackend {
     const ref = kasReference(reference);
     try {
       await this.api.patchNamespacedCustomObject({
-        group: EXTENSION_GROUP,
-        version: API_VERSION,
-        namespace: this.options.namespace,
-        plural: "sandboxclaims",
-        name: ref.claimName,
+        ...this.claimTarget(ref.claimName),
         body: [
           {
             op: "add",
@@ -268,28 +249,19 @@ export class KasBackend implements SandboxBackend {
         ],
       });
     } catch (error) {
-      if (isKubernetesStatus(error, 404)) {
-        throw new SandboxNotFoundError(
-          `SandboxClaim ${ref.claimName} no longer exists`,
-          {
-            cause: error,
-          },
-        );
-      }
-      throw error;
+      throwSandboxNotFound(
+        error,
+        `SandboxClaim ${ref.claimName} no longer exists`,
+      );
     }
   }
 
   async health(reference: BackendReference): Promise<boolean> {
     const ref = kasReference(reference);
     try {
-      const sandbox = (await this.api.getNamespacedCustomObject({
-        group: CORE_GROUP,
-        version: API_VERSION,
-        namespace: this.options.namespace,
-        plural: "sandboxes",
-        name: ref.sandboxId,
-      })) as SandboxObject;
+      const sandbox = (await this.api.getNamespacedCustomObject(
+        this.sandboxTarget(ref.sandboxId),
+      )) as SandboxObject;
       return conditionIsTrue(sandbox.status?.conditions, "Ready");
     } catch (error) {
       if (isKubernetesStatus(error, 404)) {
@@ -304,23 +276,35 @@ export class KasBackend implements SandboxBackend {
     operatingMode: "Running" | "Suspended",
   ) {
     await this.api.patchNamespacedCustomObject({
-      group: CORE_GROUP,
-      version: API_VERSION,
-      namespace: this.options.namespace,
-      plural: "sandboxes",
-      name,
+      ...this.sandboxTarget(name),
       body: [{ op: "add", path: "/spec/operatingMode", value: operatingMode }],
     });
   }
 
   private getClaim(name: string): Promise<ClaimObject> {
-    return this.api.getNamespacedCustomObject({
+    return this.api.getNamespacedCustomObject(
+      this.claimTarget(name),
+    ) as Promise<ClaimObject>;
+  }
+
+  private claimTarget(name: string) {
+    return {
       group: EXTENSION_GROUP,
       version: API_VERSION,
       namespace: this.options.namespace,
       plural: "sandboxclaims",
       name,
-    }) as Promise<ClaimObject>;
+    };
+  }
+
+  private sandboxTarget(name: string) {
+    return {
+      group: CORE_GROUP,
+      version: API_VERSION,
+      namespace: this.options.namespace,
+      plural: "sandboxes",
+      name,
+    };
   }
 
   private async clearExpiry(name: string): Promise<void> {
@@ -329,11 +313,7 @@ export class KasBackend implements SandboxBackend {
       return;
     }
     await this.api.patchNamespacedCustomObject({
-      group: EXTENSION_GROUP,
-      version: API_VERSION,
-      namespace: this.options.namespace,
-      plural: "sandboxclaims",
-      name,
+      ...this.claimTarget(name),
       body: [{ op: "remove", path: "/spec/lifecycle" }],
     });
   }
@@ -358,13 +338,9 @@ export class KasBackend implements SandboxBackend {
   ) {
     return poll(
       async () => {
-        const sandbox = (await this.api.getNamespacedCustomObject({
-          group: CORE_GROUP,
-          version: API_VERSION,
-          namespace: this.options.namespace,
-          plural: "sandboxes",
-          name,
-        })) as SandboxObject;
+        const sandbox = (await this.api.getNamespacedCustomObject(
+          this.sandboxTarget(name),
+        )) as SandboxObject;
         return conditionIsTrue(sandbox.status?.conditions, condition)
           ? sandbox
           : undefined;
@@ -386,14 +362,14 @@ function kasReference(value: BackendReference): KasReference {
 }
 
 function claimNameFor(sessionId: string): string {
-  return `dsh-${createHash("sha256").update(sessionId).digest("hex").slice(0, 20)}`;
+  return `dsh-${shortHash(sessionId, 20)}`;
 }
 
 function safeLabel(value: string): string {
   return value.length <= 63 &&
     /^[A-Za-z0-9]([-A-Za-z0-9_.]*[A-Za-z0-9])?$/.test(value)
     ? value
-    : createHash("sha256").update(value).digest("hex").slice(0, 32);
+    : shortHash(value, 32);
 }
 
 function conditionIsTrue(
@@ -431,8 +407,11 @@ function isKubernetesStatus(error: unknown, status: number): boolean {
   );
 }
 
-function isKubernetesNotFound(error: unknown): boolean {
-  return isKubernetesStatus(error, 404);
+function throwSandboxNotFound(error: unknown, message: string): never {
+  if (isKubernetesStatus(error, 404)) {
+    throw new SandboxNotFoundError(message, { cause: error });
+  }
+  throw error;
 }
 
 export const testing = {

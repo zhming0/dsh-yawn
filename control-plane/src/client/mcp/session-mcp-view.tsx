@@ -1,4 +1,4 @@
-import { useEffect, useState, type ReactNode } from "react";
+import { useState } from "react";
 
 import {
   IconInfoOutlineMedium,
@@ -16,10 +16,9 @@ import type { PropsRuntime } from "@deepseek-ai/dsh-client-ui-slots";
 import type { SessionMcpView } from "../../mcp/session-mcp-remote.js";
 
 import { describeError } from "../shared/errors.js";
+import { usePollingView } from "../shared/use-polling-view.js";
+import { ViewPage } from "../shared/view-page.js";
 import type { SessionMcpActions } from "./session-mcp.js";
-
-type SessionMcpViewProps = PropsRuntime<"conversation.view"> &
-  SessionMcpActions;
 
 /**
  * The MCP servers this session runs with, and the per-session switch for each.
@@ -34,49 +33,27 @@ export function McpServersView({
   useSession,
   getSessionMcp,
   setSessionMcp,
-}: SessionMcpViewProps) {
+}: PropsRuntime<"conversation.view"> & SessionMcpActions) {
   const sessionId = String(id);
   const running = useSession((s) => s.running);
-  const [view, setView] = useState<SessionMcpView>();
   const [busy, setBusy] = useState<string>();
-  const [error, setError] = useState<string>();
-
-  useEffect(() => {
-    let cancelled = false;
-    const fetch = () => {
-      getSessionMcp(sessionId).then(
-        (next) => {
-          if (!cancelled) {
-            setView(next);
-            setError(undefined);
-          }
-        },
-        (reason: unknown) => {
-          if (!cancelled) {
-            setError(describeError(reason));
-          }
-        },
-      );
-    };
-    fetch();
-    // Server statuses move on their own: a connection settles, a reconnect
-    // budget runs out, a sign-in completes.
-    const timer = setInterval(fetch, running ? 5_000 : 60_000);
-    return () => {
-      cancelled = true;
-      clearInterval(timer);
-    };
-  }, [sessionId, running, getSessionMcp]);
+  // Server statuses move on their own: a connection settles, a reconnect
+  // budget runs out, a sign-in completes.
+  const { view, setView, error, setError } = usePollingView(
+    sessionId,
+    running,
+    getSessionMcp,
+  );
 
   if (view === undefined) {
     return (
-      <Page>
+      <ViewPage>
         {error === undefined ? null : (
           <p role="alert" style={errorStyle}>
             {error}
           </p>
         )}
-      </Page>
+      </ViewPage>
     );
   }
 
@@ -105,7 +82,7 @@ export function McpServersView({
   };
 
   return (
-    <Page>
+    <ViewPage>
       <header style={headerStyle}>
         <div>
           <h2 style={{ margin: 0, fontSize: 18, fontWeight: 600 }}>
@@ -156,6 +133,7 @@ export function McpServersView({
         <ul style={serverListStyle}>
           {view.servers.map((server, index) => {
             const enabled = !off.has(server.serverName);
+            const state = serverState(server.status, enabled, server.toolCount);
             return (
               <li
                 key={server.serverName}
@@ -164,10 +142,7 @@ export function McpServersView({
                 <div style={serverRowStyle}>
                   <div style={{ minWidth: 0 }}>
                     <div style={serverNameRowStyle}>
-                      <StateDot
-                        size={10}
-                        state={mcpDot(server.status, enabled)}
-                      />
+                      <StateDot size={10} state={state.dot} />
                       <span
                         style={{
                           overflowWrap: "anywhere",
@@ -179,9 +154,7 @@ export function McpServersView({
                         {server.serverName}
                       </span>
                     </div>
-                    <p style={serverDetailStyle}>
-                      {serverDetail(server.status, enabled, server.toolCount)}
-                    </p>
+                    <p style={serverDetailStyle}>{state.detail}</p>
                   </div>
                   <Switch
                     checked={enabled}
@@ -198,7 +171,7 @@ export function McpServersView({
                   />
                 </div>
                 {!view.presetHidesMcp && server.tools.length > 0 && (
-                  <details style={toolsStyle}>
+                  <details style={{ margin: "-4px 16px 14px 34px" }}>
                     <summary style={toolsSummaryStyle}>View tools</summary>
                     <ul style={toolListStyle}>
                       {server.tools.map((tool) => (
@@ -212,65 +185,32 @@ export function McpServersView({
           })}
         </ul>
       )}
-    </Page>
+    </ViewPage>
   );
 }
 
-function Page({ children }: { children: ReactNode }) {
-  return (
-    <div
-      style={{
-        height: "100%",
-        overflowY: "auto",
-        padding: "16px 20px 32px",
-        color: "var(--dsw-alias-label-primary)",
-      }}
-    >
-      <div style={{ maxWidth: 720 }}>{children}</div>
-    </div>
-  );
-}
-
-function mcpDot(
-  status: SessionMcpView["servers"][number]["status"],
-  enabled: boolean,
-): StateDotState {
-  if (!enabled) {
-    return "idle";
-  }
-  switch (status) {
-    case "connected":
-      return "done";
-    case "starting":
-      return "ongoing";
-    case "needs-auth":
-      return "warning";
-    case "error":
-      return "error";
-    default:
-      return "idle";
-  }
-}
-
-function serverDetail(
+function serverState(
   status: SessionMcpView["servers"][number]["status"],
   enabled: boolean,
   toolCount: number,
-): string {
+): { dot: StateDotState; detail: string } {
   if (!enabled) {
-    return "Off for this session";
+    return { dot: "idle", detail: "Off for this session" };
   }
   switch (status) {
     case "connected":
-      return `Connected · ${toolCount === 1 ? "1 tool" : `${toolCount} tools`}`;
+      return {
+        dot: "done",
+        detail: `Connected · ${toolCount === 1 ? "1 tool" : `${toolCount} tools`}`,
+      };
     case "needs-auth":
-      return "Sign-in required";
+      return { dot: "warning", detail: "Sign-in required" };
     case "starting":
-      return "Connecting…";
+      return { dot: "ongoing", detail: "Connecting…" };
     case "error":
-      return "Connection error";
+      return { dot: "error", detail: "Connection error" };
     default:
-      return "Unavailable";
+      return { dot: "idle", detail: "Unavailable" };
   }
 }
 
@@ -342,9 +282,6 @@ const serverDetailStyle = {
   fontSize: 12,
   lineHeight: 1.5,
   color: captionColor,
-} as const;
-const toolsStyle = {
-  margin: "-4px 16px 14px 34px",
 } as const;
 const toolsSummaryStyle = {
   width: "fit-content",

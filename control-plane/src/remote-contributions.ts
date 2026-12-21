@@ -28,36 +28,18 @@ type SandboxManagerRemote = RepositoryWorkspaceRemote &
   SandboxStatusRemote &
   SandboxSettingsRemote;
 
+type SandboxManagerRemoteMap = {
+  [K in keyof SandboxManagerRemote as `sandboxManager/${K}`]: SandboxManagerRemote[K];
+};
+
 declare module "@deepseek-ai/dsh-typert-protocol" {
   interface TypertRemoteNamespaceMap {
     sandboxManager: SandboxManagerRemote;
   }
 
-  interface TypertRemoteMap {
-    "sandboxManager/createRepositoryWorkspace": SandboxManagerRemote["createRepositoryWorkspace"];
-    "sandboxManager/getSecrets": SandboxManagerRemote["getSecrets"];
-    "sandboxManager/setGlobalSecret": SandboxManagerRemote["setGlobalSecret"];
-    "sandboxManager/setWorkspaceSecret": SandboxManagerRemote["setWorkspaceSecret"];
-    "sandboxManager/deleteGlobalSecret": SandboxManagerRemote["deleteGlobalSecret"];
-    "sandboxManager/deleteWorkspaceSecret": SandboxManagerRemote["deleteWorkspaceSecret"];
-    "sandboxManager/setGitHost": SandboxManagerRemote["setGitHost"];
-    "sandboxManager/deleteGitHost": SandboxManagerRemote["deleteGitHost"];
-    "sandboxManager/listMcpServers": SandboxManagerRemote["listMcpServers"];
-    "sandboxManager/setMcpServer": SandboxManagerRemote["setMcpServer"];
-    "sandboxManager/deleteMcpServer": SandboxManagerRemote["deleteMcpServer"];
-    "sandboxManager/retryMcpServer": SandboxManagerRemote["retryMcpServer"];
-    "sandboxManager/testMcpServer": SandboxManagerRemote["testMcpServer"];
-    "sandboxManager/startMcpAuthorization": SandboxManagerRemote["startMcpAuthorization"];
-    "sandboxManager/getInstructions": SandboxManagerRemote["getInstructions"];
-    "sandboxManager/setGlobalInstructions": SandboxManagerRemote["setGlobalInstructions"];
-    "sandboxManager/setWorkspaceInstructions": SandboxManagerRemote["setWorkspaceInstructions"];
-    "sandboxManager/getSessionProfile": SandboxManagerRemote["getSessionProfile"];
-    "sandboxManager/setSessionProfile": SandboxManagerRemote["setSessionProfile"];
-    "sandboxManager/getSessionMcp": SandboxManagerRemote["getSessionMcp"];
-    "sandboxManager/setSessionMcp": SandboxManagerRemote["setSessionMcp"];
-    "sandboxManager/getSandboxStatus": SandboxManagerRemote["getSandboxStatus"];
-    "sandboxManager/getSandboxSettings": SandboxManagerRemote["getSandboxSettings"];
-  }
+  // The mapped keys are the full remote surface of this package.
+  // eslint-disable-next-line @typescript-eslint/no-empty-object-type
+  interface TypertRemoteMap extends SandboxManagerRemoteMap {}
 }
 
 // typert accepts one contribution per package face and one remote contribution

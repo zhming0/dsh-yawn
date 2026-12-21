@@ -86,17 +86,25 @@ function runtime(
   };
 }
 
+function watchEnds(initial: readonly Row[] = []) {
+  const list = new FakeList();
+  if (initial.length > 0) {
+    list.publish(listOf(initial));
+  }
+  const finished: string[] = [];
+  const stop = watchTurnEnds(list, (summary) => {
+    finished.push(String(summary.id));
+  });
+  return { list, finished, stop };
+}
+
 describe("turn finished notifications", () => {
   afterEach(() => {
     vi.unstubAllGlobals();
   });
 
   it("reports one running→idle edge and nothing else", () => {
-    const list = new FakeList();
-    const finished: string[] = [];
-    const stop = watchTurnEnds(list, (summary) => {
-      finished.push(String(summary.id));
-    });
+    const { list, finished, stop } = watchEnds();
 
     list.publish(listOf([{ id: id("root"), running: true }]));
     expect(finished).toEqual([]);
@@ -117,24 +125,14 @@ describe("turn finished notifications", () => {
   });
 
   it("stays silent for a session that was already idle when the page loaded", () => {
-    const list = new FakeList();
-    list.publish(listOf([{ id: id("root"), running: false }]));
-    const finished: string[] = [];
-
-    watchTurnEnds(list, (summary) => {
-      finished.push(String(summary.id));
-    });
+    const { list, finished } = watchEnds([{ id: id("root"), running: false }]);
     list.publish(listOf([{ id: id("root"), running: false }]));
 
     expect(finished).toEqual([]);
   });
 
   it("ignores subagent turns, whose parent is still working", () => {
-    const list = new FakeList();
-    const finished: string[] = [];
-    watchTurnEnds(list, (summary) => {
-      finished.push(String(summary.id));
-    });
+    const { list, finished } = watchEnds();
 
     list.publish(
       listOf([{ id: id("child"), running: true, origin: "subagent" }]),

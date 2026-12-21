@@ -1,23 +1,18 @@
-import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { describe, expect, it } from "vitest";
 
 import {
   DockerBackend,
   testing as dockerTesting,
 } from "../../../src/sandbox/backends/docker.js";
+import { useTempDirectory } from "../../support/fakes.js";
 
 describe("docker backend", () => {
-  let directory: string;
-
-  beforeEach(async () => {
-    directory = await mkdtemp(join(tmpdir(), "dsh-yawn-control-plane-"));
-  });
-
-  afterEach(async () => {
-    await rm(directory, { recursive: true, force: true });
+  let directory = "";
+  useTempDirectory("dsh-yawn-control-plane-", (value) => {
+    directory = value;
   });
 
   it("derives stable sandbox names and parses docker inspect output", () => {

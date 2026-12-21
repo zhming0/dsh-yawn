@@ -1,4 +1,4 @@
-import { useEffect, useState, type ReactNode } from "react";
+import type { ReactNode } from "react";
 
 import {
   fileSizeText,
@@ -16,15 +16,13 @@ import type {
   SandboxStatusView,
 } from "../../sandbox/sandbox-status-remote.js";
 
-import { describeError } from "../shared/errors.js";
+import { usePollingView } from "../shared/use-polling-view.js";
+import { ViewPage } from "../shared/view-page.js";
 import { sandboxPhaseText } from "./sandbox-phase.js";
 
 export interface SandboxStatusActions {
   getSandboxStatus: (sessionId: string) => Promise<SandboxStatusView>;
 }
-
-type SandboxStatusTabProps = PropsRuntime<"conversation.view"> &
-  SandboxStatusActions;
 
 /**
  * The Sandbox view: what the session's sandbox is, and what the machine says
@@ -37,105 +35,71 @@ export function SandboxStatusTab({
   sessionId: id,
   useSession,
   getSandboxStatus,
-}: SandboxStatusTabProps) {
+}: PropsRuntime<"conversation.view"> & SandboxStatusActions) {
   const sessionId = String(id);
   const running = useSession((s) => s.running);
-  const [view, setView] = useState<SandboxStatusView>();
-  const [error, setError] = useState<string>();
-  const [fetchedAt, setFetchedAt] = useState<number>();
-
-  useEffect(() => {
-    let cancelled = false;
-    const fetch = () => {
-      getSandboxStatus(sessionId).then(
-        (next) => {
-          if (!cancelled) {
-            setView(next);
-            setError(undefined);
-            setFetchedAt(Date.now());
-          }
-        },
-        (reason: unknown) => {
-          if (!cancelled) {
-            setError(describeError(reason));
-          }
-        },
-      );
-    };
-    fetch();
-    // A turn is when a sandbox is provisioned, woken, or replaced, so the
-    // view follows the turn while one runs. A hibernation has no such edge to
-    // follow, hence the slower poll.
-    const timer = setInterval(fetch, running ? 5_000 : 60_000);
-    return () => {
-      cancelled = true;
-      clearInterval(timer);
-    };
-  }, [sessionId, running, getSandboxStatus]);
+  // A turn is when a sandbox is provisioned, woken, or replaced, so the view
+  // follows the turn while one runs. A hibernation has no such edge to follow,
+  // hence the slower poll.
+  const { view, error, fetchedAt } = usePollingView(
+    sessionId,
+    running,
+    getSandboxStatus,
+    true,
+  );
 
   return (
-    <div
-      style={{
-        height: "100%",
-        overflowY: "auto",
-        padding: "16px 20px 32px",
-        color: "var(--dsw-alias-label-primary)",
-      }}
-    >
-      <div style={{ maxWidth: 720 }}>
-        <header
+    <ViewPage>
+      <header
+        style={{
+          display: "flex",
+          alignItems: "baseline",
+          gap: 8,
+          marginBottom: 12,
+        }}
+      >
+        <h2 style={{ margin: 0, fontSize: 18 }}>Sandbox</h2>
+        {fetchedAt !== undefined && (
+          <span style={{ fontSize: 12, color: captionColor }}>
+            updated {new Date(fetchedAt).toLocaleTimeString()}
+          </span>
+        )}
+      </header>
+
+      {error !== undefined && (
+        <p
+          role="alert"
           style={{
-            display: "flex",
-            alignItems: "baseline",
-            gap: 8,
-            marginBottom: 12,
+            margin: "0 0 12px",
+            color: "var(--dsw-alias-label-error)",
           }}
         >
-          <h2 style={{ margin: 0, fontSize: 18 }}>Sandbox</h2>
-          {fetchedAt !== undefined && (
-            <span style={{ fontSize: 12, color: captionColor }}>
-              updated {new Date(fetchedAt).toLocaleTimeString()}
-            </span>
-          )}
-        </header>
+          {error}
+        </p>
+      )}
 
-        {error !== undefined && (
-          <p
-            role="alert"
-            style={{
-              margin: "0 0 12px",
-              color: "var(--dsw-alias-label-error)",
-            }}
-          >
-            {error}
+      {view?.phase !== undefined && (
+        <p role="status" style={{ margin: "0 0 12px", color: captionColor }}>
+          {sandboxPhaseText(view.phase)}
+        </p>
+      )}
+
+      {view?.sandbox === undefined ? (
+        view?.phase === undefined ? (
+          <p style={{ margin: 0, color: captionColor }}>
+            {view?.withoutSandbox
+              ? "This session runs without a sandbox: its preset has no file or shell tool."
+              : "This session has no sandbox yet. It is provisioned when you send the first prompt."}
           </p>
-        )}
-
-        {view?.phase !== undefined && (
-          <p role="status" style={{ margin: "0 0 12px", color: captionColor }}>
-            {sandboxPhaseText(view.phase)}
-          </p>
-        )}
-
-        {view?.sandbox === undefined ? (
-          view?.phase === undefined ? (
-            <p style={{ margin: 0, color: captionColor }}>
-              {view?.withoutSandbox
-                ? "This session runs without a sandbox: its preset has no file or shell tool."
-                : "This session has no sandbox yet. It is provisioned when you send the first prompt."}
-            </p>
-          ) : null
-        ) : (
-          <SandboxFacts
-            sandbox={view.sandbox}
-            live={view.live}
-            {...(view.previewDomain === undefined
-              ? {}
-              : { previewDomain: view.previewDomain })}
-          />
-        )}
-      </div>
-    </div>
+        ) : null
+      ) : (
+        <SandboxFacts
+          sandbox={view.sandbox}
+          live={view.live}
+          previewDomain={view.previewDomain}
+        />
+      )}
+    </ViewPage>
   );
 }
 
@@ -146,7 +110,7 @@ function SandboxFacts({
 }: {
   sandbox: SandboxHostFacts;
   live: SandboxLiveFacts | undefined;
-  previewDomain?: string;
+  previewDomain?: string | undefined;
 }) {
   const { state } = sandbox;
   return (
@@ -320,14 +284,13 @@ const captionColor = "var(--dsw-alias-label-caption)";
  */
 function withPreviewPort(host: string, port: string): string | undefined {
   const trimmed = port.trim();
-  if (!/^\d{1,5}$/.test(trimmed)) {
-    return undefined;
-  }
   const number = Number(trimmed);
-  if (number < 1 || number > 65_535) {
-    return undefined;
-  }
-  if (!/^[a-z0-9-]+-p\d{1,5}\./.test(host)) {
+  if (
+    !/^\d{1,5}$/.test(trimmed) ||
+    number < 1 ||
+    number > 65_535 ||
+    !/^[a-z0-9-]+-p\d{1,5}\./.test(host)
+  ) {
     return undefined;
   }
   return host.replace(/-p\d{1,5}\./, `-p${trimmed}.`);

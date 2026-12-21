@@ -1,20 +1,12 @@
 import { execFile } from "node:child_process";
-import {
-  mkdir,
-  mkdtemp,
-  readFile,
-  rm,
-  stat,
-  writeFile,
-} from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { mkdir, readFile, stat, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { promisify } from "node:util";
 
 import { Code, ConnectError } from "@connectrpc/connect";
 import { Context, Service, symbols } from "@deepseek-ai/cordis";
 import type { Agent } from "@deepseek-ai/dsh-agent";
-import { afterEach, describe, expect, it } from "vitest";
+import { describe, expect, it } from "vitest";
 
 import type { RunnerClient } from "../../src/core/runner-client.js";
 import { FileType } from "../../src/gen/dsh/yawn/v1/runner_pb.js";
@@ -30,22 +22,11 @@ import {
   slugForName,
 } from "../../src/creator/store.js";
 import type { SandboxManager } from "../../src/sandbox/manager/sandbox-manager.js";
+import { tempDirectoryFactory } from "../support/fakes.js";
 
 const execFileAsync = promisify(execFile);
-const temporaryDirectories: string[] = [];
+const temporary = tempDirectoryFactory("dsh-yawn-creator-");
 const ROOT = "/workspace/repo/plugin";
-
-async function temporary(): Promise<string> {
-  const directory = await mkdtemp(join(tmpdir(), "dsh-yawn-creator-"));
-  temporaryDirectories.push(directory);
-  return directory;
-}
-
-afterEach(async () => {
-  for (const directory of temporaryDirectories.splice(0)) {
-    await rm(directory, { recursive: true, force: true });
-  }
-});
 
 interface FakeOptions {
   readonly truncated?: boolean;
@@ -99,6 +80,13 @@ function fakeSandbox(client: RunnerClient): SandboxManager {
   } as unknown as SandboxManager;
 }
 
+function sandboxWith(
+  files: Record<string, string>,
+  options: FakeOptions = {},
+): SandboxManager {
+  return fakeSandbox(fakeClient(files, options));
+}
+
 function fakeAgents(
   agent: Agent | undefined = {
     session: { header: { id: "session-1" } },
@@ -116,23 +104,46 @@ function fakeInstall(calls: string[]): (path: string) => Promise<unknown> {
 
 const packageJson = JSON.stringify({ name: "demo", version: "1.0.0" });
 
+/** The standard install call, with per-test overrides. */
+function installer(
+  home: string,
+  options: {
+    spec?: string;
+    files?: Record<string, string>;
+    client?: FakeOptions;
+    sandbox?: SandboxManager;
+    agents?: { currentInitiator(): Agent | undefined };
+    install?: (path: string) => Promise<unknown>;
+  } = {},
+) {
+  return {
+    spec: options.spec ?? ROOT,
+    profile: { home, dir: join(home, "profiles", "web") },
+    sandbox:
+      options.sandbox ??
+      sandboxWith(
+        options.files ?? { "package.json": packageJson },
+        options.client,
+      ),
+    agents: options.agents ?? fakeAgents(),
+    install: options.install ?? fakeInstall([]),
+  };
+}
+
 describe("installFromSandbox", () => {
   it("snapshots a workspace package and installs the stored version", async () => {
     const home = await temporary();
     const calls: string[] = [];
-    const result = await installFromSandbox({
-      spec: ROOT,
-      profile: { home, dir: join(home, "profiles", "web") },
-      sandbox: fakeSandbox(
-        fakeClient({
+    const result = await installFromSandbox(
+      installer(home, {
+        files: {
           "package.json": packageJson,
           "index.js": "export const value = 1;",
           "cordis.patch.yml": "- insert: []\n",
-        }),
-      ),
-      agents: fakeAgents(),
-      install: fakeInstall(calls),
-    });
+        },
+        install: fakeInstall(calls),
+      }),
+    );
 
     expect(result).toMatchObject({ application: "applied" });
     expect(calls).toHaveLength(1);
@@ -162,16 +173,14 @@ describe("installFromSandbox", () => {
   it("stores a refused attempt without advancing latest", async () => {
     const home = await temporary();
     const calls: string[] = [];
-    await installFromSandbox({
-      spec: ROOT,
-      profile: { home, dir: join(home, "profiles", "web") },
-      sandbox: fakeSandbox(fakeClient({ "package.json": packageJson })),
-      agents: fakeAgents(),
-      install: async (path: string) => {
-        calls.push(path);
-        return { application: "failed", warnings: [] };
-      },
-    });
+    await installFromSandbox(
+      installer(home, {
+        install: async (path: string) => {
+          calls.push(path);
+          return { application: "failed", warnings: [] };
+        },
+      }),
+    );
     const store = join(creatorPluginsRoot(home), slugForName("demo"));
     const meta = await readMeta(store);
     expect(meta?.latest).toBe("");
@@ -186,13 +195,9 @@ describe("installFromSandbox", () => {
     for (const spec of [`file:${ROOT}`, `link:${ROOT}`]) {
       const home = await temporary();
       const calls: string[] = [];
-      await installFromSandbox({
-        spec,
-        profile: { home, dir: join(home, "profiles", "web") },
-        sandbox: fakeSandbox(fakeClient({ "package.json": packageJson })),
-        agents: fakeAgents(),
-        install: fakeInstall(calls),
-      });
+      await installFromSandbox(
+        installer(home, { spec, install: fakeInstall(calls) }),
+      );
       expect(calls[0]).toContain(join("creator-plugins", slugForName("demo")));
     }
   });
@@ -201,13 +206,12 @@ describe("installFromSandbox", () => {
     const home = await temporary();
     const calls: string[] = [];
     await expect(
-      installFromSandbox({
-        spec: ROOT,
-        profile: { home, dir: join(home, "profiles", "web") },
-        sandbox: fakeSandbox(fakeClient({ "package.json": packageJson })),
-        agents: { currentInitiator: () => undefined },
-        install: fakeInstall(calls),
-      }),
+      installFromSandbox(
+        installer(home, {
+          agents: { currentInitiator: () => undefined },
+          install: fakeInstall(calls),
+        }),
+      ),
     ).resolves.toBeUndefined();
     expect(calls).toEqual([]);
   });
@@ -215,12 +219,7 @@ describe("installFromSandbox", () => {
   it("passes host paths and registry specs through untouched", async () => {
     const home = await temporary();
     const calls: string[] = [];
-    const options = {
-      profile: { home, dir: join(home, "profiles", "web") },
-      sandbox: fakeSandbox(fakeClient({ "package.json": packageJson })),
-      agents: fakeAgents(),
-      install: fakeInstall(calls),
-    };
+    const options = installer(home, { install: fakeInstall(calls) });
     expect(
       await installFromSandbox({ ...options, spec: "/data/plugin" }),
     ).toBeUndefined();
@@ -233,115 +232,78 @@ describe("installFromSandbox", () => {
   it("refuses a canonical path that leaves the workspace", async () => {
     const home = await temporary();
     await expect(
-      installFromSandbox({
-        spec: ROOT,
-        profile: { home, dir: join(home, "profiles", "web") },
-        sandbox: fakeSandbox(
-          fakeClient(
-            { "package.json": packageJson },
-            { canonical: "/etc/passwd" },
-          ),
-        ),
-        agents: fakeAgents(),
-        install: fakeInstall([]),
-      }),
+      installFromSandbox(
+        installer(home, { client: { canonical: "/etc/passwd" } }),
+      ),
     ).rejects.toThrow(/inside this session's workspace/);
   });
 
   it("refuses a truncated tree", async () => {
     const home = await temporary();
     await expect(
-      installFromSandbox({
-        spec: ROOT,
-        profile: { home, dir: join(home, "profiles", "web") },
-        sandbox: fakeSandbox(
-          fakeClient({ "package.json": packageJson }, { truncated: true }),
-        ),
-        agents: fakeAgents(),
-        install: fakeInstall([]),
-      }),
+      installFromSandbox(installer(home, { client: { truncated: true } })),
     ).rejects.toThrow(/more than 5000 entries/);
   });
 
   it("refuses a file over the per-file limit", async () => {
     const home = await temporary();
     await expect(
-      installFromSandbox({
-        spec: ROOT,
-        profile: { home, dir: join(home, "profiles", "web") },
-        sandbox: fakeSandbox(
-          fakeClient(
-            { "package.json": packageJson },
-            {
-              readError: new ConnectError(
-                "file exceeds max_bytes",
-                Code.ResourceExhausted,
-              ),
-            },
-          ),
-        ),
-        agents: fakeAgents(),
-        install: fakeInstall([]),
-      }),
+      installFromSandbox(
+        installer(home, {
+          client: {
+            readError: new ConnectError(
+              "file exceeds max_bytes",
+              Code.ResourceExhausted,
+            ),
+          },
+        }),
+      ),
     ).rejects.toThrow(/larger than/);
   });
 
   it("warns when a checkout base is older than the stored latest", async () => {
     const home = await temporary();
-    const profile = { home, dir: join(home, "profiles", "web") };
-    const sandbox = fakeSandbox(
-      fakeClient({ "package.json": packageJson, "index.js": "v1" }),
-    );
     const calls: string[] = [];
-    await installFromSandbox({
-      spec: ROOT,
-      profile,
-      sandbox,
-      agents: fakeAgents(),
-      install: fakeInstall(calls),
-    });
+    await installFromSandbox(
+      installer(home, {
+        files: { "package.json": packageJson, "index.js": "v1" },
+        install: fakeInstall(calls),
+      }),
+    );
     const store = join(creatorPluginsRoot(home), slugForName("demo"));
     const first = await readMeta(store);
     expect(first).toBeDefined();
     const firstHash = first?.latest ?? "";
 
-    const second = {
-      spec: ROOT,
-      profile,
-      sandbox: fakeSandbox(
-        fakeClient({ "package.json": packageJson, "index.js": "v2" }),
-      ),
-      agents: fakeAgents(),
+    const second = installer(home, {
+      files: { "package.json": packageJson, "index.js": "v2" },
       install: async (path: string) => {
         calls.push(path);
         return { application: "applied", warnings: [] as string[] };
       },
-    };
+    });
     const secondResult = (await installFromSandbox(second)) as {
       warnings: string[];
     };
     expect(secondResult.warnings).toEqual([]);
     const latest = (await readMeta(store))?.latest;
 
-    const thirdResult = (await installFromSandbox({
-      spec: ROOT,
-      profile,
-      sandbox: fakeSandbox(
-        fakeClient({
+    const thirdResult = (await installFromSandbox(
+      installer(home, {
+        files: {
           "package.json": packageJson,
           "index.js": "v3",
           ".dsh-plugin-source.json": JSON.stringify({
             name: "demo",
             version: firstHash,
           }),
-        }),
-      ),
-      agents: fakeAgents(),
-      install: async (path: string) => {
-        calls.push(path);
-        return { application: "applied", warnings: [] as string[] };
-      },
-    })) as { warnings: string[] };
+        },
+        install: async (path: string) => {
+          calls.push(path);
+          return { application: "applied", warnings: [] as string[] };
+        },
+      }),
+    )) as { warnings: string[] };
     expect(latest).not.toBe(firstHash);
     expect(thirdResult.warnings[0]).toMatch(/last installed/);
   });
@@ -377,7 +339,7 @@ describe("wrapPluginManager remove", () => {
     const manager = new FakeManager();
     const undo = wrapPluginManager(
       manager,
-      fakeSandbox(fakeClient({ "package.json": packageJson })),
+      sandboxWith({ "package.json": packageJson }),
       { home, dir: profileDir },
       fakeAgents(),
     );
@@ -411,7 +373,7 @@ describe("wrapPluginManager", () => {
       proxy) as unknown as PluginManagerLike;
     const undo = wrapPluginManager(
       raw,
-      fakeSandbox(fakeClient({ "package.json": packageJson })),
+      sandboxWith({ "package.json": packageJson }),
       { home, dir: join(home, "profiles", "web") },
       fakeAgents(),
     );

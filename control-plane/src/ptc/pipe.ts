@@ -12,6 +12,7 @@
 import { Duplex } from "node:stream";
 
 import type { RunResponse, RunStart } from "../gen/dsh/yawn/v1/ptc_pb.js";
+import { toError } from "../core/errors.js";
 import { MessageQueue } from "../core/message-queue.js";
 import type {
   PtcRunRequestMessage,
@@ -103,7 +104,7 @@ class PtcChannel extends Duplex {
       });
       callback();
     } catch (error) {
-      callback(error instanceof Error ? error : new Error(String(error)));
+      callback(toError(error));
     }
   }
 

@@ -23,10 +23,13 @@ import { realpathSync } from "node:fs";
 import { mkdir } from "node:fs/promises";
 import { join } from "node:path";
 
-import { symbols, type Context } from "@deepseek-ai/cordis";
+import type { Context } from "@deepseek-ai/cordis";
 // Type-only: puts the optional `workspaceController` service on the Context.
 import type {} from "@deepseek-ai/dsh-api-workspace-controller";
 import { RemoteError } from "@deepseek-ai/dsh-typert-protocol";
+
+import { errorMessage } from "../core/errors.js";
+import { originalService, replaceProperty } from "../core/property.js";
 
 export const SCRATCH_WORKSPACE_TITLE = "Scratch";
 
@@ -60,7 +63,7 @@ export function apply(ctx: Context): void {
       registryCtx
         .logger("sandbox")
         .warn(
-          `cannot register the Scratch workspace at ${path}: ${error instanceof Error ? error.message : String(error)}`,
+          `cannot register the Scratch workspace at ${path}: ${errorMessage(error)}`,
         );
     }
   });
@@ -74,10 +77,7 @@ export function apply(ctx: Context): void {
       ) as ScratchRegistry;
       // The service is a cordis proxy; wrap the instance behind it, as an own
       // property, so the stock prototype and its remote markers stay intact.
-      const controller =
-        (Reflect.get(controllerCtx.workspaceController, symbols.original) as
-          | object
-          | undefined) ?? controllerCtx.workspaceController;
+      const controller = originalService(controllerCtx.workspaceController);
       const stock = Reflect.get(controller, "delete") as DeleteWorkspace;
       const guarded: DeleteWorkspace = async function (this: unknown, request) {
         if (registry.get(request.workspaceId)?.path === path) {
@@ -89,14 +89,8 @@ export function apply(ctx: Context): void {
         }
         return stock.call(this, request);
       };
-      Object.defineProperty(controller, "delete", {
-        configurable: true,
-        writable: true,
-        value: guarded,
-      });
-      controllerCtx.effect(() => () => {
-        Reflect.deleteProperty(controller, "delete");
-      });
+      const restore = replaceProperty(controller, "delete", guarded);
+      controllerCtx.effect(() => () => restore());
     },
   );
 }

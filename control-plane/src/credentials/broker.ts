@@ -1,5 +1,5 @@
-import { chmod, mkdir, readFile, rename, writeFile } from "node:fs/promises";
-import { dirname } from "node:path";
+import { JsonStateFile } from "../core/atomic-file.js";
+import { isRecord, isStringRecord } from "../core/validation.js";
 
 import {
   ENVIRONMENT_NAME,
@@ -56,31 +56,23 @@ export class CredentialBroker {
     workspaces: {},
     gitHosts: [],
   };
-  private writeChain: Promise<void> = Promise.resolve();
+  private readonly file: JsonStateFile<BrokerFile>;
 
-  constructor(private readonly options: BrokerOptions) {}
+  constructor(options: BrokerOptions) {
+    this.file = new JsonStateFile(
+      options.path,
+      parseBrokerFile,
+      emptyBrokerFile,
+    );
+  }
 
   async initialize(): Promise<void> {
-    await mkdir(dirname(this.options.path), { recursive: true, mode: 0o700 });
-    await this.refresh();
+    this.state = await this.file.initialize();
   }
 
   /** Pick up changes made by the companion CLI before the next command runs. */
   async refresh(): Promise<void> {
-    // A failed write reports only to its caller; a later refresh must still
-    // read the file instead of inheriting the rejected chain.
-    await this.writeChain.catch(() => undefined);
-    try {
-      this.state = parseBrokerFile(
-        JSON.parse(await readFile(this.options.path, "utf8")),
-      );
-    } catch (error) {
-      if (isNotFound(error)) {
-        this.state = { version: 3, secrets: {}, workspaces: {}, gitHosts: [] };
-      } else {
-        throw error;
-      }
-    }
+    this.state = await this.file.refresh();
   }
 
   /**
@@ -261,18 +253,7 @@ export class CredentialBroker {
   }
 
   private persist(): Promise<void> {
-    const snapshot = `${JSON.stringify(this.state, null, 2)}\n`;
-    // Chain off a handled promise: a write that failed (a full or read-only
-    // state directory) must not reject every write that follows it.
-    this.writeChain = this.writeChain
-      .catch(() => undefined)
-      .then(async () => {
-        const temporary = `${this.options.path}.${process.pid}.tmp`;
-        await writeFile(temporary, snapshot, { mode: 0o600 });
-        await chmod(temporary, 0o600);
-        await rename(temporary, this.options.path);
-      });
-    return this.writeChain;
+    return this.file.write(this.state);
   }
 }
 
@@ -334,34 +315,20 @@ function workspaceKey(repositoryUrl: string): string {
   }
 }
 
-function isSecretRecord(value: unknown): value is Record<string, string> {
-  return (
-    typeof value === "object" &&
-    value !== null &&
-    !Array.isArray(value) &&
-    Object.values(value).every((entry) => typeof entry === "string")
-  );
-}
-
 function isWorkspaceScopeMap(
   value: unknown,
 ): value is Record<string, Record<string, string>> {
-  return (
-    typeof value === "object" &&
-    value !== null &&
-    !Array.isArray(value) &&
-    Object.values(value).every(isSecretRecord)
-  );
+  return isRecord(value) && Object.values(value).every(isStringRecord);
 }
 
 function parseGitHosts(value: unknown): GitHostCredential[] {
   if (!Array.isArray(value)) {
-    throw new Error("credential broker file has an unsupported format");
+    unsupportedBrokerFile();
   }
   const hosts = new Map<string, GitHostCredential>();
   for (const entry of value) {
     if (!isGitHostCredential(entry)) {
-      throw new Error("credential broker file has an unsupported format");
+      unsupportedBrokerFile();
     }
     try {
       const host = normalizeGitHost(entry.host);
@@ -371,7 +338,7 @@ function parseGitHosts(value: unknown): GitHostCredential[] {
         secret: normalizeGitSecretName(entry.secret),
       });
     } catch {
-      throw new Error("credential broker file has an unsupported format");
+      unsupportedBrokerFile();
     }
   }
   return [...hosts.values()];
@@ -379,14 +346,11 @@ function parseGitHosts(value: unknown): GitHostCredential[] {
 
 function parseBrokerFile(value: unknown): BrokerFile {
   if (
-    typeof value !== "object" ||
-    value === null ||
-    !("version" in value) ||
+    !isRecord(value) ||
     (value.version !== 1 && value.version !== 2 && value.version !== 3) ||
-    !("secrets" in value) ||
-    !isSecretRecord(value.secrets)
+    !isStringRecord(value.secrets)
   ) {
-    throw new Error("credential broker file has an unsupported format");
+    unsupportedBrokerFile();
   }
   if (value.version === 1) {
     return {
@@ -396,8 +360,8 @@ function parseBrokerFile(value: unknown): BrokerFile {
       gitHosts: [],
     };
   }
-  if (!("workspaces" in value) || !isWorkspaceScopeMap(value.workspaces)) {
-    throw new Error("credential broker file has an unsupported format");
+  if (!isWorkspaceScopeMap(value.workspaces)) {
+    unsupportedBrokerFile();
   }
   if (value.version === 2) {
     return {
@@ -406,9 +370,6 @@ function parseBrokerFile(value: unknown): BrokerFile {
       workspaces: value.workspaces,
       gitHosts: [],
     };
-  }
-  if (!("gitHosts" in value)) {
-    throw new Error("credential broker file has an unsupported format");
   }
   // Keep only the known fields so retired ones (like the removed device-flow
   // token) drop out of the file on the next write.
@@ -420,6 +381,10 @@ function parseBrokerFile(value: unknown): BrokerFile {
   };
 }
 
-function isNotFound(error: unknown): error is NodeJS.ErrnoException {
-  return error instanceof Error && "code" in error && error.code === "ENOENT";
+function emptyBrokerFile(): BrokerFile {
+  return { version: 3, secrets: {}, workspaces: {}, gitHosts: [] };
+}
+
+function unsupportedBrokerFile(): never {
+  throw new Error("credential broker file has an unsupported format");
 }

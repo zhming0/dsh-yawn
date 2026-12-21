@@ -9,6 +9,8 @@
  * @module @zhming0/dsh-yawn/message-queue
  */
 
+import { toError } from "./errors.js";
+
 export class MessageQueue<T> implements AsyncIterable<T> {
   private readonly buffered: T[] = [];
   private waiting:
@@ -61,8 +63,7 @@ export class MessageQueue<T> implements AsyncIterable<T> {
         });
       },
       throw: (error: unknown) => {
-        const failure =
-          error instanceof Error ? error : new Error(String(error));
+        const failure = toError(error);
         this.ended = true;
         this.failure = failure;
         const waiting = this.waiting;

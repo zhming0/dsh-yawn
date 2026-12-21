@@ -1,5 +1,6 @@
 import type { IncomingMessage, ServerResponse } from "node:http";
 
+import { errorMessage } from "../core/errors.js";
 import type { PreviewTarget } from "./preview.js";
 import type {
   HttpProxyRequestMessage,
@@ -22,12 +23,12 @@ export interface PreviewGateway {
 
 export interface PreviewRelayOptions {
   gateway: PreviewGateway;
-  log?: (message: string) => void;
+  log?: ((message: string) => void) | undefined;
   /**
    * Called for each relayed preview request. Preview traffic is a user
    * looking at the sandbox, so it counts as session activity.
    */
-  onPreviewHit?: (sandboxId: string) => void;
+  onPreviewHit?: ((sandboxId: string) => void) | undefined;
 }
 
 /**
@@ -132,7 +133,7 @@ export class PreviewRelay {
       }
       response.end();
     } catch (error) {
-      const message = error instanceof Error ? error.message : String(error);
+      const message = errorMessage(error);
       this.log(`preview: ${target.sandboxId}: ${message}`);
       if (response.headersSent) {
         response.destroy(error instanceof Error ? error : undefined);
@@ -178,7 +179,7 @@ async function* previewMessages(
   const headers: Array<{ name: string; value: string }> = [];
   for (const [name, value] of Object.entries(request.headers)) {
     const header = name.toLowerCase();
-    if (HOP_BY_HOP.has(header)) {
+    if (HOP_BY_HOP.has(header) || value === undefined) {
       continue;
     }
     // Node folds repeatable headers into comma-joined strings except
@@ -187,7 +188,7 @@ async function* previewMessages(
       for (const entry of value) {
         headers.push({ name: header, value: entry });
       }
-    } else if (value !== undefined) {
+    } else {
       headers.push({ name: header, value });
     }
   }

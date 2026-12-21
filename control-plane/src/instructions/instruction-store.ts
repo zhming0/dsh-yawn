@@ -1,5 +1,5 @@
-import { chmod, mkdir, readFile, rename, writeFile } from "node:fs/promises";
-import { dirname } from "node:path";
+import { JsonStateFile } from "../core/atomic-file.js";
+import { isObject, isRecord } from "../core/validation.js";
 
 export const MAX_INSTRUCTIONS_BYTES = 65_536;
 
@@ -12,21 +12,18 @@ interface InstructionFile {
 /** Durable UI-managed instruction layers, kept outside repository checkouts. */
 export class InstructionStore {
   private state: InstructionFile = { version: 1, global: "", workspaces: {} };
-  private writeChain: Promise<void> = Promise.resolve();
+  private readonly file: JsonStateFile<InstructionFile>;
 
-  constructor(private readonly path: string) {}
+  constructor(path: string) {
+    this.file = new JsonStateFile(path, parseInstructionFile, () => ({
+      version: 1,
+      global: "",
+      workspaces: {},
+    }));
+  }
 
   async initialize(): Promise<void> {
-    await mkdir(dirname(this.path), { recursive: true, mode: 0o700 });
-    try {
-      this.state = parseInstructionFile(
-        JSON.parse(await readFile(this.path, "utf8")),
-      );
-    } catch (error) {
-      if (!isNotFound(error)) {
-        throw error;
-      }
-    }
+    this.state = await this.file.initialize();
   }
 
   global(): string {
@@ -58,18 +55,7 @@ export class InstructionStore {
   }
 
   private persist(): Promise<void> {
-    const snapshot = `${JSON.stringify(this.state, null, 2)}\n`;
-    // Chain off a handled promise: a write that failed (a full or read-only
-    // state directory) must not reject every write that follows it.
-    this.writeChain = this.writeChain
-      .catch(() => undefined)
-      .then(async () => {
-        const temporary = `${this.path}.${process.pid}.tmp`;
-        await writeFile(temporary, snapshot, { mode: 0o600 });
-        await chmod(temporary, 0o600);
-        await rename(temporary, this.path);
-      });
-    return this.writeChain;
+    return this.file.write(this.state);
   }
 }
 
@@ -90,17 +76,11 @@ function assertWithinLimit(global: string, workspace: string): void {
 
 function parseInstructionFile(value: unknown): InstructionFile {
   if (
-    typeof value !== "object" ||
-    value === null ||
-    !("version" in value) ||
+    !isObject(value) ||
     value.version !== 1 ||
-    !("global" in value) ||
     typeof value.global !== "string" ||
-    !("workspaces" in value) ||
-    typeof value.workspaces !== "object" ||
-    value.workspaces === null ||
-    Array.isArray(value.workspaces) ||
-    Object.values(value.workspaces).some((entry) => typeof entry !== "string")
+    !isRecord(value.workspaces) ||
+    !Object.values(value.workspaces).every((entry) => typeof entry === "string")
   ) {
     throw new Error("instruction file has an unsupported format");
   }
@@ -113,8 +93,4 @@ function parseInstructionFile(value: unknown): InstructionFile {
     assertWithinLimit(parsed.global, workspace);
   }
   return parsed;
-}
-
-function isNotFound(error: unknown): error is NodeJS.ErrnoException {
-  return error instanceof Error && "code" in error && error.code === "ENOENT";
 }

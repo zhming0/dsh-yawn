@@ -1,4 +1,4 @@
-import { useEffect, useState, type FormEvent } from "react";
+import { useState, type FormEvent } from "react";
 
 import { Button } from "@deepseek-ai/dsh-client-ui-primitives";
 import type { SettingsSectionOwnerProps } from "@deepseek-ai/dsh-client-ui-settings/client";
@@ -6,10 +6,16 @@ import type { SettingsSectionOwnerProps } from "@deepseek-ai/dsh-client-ui-setti
 import type { InstructionSettingsView } from "../../instructions/instructions-remote.js";
 import { describeError } from "../shared/errors.js";
 import {
-  introStyle,
-  sectionStyle,
-  titleStyle,
+  noteStyle,
+  pageErrorStyle,
+  pageSuccessStyle,
 } from "../shared/settings-page-style.js";
+import {
+  ErrorLine,
+  LoadingLine,
+  SettingsSection,
+} from "../shared/settings-ui.js";
+import { useSettingsResource } from "../shared/use-settings-resource.js";
 import { GLOBAL_SCOPE, ScopeSelector } from "../shared/scope-selector.js";
 
 interface InstructionActions {
@@ -21,29 +27,18 @@ interface InstructionActions {
   ) => Promise<InstructionSettingsView>;
 }
 
-interface InstructionsSettingsProps
-  extends SettingsSectionOwnerProps,
-    InstructionActions {}
-
 /** Settings page for UI-managed global and per-repository AGENTS.md layers. */
 export function InstructionsSettings({
   getInstructions,
   setGlobalInstructions,
   setWorkspaceInstructions,
-}: InstructionsSettingsProps) {
-  const [settings, setSettings] = useState<InstructionSettingsView>();
+}: SettingsSectionOwnerProps & InstructionActions) {
+  const { settings, pending, error, setError, run } =
+    useSettingsResource(getInstructions);
   const [scope, setScope] = useState(GLOBAL_SCOPE);
   /** One draft per scope, so switching away keeps unsaved text. */
   const [drafts, setDrafts] = useState<Record<string, string>>({});
-  const [pending, setPending] = useState(false);
   const [status, setStatus] = useState<string>();
-  const [error, setError] = useState<string>();
-
-  useEffect(() => {
-    getInstructions().then(setSettings, (reason) =>
-      setError(describeError(reason)),
-    );
-  }, [getInstructions]);
 
   const saved = contentFor(settings, scope);
   const draft = drafts[scope] ?? saved;
@@ -52,15 +47,14 @@ export function InstructionsSettings({
     if (pending || settings === undefined) {
       return;
     }
-    setPending(true);
     setStatus(undefined);
     setError(undefined);
     try {
-      const updated =
+      const updated = await run(() =>
         scope === GLOBAL_SCOPE
-          ? await setGlobalInstructions(draft)
-          : await setWorkspaceInstructions(scope, draft);
-      setSettings(updated);
+          ? setGlobalInstructions(draft)
+          : setWorkspaceInstructions(scope, draft),
+      );
       setDrafts((current) => ({
         ...current,
         [scope]: contentFor(updated, scope),
@@ -68,25 +62,15 @@ export function InstructionsSettings({
       setStatus("Saved");
     } catch (reason) {
       setError(describeError(reason));
-    } finally {
-      setPending(false);
     }
   };
 
   return (
-    <section style={sectionStyle}>
-      <h2 style={titleStyle}>Instructions</h2>
-      <p style={introStyle}>
-        Add instructions without changing a repository. Global instructions
-        apply everywhere; workspace instructions add guidance for one
-        repository.
-      </p>
-
-      {settings === undefined && error === undefined ? (
-        <p style={{ margin: 0, color: "var(--dsw-alias-label-secondary)" }}>
-          Loading…
-        </p>
-      ) : null}
+    <SettingsSection
+      title="Instructions"
+      intro="Add instructions without changing a repository. Global instructions apply everywhere; workspace instructions add guidance for one repository."
+    >
+      {settings === undefined && error === undefined ? <LoadingLine /> : null}
 
       {settings !== undefined ? (
         <form onSubmit={save}>
@@ -176,8 +160,8 @@ export function InstructionsSettings({
             <p
               role="status"
               style={{
+                ...pageSuccessStyle,
                 margin: "12px 0 0",
-                color: "var(--dsw-alias-state-success-primary)",
               }}
             >
               {status}
@@ -187,31 +171,16 @@ export function InstructionsSettings({
       ) : null}
 
       {error !== undefined ? (
-        <p
-          role="alert"
-          style={{
-            margin: 0,
-            color: "var(--dsw-alias-state-error-primary)",
-          }}
-        >
-          {error}
-        </p>
+        <ErrorLine message={error} style={pageErrorStyle} />
       ) : null}
 
-      <p
-        style={{
-          margin: 0,
-          color: "var(--dsw-alias-label-secondary)",
-          fontSize: 13,
-          lineHeight: 1.5,
-        }}
-      >
+      <p style={noteStyle}>
         Changes apply to the next model request, usually after your next
         message. Checked-in and nested AGENTS.md files remain active. Empty the
         editor and save to clear this scope. Global plus workspace instructions
         may total up to 65,536 UTF-8 bytes.
       </p>
-    </section>
+    </SettingsSection>
   );
 }
 
@@ -222,11 +191,9 @@ function contentFor(
   if (settings === undefined) {
     return "";
   }
-  if (scope === GLOBAL_SCOPE) {
-    return settings.global;
-  }
-  return (
-    settings.workspaces.find((workspace) => workspace.repositoryUrl === scope)
-      ?.content ?? ""
-  );
+  return scope === GLOBAL_SCOPE
+    ? settings.global
+    : (settings.workspaces.find(
+        (workspace) => workspace.repositoryUrl === scope,
+      )?.content ?? "");
 }

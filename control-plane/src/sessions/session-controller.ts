@@ -20,9 +20,11 @@
  * @module @zhming0/dsh-yawn/session-controller
  */
 
-import { symbols, type Context } from "@deepseek-ai/cordis";
+import type { Context } from "@deepseek-ai/cordis";
 import type {} from "@deepseek-ai/dsh-agent";
 import type {} from "@deepseek-ai/dsh-api-session-controller";
+
+import { originalService, replaceProperty } from "../core/property.js";
 
 type SessionControllerService = Context["sessionController"];
 type SessionAgents = Pick<Context["agents"], "withoutInitiator">;
@@ -45,14 +47,7 @@ export function createWithoutInitiator(
   ): ReturnType<CreateSession> {
     return agents.withoutInitiator(() => stock.call(this, request));
   };
-  Object.defineProperty(controller, "create", {
-    configurable: true,
-    writable: true,
-    value: wrapped,
-  });
-  return () => {
-    Reflect.deleteProperty(controller, "create");
-  };
+  return replaceProperty(controller, "create", wrapped);
 }
 
 export const name = "sandbox-session-controller";
@@ -65,10 +60,7 @@ export function apply(ctx: Context): void {
   ctx.inject(["sessionController", "agents"], (scope) => {
     // `scope.sessionController` is a cordis proxy that rebinds `this.ctx` per
     // caller; define the wrapper on the instance behind it.
-    const controller =
-      (Reflect.get(scope.sessionController, symbols.original) as
-        | SessionControllerService
-        | undefined) ?? scope.sessionController;
+    const controller = originalService(scope.sessionController);
     scope.effect(() => createWithoutInitiator(controller, scope.agents));
   });
 }

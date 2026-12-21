@@ -1,4 +1,7 @@
+import { errorMessage } from "../../core/errors.js";
+
 /** What the idle controller needs from the lifecycle. */
+
 export interface IdleScheduleHooks {
   /**
    * Delay after the last activity before a session may suspend. Per session,
@@ -57,7 +60,7 @@ export class IdleSchedule {
           // Say so: a checkpoint that keeps failing would otherwise keep the
           // sandbox running in silence.
           this.hooks.warn(
-            `could not suspend ${sessionId}, retrying after the idle delay: ${error instanceof Error ? error.message : String(error)}`,
+            `could not suspend ${sessionId}, retrying after the idle delay: ${errorMessage(error)}`,
           );
           if ((this.activity.get(sessionId) ?? 0) === activity) {
             this.schedule(sessionId);

@@ -1,6 +1,6 @@
 import { useState } from "react";
 
-import { Button, Input } from "@deepseek-ai/dsh-client-ui-primitives";
+import { Input } from "@deepseek-ai/dsh-client-ui-primitives";
 
 import {
   DAY,
@@ -10,15 +10,26 @@ import {
   sectionHeadingStyle,
   type TimerKey,
 } from "./settings-shared.js";
-import { controlStyle } from "../shared/settings-page-style.js";
+import {
+  controlStyle,
+  secondaryTextStyle,
+} from "../shared/settings-page-style.js";
+import { SmallButton } from "../shared/settings-ui.js";
+
+const rowStyle = {
+  display: "flex",
+  alignItems: "center",
+  gap: 8,
+  flexWrap: "wrap",
+} as const;
 
 export interface DefaultsCardProps {
   /** The effective values: deployment settings with the page's edits applied. */
-  defaultProfile?: string;
+  defaultProfile?: string | undefined;
   idleMs: number;
   expiresAfterMs: number;
   /** Unset leaves each backend its own default. */
-  readyTimeoutMs?: number;
+  readyTimeoutMs?: number | undefined;
   /** Which scalars the page overrides; those get a reset control. */
   overridden: Record<"defaultProfile" | TimerKey, boolean>;
   profileNames: string[];
@@ -47,13 +58,7 @@ export function DefaultsCard({
   return (
     <>
       <h3 style={{ ...sectionHeadingStyle, margin: 0 }}>Defaults</h3>
-      <p
-        style={{
-          margin: 0,
-          color: "var(--dsw-alias-label-secondary)",
-          fontSize: 13,
-        }}
-      >
+      <p style={{ margin: 0, ...secondaryTextStyle }}>
         The idle delay and ready timeout apply to profiles that do not set their
         own.
       </p>
@@ -66,14 +71,7 @@ export function DefaultsCard({
           padding: 16,
         }}
       >
-        <div
-          style={{
-            display: "flex",
-            alignItems: "center",
-            gap: 8,
-            flexWrap: "wrap",
-          }}
-        >
+        <div style={rowStyle}>
           <span style={{ flex: "0 0 200px" }}>Default profile</span>
           <select
             aria-label="Default profile"
@@ -89,17 +87,13 @@ export function DefaultsCard({
             ))}
           </select>
           {overridden.defaultProfile ? (
-            <Button
-              type="button"
-              size="sm"
-              variant="ghost"
+            <SmallButton
+              label="Reset"
               disabled={disabled}
               onClick={() =>
                 onUnset(["defaultProfile"], "reset the default profile")
               }
-            >
-              Reset
-            </Button>
+            />
           ) : null}
         </div>
         <TimerRow
@@ -162,22 +156,10 @@ function TimerRow({
   const [text, setText] = useState("");
   const rounded = current === undefined ? undefined : Math.round(current);
   return (
-    <div
-      style={{
-        display: "flex",
-        alignItems: "center",
-        gap: 8,
-        flexWrap: "wrap",
-      }}
-    >
+    <div style={rowStyle}>
       <div style={{ flex: "0 0 200px" }}>
         {label}
-        <div
-          style={{
-            color: "var(--dsw-alias-label-secondary)",
-            fontSize: 13,
-          }}
-        >
+        <div style={secondaryTextStyle}>
           {rounded === undefined
             ? (unsetText ?? "—")
             : `${rounded} ${unit} · ${overridden ? "custom" : "default"}`}
@@ -192,28 +174,17 @@ function TimerRow({
         onChange={(event) => setText(event.currentTarget.value)}
         style={{ width: 120 }}
       />
-      <Button
-        type="button"
-        size="sm"
+      <SmallButton
+        label="Save"
         variant="outline"
         disabled={disabled || !isPositiveWholeNumber(text)}
         onClick={() => {
           onSave(Number.parseInt(text, 10));
           setText("");
         }}
-      >
-        Save
-      </Button>
+      />
       {overridden ? (
-        <Button
-          type="button"
-          size="sm"
-          variant="ghost"
-          disabled={disabled}
-          onClick={onReset}
-        >
-          Reset
-        </Button>
+        <SmallButton label="Reset" disabled={disabled} onClick={onReset} />
       ) : null}
     </div>
   );

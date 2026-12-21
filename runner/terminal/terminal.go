@@ -11,13 +11,13 @@ import (
 	"io"
 	"os"
 	"os/exec"
-	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
 
 	"connectrpc.com/connect"
 	v1 "github.com/zhming0/dsh-yawn/runner/gen/dsh/yawn/v1"
+	"github.com/zhming0/dsh-yawn/runner/internal/env"
 	"github.com/zhming0/dsh-yawn/runner/process"
 )
 
@@ -41,17 +41,6 @@ func New(options Options) *Handler {
 // invalidArgument reports a request the terminal cannot start.
 func invalidArgument(err error) error {
 	return connect.NewError(connect.CodeInvalidArgument, err)
-}
-
-// envValue returns the value env declares for name, or "" when it declares
-// none. It is local so this package needs nothing from the service package.
-func envValue(env []string, name string) string {
-	for _, entry := range env {
-		if value, ok := strings.CutPrefix(entry, name+"="); ok {
-			return value
-		}
-	}
-	return ""
 }
 
 const (
@@ -102,7 +91,7 @@ func (h *Handler) Terminal(ctx context.Context, stream *connect.BidiStream[v1.Te
 		grace = time.Duration(start.GetGraceMs()) * time.Millisecond
 	}
 	environment := h.environment(start.GetEnv())
-	if envValue(environment, "TERM") == "" && start.GetTerminalType() != "" {
+	if env.Value(environment, "TERM") == "" && start.GetTerminalType() != "" {
 		environment = append(environment, "TERM="+start.GetTerminalType())
 	}
 	session, err := startTerminal(start, environment, grace)
@@ -117,12 +106,9 @@ func (h *Handler) Terminal(ctx context.Context, stream *connect.BidiStream[v1.Te
 	sendFailure := make(chan error, 1)
 	go func() {
 		var failure error
-		for event := range events.channel() {
-			if failure != nil {
-				continue
-			}
-			if err := stream.Send(event); err != nil {
-				failure = err
+		for event := range events.events {
+			if failure == nil {
+				failure = stream.Send(event)
 			}
 		}
 		sendFailure <- failure
@@ -137,9 +123,7 @@ func (h *Handler) Terminal(ctx context.Context, stream *connect.BidiStream[v1.Te
 		for {
 			count, readErr := session.read(buffer)
 			if count > 0 {
-				chunk := make([]byte, count)
-				copy(chunk, buffer[:count])
-				events.send(&v1.TerminalResponse{Event: &v1.TerminalResponse_Output{Output: chunk}})
+				events.send(&v1.TerminalResponse{Event: &v1.TerminalResponse_Output{Output: append([]byte(nil), buffer[:count]...)}})
 			}
 			if readErr != nil {
 				return
@@ -260,10 +244,6 @@ func newTerminalEvents() *terminalEvents {
 	return &terminalEvents{events: make(chan *v1.TerminalResponse, terminalEventBuffer)}
 }
 
-func (e *terminalEvents) channel() <-chan *v1.TerminalResponse {
-	return e.events
-}
-
 func (e *terminalEvents) send(event *v1.TerminalResponse) {
 	e.mu.Lock()
 	defer e.mu.Unlock()
@@ -322,15 +302,11 @@ func (t *terminalSession) resize(cols, rows int) error {
 	return setPTYSize(t.master, cols, rows)
 }
 
-func (t *terminalSession) foreground() (int, bool) {
-	return ptyForeground(t.master)
-}
-
 // answer replies to one query. Every query produces exactly one response, so
 // an unrecognized kind still answers and the reply order stays aligned.
 func (t *terminalSession) answer(query *v1.TerminalQuery) *v1.TerminalResponse {
 	if query.GetKind() == v1.TerminalQueryKind_TERMINAL_QUERY_KIND_FOREGROUND {
-		pgid, ok := t.foreground()
+		pgid, ok := ptyForeground(t.master)
 		return &v1.TerminalResponse{Event: &v1.TerminalResponse_Foreground{Foreground: &v1.TerminalForeground{
 			Present:        ok,
 			ProcessGroupId: int32(pgid),
@@ -347,7 +323,7 @@ func (t *terminalSession) activity() v1.TerminalActivityState {
 	if t.masterGone.Load() {
 		return v1.TerminalActivityState_TERMINAL_ACTIVITY_STATE_IDLE
 	}
-	if pgid, ok := t.foreground(); ok && pgid != t.pid {
+	if pgid, ok := ptyForeground(t.master); ok && pgid != t.pid {
 		return v1.TerminalActivityState_TERMINAL_ACTIVITY_STATE_BUSY
 	}
 	return v1.TerminalActivityState_TERMINAL_ACTIVITY_STATE_UNKNOWN
@@ -363,7 +339,7 @@ func (t *terminalSession) signal(name string) int {
 	if !ok {
 		return 0
 	}
-	pgid, ok := t.foreground()
+	pgid, ok := ptyForeground(t.master)
 	if !ok {
 		return 0
 	}

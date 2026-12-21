@@ -1,5 +1,7 @@
-import { mkdir, readFile, rename, rm, writeFile } from "node:fs/promises";
+import { mkdir, rm } from "node:fs/promises";
 import { join } from "node:path";
+import { errorMessage } from "../core/errors.js";
+import { readIfExists, writeFileAtomic } from "../core/fs.js";
 
 import { artifactsDirectory } from "./artifacts.js";
 import type { RunnerClient } from "../core/runner-client.js";
@@ -162,11 +164,7 @@ export interface SavedCheckpoint {
 const BUNDLE_HEADER = /^# v\d+ git bundle\n/;
 
 export function parseSaveOutput(output: Uint8Array): GitCheckpoint {
-  const buffer = Buffer.from(
-    output.buffer,
-    output.byteOffset,
-    output.byteLength,
-  );
+  const buffer = outputBuffer(output);
   const first = buffer.indexOf("\n");
   const second = first === -1 ? -1 : buffer.indexOf("\n", first + 1);
   const branch = second === -1 ? "" : buffer.subarray(0, first).toString();
@@ -178,9 +176,7 @@ export function parseSaveOutput(output: Uint8Array): GitCheckpoint {
     (bundle.length > 0 &&
       !BUNDLE_HEADER.test(bundle.subarray(0, 32).toString("latin1")))
   ) {
-    throw new Error(
-      `unexpected checkpoint output: ${JSON.stringify(buffer.subarray(0, 120).toString("latin1"))}`,
-    );
+    throw unexpectedOutput("checkpoint", buffer);
   }
   return {
     checkpoint: { commit, ...(branch === "" ? {} : { branch }) },
@@ -201,11 +197,7 @@ const TAR_END_BLOCKS = 2;
  * restore every time the session is woken.
  */
 export function parseArtifactsOutput(output: Uint8Array): Uint8Array {
-  const buffer = Buffer.from(
-    output.buffer,
-    output.byteOffset,
-    output.byteLength,
-  );
+  const buffer = outputBuffer(output);
   const first = buffer.indexOf("\n");
   const header = first === -1 ? "" : buffer.subarray(0, first).toString();
   if (header === "0") {
@@ -213,11 +205,19 @@ export function parseArtifactsOutput(output: Uint8Array): Uint8Array {
   }
   const tar = buffer.subarray(first + 1);
   if (header !== "1" || !isCompleteTar(tar)) {
-    throw new Error(
-      `unexpected artifacts output: ${JSON.stringify(buffer.subarray(0, 120).toString("latin1"))}`,
-    );
+    throw unexpectedOutput("artifacts", buffer);
   }
   return new Uint8Array(tar);
+}
+
+function outputBuffer(output: Uint8Array): Buffer {
+  return Buffer.from(output.buffer, output.byteOffset, output.byteLength);
+}
+
+function unexpectedOutput(kind: string, buffer: Buffer): Error {
+  return new Error(
+    `unexpected ${kind} output: ${JSON.stringify(buffer.subarray(0, 120).toString("latin1"))}`,
+  );
 }
 
 /**
@@ -227,15 +227,11 @@ export function parseArtifactsOutput(output: Uint8Array): Uint8Array {
  * it is left behind at save time instead of stored to fail the restore.
  */
 function isCompleteTar(tar: Buffer): boolean {
-  if (tar.length < TAR_BLOCK_BYTES * TAR_END_BLOCKS) {
-    return false;
-  }
-  if (tar.length % TAR_BLOCK_BYTES !== 0) {
-    return false;
-  }
   if (
+    tar.length < TAR_BLOCK_BYTES * TAR_END_BLOCKS ||
+    tar.length % TAR_BLOCK_BYTES !== 0 ||
     tar.subarray(TAR_MAGIC_OFFSET, TAR_MAGIC_OFFSET + 5).toString("latin1") !==
-    "ustar"
+      "ustar"
   ) {
     return false;
   }
@@ -306,7 +302,7 @@ async function saveArtifacts(
     return { tar: parseArtifactsOutput(output) };
   } catch (error) {
     return {
-      error: error instanceof Error ? error.message : String(error),
+      error: errorMessage(error),
     };
   }
 }
@@ -360,65 +356,43 @@ export class CheckpointStore {
     artifacts: Uint8Array,
   ): Promise<void> {
     await mkdir(this.directory, { recursive: true, mode: 0o700 });
-    await this.write(this.bundlePath(sessionId), bundle);
+    await writeFileAtomic(this.filePath(sessionId, "bundle"), bundle);
     if (artifacts.length > 0) {
-      await this.write(this.artifactsPath(sessionId), artifacts);
+      await writeFileAtomic(
+        this.filePath(sessionId, "artifacts.tar"),
+        artifacts,
+      );
     } else {
       // A save retried after a crash runs while the record is still running,
       // so a previous tar can be on disk. Removing it keeps the pair matching
       // the record: otherwise the restore unpacks files from an older sandbox
       // while the notice says the folder came back.
-      await rm(this.artifactsPath(sessionId), { force: true });
+      await rm(this.filePath(sessionId, "artifacts.tar"), { force: true });
     }
   }
 
   async load(sessionId: string): Promise<Uint8Array | undefined> {
-    return this.read(this.bundlePath(sessionId));
+    return readIfExists(this.filePath(sessionId, "bundle"));
   }
 
   /** The artifacts tar, absent when the folder was empty or left behind. */
   async loadArtifacts(sessionId: string): Promise<Uint8Array | undefined> {
-    return this.read(this.artifactsPath(sessionId));
+    return readIfExists(this.filePath(sessionId, "artifacts.tar"));
   }
 
   async remove(sessionId: string): Promise<void> {
     await Promise.all([
-      rm(this.bundlePath(sessionId), { force: true }),
-      rm(this.artifactsPath(sessionId), { force: true }),
+      rm(this.filePath(sessionId, "bundle"), { force: true }),
+      rm(this.filePath(sessionId, "artifacts.tar"), { force: true }),
     ]);
   }
 
-  private async read(path: string): Promise<Uint8Array | undefined> {
-    try {
-      return await readFile(path);
-    } catch (error) {
-      if (isNotFound(error)) {
-        return undefined;
-      }
-      throw error;
-    }
-  }
-
-  private async write(path: string, bytes: Uint8Array): Promise<void> {
-    const temporary = `${path}.${process.pid}.tmp`;
-    await writeFile(temporary, bytes, { mode: 0o600 });
-    await rename(temporary, path);
-  }
-
-  private bundlePath(sessionId: string): string {
-    return join(this.directory, `${encodeURIComponent(sessionId)}.bundle`);
-  }
-
-  private artifactsPath(sessionId: string): string {
+  private filePath(sessionId: string, extension: string): string {
     return join(
       this.directory,
-      `${encodeURIComponent(sessionId)}.artifacts.tar`,
+      `${encodeURIComponent(sessionId)}.${extension}`,
     );
   }
-}
-
-function isNotFound(error: unknown): error is NodeJS.ErrnoException {
-  return error instanceof Error && "code" in error && error.code === "ENOENT";
 }
 
 /**

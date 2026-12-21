@@ -3,7 +3,6 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 
 import { Context } from "@deepseek-ai/cordis";
-import type { Agent } from "@deepseek-ai/dsh-agent";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { SandboxManager } from "../../src/sandbox/manager/index.js";
@@ -12,7 +11,7 @@ import {
   missingImportedProfiles,
 } from "../../src/sandbox/deployment-settings.js";
 import { SessionStore } from "../../src/core/state-store.js";
-import { FakeBackend, gatewayFor } from "../support/fakes.js";
+import { FakeBackend, fakeAgent, gatewayFor } from "../support/fakes.js";
 
 describe("session profile choice", () => {
   let directory: string;
@@ -77,10 +76,7 @@ describe("session profile choice", () => {
       "large",
     );
 
-    await restarted.ensureRunning({
-      id: "session-one",
-      session: { header: {} },
-    } as unknown as Agent);
+    await restarted.ensureRunning(fakeAgent());
     expect(standard.provisions).toBe(0);
     expect(large.provisions).toBe(1);
     const state = JSON.parse(
@@ -138,12 +134,7 @@ describe("session profile choice", () => {
       withoutSandbox: false,
       noSandboxPresets: ["chat"],
     });
-    await expect(
-      manager.ensureRunning({
-        id: "session-one",
-        session: { header: {} },
-      } as unknown as Agent),
-    ).rejects.toThrow(
+    await expect(manager.ensureRunning(fakeAgent())).rejects.toThrow(
       "no sandbox profile is configured; add one to the sandbox-manager settings",
     );
   });
@@ -191,12 +182,7 @@ describe("session profile choice", () => {
       ["session-one", "large"],
       ["session-two", "standard"],
     ]) {
-      await expect(
-        manager.ensureRunning({
-          id: sessionId,
-          session: { header: {} },
-        } as unknown as Agent),
-      ).rejects.toThrow(
+      await expect(manager.ensureRunning(fakeAgent(sessionId))).rejects.toThrow(
         `kas sandbox from profile ${profile}, which is no longer configured on that backend`,
       );
     }
@@ -344,11 +330,7 @@ describe("session profile choice", () => {
     const ctx = new Context();
     let preset: string | undefined = "chat";
     ctx.provide("agentPresets", { composedPreset: () => preset });
-    const agent = {
-      id: "session-one",
-      ctx,
-      session: { header: {} },
-    } as unknown as Agent;
+    const agent = fakeAgent("session-one", { extra: { ctx } });
     const manager = new SandboxManager(
       ctx,
       {

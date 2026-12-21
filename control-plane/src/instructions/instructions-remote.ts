@@ -4,6 +4,9 @@ import type {
   TypertSchema,
 } from "@deepseek-ai/dsh-typert-protocol";
 
+import { describeRemote } from "../core/typert.js";
+import { isRecord } from "../core/validation.js";
+
 export interface InstructionWorkspaceView {
   repositoryUrl: string;
   title: string;
@@ -27,71 +30,32 @@ export interface SandboxInstructionsRemote {
   ): Promise<RemoteResult<InstructionSettingsView>>;
 }
 
-const stringSchema: TypertSchema<string> = {
-  parse(value: unknown): string {
-    if (typeof value !== "string") {
-      throw new TypeError("expected a string");
-    }
-    return value;
-  },
-};
-
 const settingsSchema: TypertSchema<InstructionSettingsView> = {
   parse(value: unknown): InstructionSettingsView {
     if (
-      typeof value !== "object" ||
-      value === null ||
-      !("global" in value) ||
+      !isRecord(value) ||
       typeof value.global !== "string" ||
-      !("workspaces" in value) ||
       !Array.isArray(value.workspaces) ||
-      // Array.isArray narrows to any[]; widen so the entry checks stay typed.
-      (value.workspaces as unknown[]).some(
+      !value.workspaces.every(
         (entry) =>
-          typeof entry !== "object" ||
-          entry === null ||
-          !("repositoryUrl" in entry) ||
-          typeof entry.repositoryUrl !== "string" ||
-          !("title" in entry) ||
-          typeof entry.title !== "string" ||
-          !("content" in entry) ||
-          typeof entry.content !== "string",
+          isRecord(entry) &&
+          typeof entry.repositoryUrl === "string" &&
+          typeof entry.title === "string" &&
+          typeof entry.content === "string",
       )
     ) {
       throw new TypeError("expected an instruction settings view");
     }
-    return value as InstructionSettingsView;
+    return value as unknown as InstructionSettingsView;
   },
 };
 
-function describe(method: string, parameters: string[]): InvocationDescriptor {
-  const id = `@zhming0/dsh-yawn#sandboxManager/${method}`;
-  return {
-    id,
-    service: "sandboxManager",
-    namespace: "sandboxManager",
-    method,
-    invocation: { kind: "direct" },
-    parameters: parameters.map((name) => ({
-      name,
-      wire: name,
-      source: "json",
-      codec: {
-        mode: "strict",
-        typeSymbol: `${id}:${name}`,
-        create: () => stringSchema,
-      },
-    })),
-    result: {
-      mode: "strict",
-      typeSymbol: `${id}:result`,
-      create: () => settingsSchema,
-    },
-  };
-}
-
 export const sandboxInstructionsDescriptors: InvocationDescriptor[] = [
-  describe("getInstructions", []),
-  describe("setGlobalInstructions", ["content"]),
-  describe("setWorkspaceInstructions", ["repositoryUrl", "content"]),
+  describeRemote("getInstructions", [], settingsSchema),
+  describeRemote("setGlobalInstructions", ["content"], settingsSchema),
+  describeRemote(
+    "setWorkspaceInstructions",
+    ["repositoryUrl", "content"],
+    settingsSchema,
+  ),
 ];

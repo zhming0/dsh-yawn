@@ -26,6 +26,8 @@ import type { IncomingMessage, ServerResponse } from "node:http";
 
 import type { Context } from "@deepseek-ai/cordis";
 
+import { errorMessage } from "../core/errors.js";
+
 import {
   AuthCookies,
   LOGIN_PATH,
@@ -37,6 +39,7 @@ import {
   installLogout,
   isAuthenticated,
   loadSigningKey,
+  methodNotAllowed,
   redirect,
   secureRequest,
   sendHtml,
@@ -210,9 +213,7 @@ function handleLogin(
     return;
   }
   if (request.method !== "POST") {
-    sendText(response, 405, "method not allowed\n", {
-      allow: "GET, HEAD, POST",
-    });
+    methodNotAllowed(response, "GET, HEAD, POST");
     return;
   }
   if (!isForm(request)) {
@@ -254,9 +255,7 @@ function handleLogin(
         sendText(response, 413, "form body too large\n");
         return;
       }
-      ctx.logger.warn(
-        `${name}: sign-in failed: ${error instanceof Error ? error.message : String(error)}`,
-      );
+      ctx.logger.warn(`${name}: sign-in failed: ${errorMessage(error)}`);
       sendText(response, 500, "sign-in failed\n");
     });
 }

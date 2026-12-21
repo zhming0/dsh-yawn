@@ -1,12 +1,11 @@
-import { mkdtemp, readFile } from "node:fs/promises";
+import { readFile } from "node:fs/promises";
 import { writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
 import { join } from "node:path";
 
 import { Context } from "@deepseek-ai/cordis";
 import type { Agent } from "@deepseek-ai/dsh-agent";
 import type { Session, SessionEvent } from "@deepseek-ai/dsh-session";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 
 import { SandboxManager } from "../../src/sandbox/manager/index.js";
 import { McpChoice } from "../../src/mcp/mcp-choice.js";
@@ -14,16 +13,17 @@ import type { McpPool } from "../../src/mcp/mcp-pool.js";
 import type { McpServerEntry } from "../../src/mcp/mcp-store.js";
 import type { McpServerView } from "../../src/mcp/mcp-remote.js";
 import type { SessionStore } from "../../src/core/state-store.js";
-import { FakeBackend, gatewayFor, removeDirectory } from "../support/fakes.js";
+import {
+  FakeBackend,
+  flush,
+  gatewayFor,
+  useTempDirectory,
+} from "../support/fakes.js";
+import { mcpServer } from "../support/mcp.js";
 
-let directory: string;
-
-beforeEach(async () => {
-  directory = await mkdtemp(join(tmpdir(), "dsh-yawn-control-plane-"));
-});
-
-afterEach(async () => {
-  await removeDirectory(directory);
+let directory = "";
+useTempDirectory("dsh-yawn-control-plane-", (value) => {
+  directory = value;
 });
 
 function server(
@@ -66,6 +66,14 @@ function agentFor(
   } as unknown as Agent;
 }
 
+function subagentFor(id: string, parent = "root"): Agent {
+  return agentFor(id, [], { origin: "subagent", parentSession: parent });
+}
+
+function rootWithChild() {
+  return { root: agentFor("root"), child: subagentFor("child") };
+}
+
 function managerWith(
   agents: Record<string, Agent>,
   ctx: Context = new Context(),
@@ -105,17 +113,29 @@ function managerWith(
   );
 }
 
-/** Let the store's queued write, and any fire-and-forget one, settle. */
-const flush = (): Promise<void> =>
-  new Promise((resolve) => setImmediate(resolve));
+function watchedManager(
+  agents: Record<string, Agent>,
+  views?: () => McpServerView[],
+) {
+  const ctx = new Context();
+  const changed = vi.fn();
+  ctx.on("sandbox-manager/session-mcp-change", changed);
+  return { ctx, changed, manager: managerWith(agents, ctx, views) };
+}
 
+function emitTurn(ctx: Context, id: string, type: string): void {
+  ctx.emit(
+    "session/event",
+    { id } as unknown as Session,
+    { type, data: { turn: 1 } } as unknown as SessionEvent,
+  );
+}
+
+/** Let the store's queued write, and any fire-and-forget one, settle. */
 describe("session MCP choice", () => {
   it("lists enabled servers and keeps a blank session's choice across restarts", async () => {
     const agents = { blank: agentFor("blank") };
-    const ctx = new Context();
-    const changed = vi.fn();
-    ctx.on("sandbox-manager/session-mcp-change", changed);
-    const manager = managerWith(agents, ctx);
+    const { changed, manager } = watchedManager(agents);
 
     expect(await manager.getSessionMcp("blank")).toEqual({
       servers: [
@@ -159,24 +179,15 @@ describe("session MCP choice", () => {
   });
 
   it("defers a change made during a turn to the next one", async () => {
-    const ctx = new Context();
-    const changed = vi.fn();
-    ctx.on("sandbox-manager/session-mcp-change", changed);
     const agents = { root: agentFor("root") };
-    const manager = managerWith(agents, ctx);
-    const turn = (type: string) =>
-      ctx.emit(
-        "session/event",
-        { id: "root" } as unknown as Session,
-        { type, data: { turn: 1 } } as unknown as SessionEvent,
-      );
+    const { ctx, changed, manager } = watchedManager(agents);
 
     // A chosen session, so the first turn's freeze writes nothing.
     await manager.getSessionMcp("root");
     await manager.setSessionMcp("root", []);
     changed.mockClear();
 
-    turn("turn/start");
+    emitTurn(ctx, "root", "turn/start");
     // The page may change the list at any time; an open turn keeps what it
     // started with and the next one applies the new list.
     expect((await manager.setSessionMcp("root", ["notion"])).disabled).toEqual([
@@ -188,7 +199,7 @@ describe("session MCP choice", () => {
       everyServer: false,
     });
 
-    turn("turn/end");
+    emitTurn(ctx, "root", "turn/end");
     expect(changed).toHaveBeenCalledTimes(1);
     expect(manager.hiddenMcpServers(agents.root)).toEqual({
       servers: ["notion"],
@@ -197,37 +208,22 @@ describe("session MCP choice", () => {
   });
 
   it("applies the last deferred choice when turns overlap", async () => {
-    const ctx = new Context();
-    const changed = vi.fn();
-    ctx.on("sandbox-manager/session-mcp-change", changed);
-    const agents = {
-      root: agentFor("root"),
-      child: agentFor("child", [], {
-        origin: "subagent",
-        parentSession: "root",
-      }),
-    };
-    const manager = managerWith(agents, ctx);
-    const turn = (id: string, type: string) =>
-      ctx.emit(
-        "session/event",
-        { id } as unknown as Session,
-        { type, data: { turn: 1 } } as unknown as SessionEvent,
-      );
+    const agents = rootWithChild();
+    const { ctx, changed, manager } = watchedManager(agents);
 
     await manager.getSessionMcp("root");
     await manager.setSessionMcp("root", []);
     changed.mockClear();
 
-    turn("root", "turn/start");
+    emitTurn(ctx, "root", "turn/start");
     await manager.setSessionMcp("root", ["notion"]);
-    turn("child", "turn/start");
-    turn("root", "turn/end");
+    emitTurn(ctx, "child", "turn/start");
+    emitTurn(ctx, "root", "turn/end");
     expect(changed).not.toHaveBeenCalled();
     // The child is still open, so a second change keeps waiting. The last
     // stored list is the one the next turn must run with.
     await manager.setSessionMcp("root", ["buildkite"]);
-    turn("child", "turn/end");
+    emitTurn(ctx, "child", "turn/end");
     expect(changed).toHaveBeenCalledTimes(1);
     expect(manager.hiddenMcpServers(agents.root).servers).toEqual([
       "buildkite",
@@ -235,32 +231,19 @@ describe("session MCP choice", () => {
   });
 
   it("ignores a turn/end with no open turn", async () => {
-    const ctx = new Context();
-    const changed = vi.fn();
-    ctx.on("sandbox-manager/session-mcp-change", changed);
     const agents = { root: agentFor("root") };
-    const manager = managerWith(agents, ctx);
+    const { ctx, changed, manager } = watchedManager(agents);
     await manager.getSessionMcp("root");
     changed.mockClear();
 
     // A repaired log can pair a turn/end with a start from before a restart.
-    ctx.emit(
-      "session/event",
-      { id: "root" } as unknown as Session,
-      { type: "turn/end", data: { turn: 1 } } as unknown as SessionEvent,
-    );
+    emitTurn(ctx, "root", "turn/end");
     expect(changed).not.toHaveBeenCalled();
     expect(manager.hiddenMcpServers(agents.root).servers).toEqual([]);
   });
 
   it("edits the root session's choice from a subagent session", async () => {
-    const agents = {
-      root: agentFor("root"),
-      child: agentFor("child", [], {
-        origin: "subagent",
-        parentSession: "root",
-      }),
-    };
+    const agents = rootWithChild();
     const manager = managerWith(agents);
     // A subagent shares the root's mask, so its view edits the root's record;
     // a write under the child's own id would never be read.
@@ -298,87 +281,54 @@ describe("session MCP choice", () => {
   });
 
   it("keeps the first turn's list until the last overlapping turn ends", async () => {
-    const ctx = new Context();
-    const changed = vi.fn();
-    ctx.on("sandbox-manager/session-mcp-change", changed);
-    const agents = {
-      root: agentFor("root"),
-      child: agentFor("child", [], {
-        origin: "subagent",
-        parentSession: "root",
-      }),
-    };
-    const manager = managerWith(agents, ctx);
-    const turn = (id: string, type: string) =>
-      ctx.emit(
-        "session/event",
-        { id } as unknown as Session,
-        { type, data: { turn: 1 } } as unknown as SessionEvent,
-      );
+    const agents = rootWithChild();
+    const { ctx, changed, manager } = watchedManager(agents);
 
     await manager.getSessionMcp("root");
     await manager.setSessionMcp("root", []);
     changed.mockClear();
 
-    turn("root", "turn/start");
+    emitTurn(ctx, "root", "turn/start");
     await manager.setSessionMcp("root", ["notion"]);
     // A subagent turn opens under the same root; it must keep running on the
     // list the root turn started with, not pick up the deferred change.
-    turn("child", "turn/start");
+    emitTurn(ctx, "child", "turn/start");
     expect(manager.hiddenMcpServers(agents.root).servers).toEqual([]);
 
     // The child closing is not the last turn, so the change is still waiting.
-    turn("child", "turn/end");
+    emitTurn(ctx, "child", "turn/end");
     expect(changed).not.toHaveBeenCalled();
     expect(manager.hiddenMcpServers(agents.root).servers).toEqual([]);
 
-    turn("root", "turn/end");
+    emitTurn(ctx, "root", "turn/end");
     expect(changed).toHaveBeenCalledTimes(1);
     expect(manager.hiddenMcpServers(agents.root).servers).toEqual(["notion"]);
   });
 
   it("tells live agents when the server configuration changes", async () => {
-    const ctx = new Context();
-    const changed = vi.fn();
-    ctx.on("sandbox-manager/session-mcp-change", changed);
-    const manager = managerWith({}, ctx);
+    const { changed, manager } = watchedManager({});
     // Booting the manager announces itself; count only the writes below.
     await manager.getSessionMcp("blank");
     changed.mockClear();
 
     // Turning a server off by default leaves its mount alone, so no
     // `tools/change` follows; this notice is what updates the tool masks.
-    await manager.setMcpServer({
-      serverName: "stripe",
-      url: "https://stripe.example/mcp",
-      auth: "none",
-      enabled: true,
-      offByDefault: true,
-    });
+    await manager.setMcpServer(mcpServer("stripe", { offByDefault: true }));
     expect(changed).toHaveBeenCalledTimes(1);
     await manager.deleteMcpServer("stripe");
     expect(changed).toHaveBeenCalledTimes(2);
   });
 
   it("tells live agents when it freezes a session's servers", async () => {
-    const ctx = new Context();
-    const changed = vi.fn();
-    ctx.on("sandbox-manager/session-mcp-change", changed);
-    const manager = managerWith({ blank: agentFor("blank") }, ctx, () => [
-      server("stripe", { offByDefault: true }),
-    ]);
+    const { ctx, changed, manager } = watchedManager(
+      { blank: agentFor("blank") },
+      () => [server("stripe", { offByDefault: true })],
+    );
     // Booting the manager announces itself; count only the turn below.
     await manager.getSessionMcp("blank");
     changed.mockClear();
 
-    ctx.emit(
-      "session/event",
-      { id: "blank" } as unknown as Session,
-      {
-        type: "turn/start",
-        data: { turn: 1 },
-      } as unknown as SessionEvent,
-    );
+    emitTurn(ctx, "blank", "turn/start");
     expect(changed).toHaveBeenCalledTimes(1);
     expect((await manager.getSessionMcp("blank")).disabled).toEqual(["stripe"]);
     // The frozen record outlives the process: a restart reads it back. The
@@ -401,11 +351,7 @@ describe("session MCP choice", () => {
   });
 
   it("applies the root session's choice to its subagents", async () => {
-    const agents: Record<string, Agent> = { root: agentFor("root") };
-    agents.child = agentFor("child", [], {
-      origin: "subagent",
-      parentSession: "root",
-    });
+    const agents = rootWithChild();
     const manager = managerWith(agents);
     await manager.setSessionMcp("root", ["buildkite"]);
     expect(manager.hiddenMcpServers(agents.child).servers).toEqual([
@@ -497,6 +443,16 @@ describe("servers that start turned off", () => {
     });
   }
 
+  function writingChoice(chosen?: string[]) {
+    const written: string[][] = [];
+    const choice = choiceWith({
+      defaults: ["stripe"],
+      ...(chosen === undefined ? {} : { chosen }),
+      onWrite: (names) => written.push(names),
+    });
+    return { choice, written };
+  }
+
   it("starts a new session with the configured servers turned off", () => {
     const choice = choiceWith({ defaults: ["stripe"] });
     expect(choice.view("blank").disabled).toEqual(["stripe"]);
@@ -512,11 +468,7 @@ describe("servers that start turned off", () => {
   });
 
   it("freezes everything on for a conversation already under way", () => {
-    const written: string[][] = [];
-    const choice = choiceWith({
-      defaults: ["stripe"],
-      onWrite: (names) => written.push(names),
-    });
+    const { choice, written } = writingChoice();
     // Its earlier turns ran when every server was on.
     choice.freeze("blank", 4);
     expect(written).toEqual([[]]);
@@ -527,23 +479,14 @@ describe("servers that start turned off", () => {
   });
 
   it("freezes the default into the session's own record", () => {
-    const written: string[][] = [];
-    const choice = choiceWith({
-      defaults: ["stripe"],
-      onWrite: (names) => written.push(names),
-    });
+    const { choice, written } = writingChoice();
     choice.freeze("blank", 1);
     expect(written).toEqual([["stripe"]]);
     expect(choice.hidden("blank").servers).toEqual(["stripe"]);
   });
 
   it("keeps a choice the session already made", () => {
-    const written: string[][] = [];
-    const choice = choiceWith({
-      defaults: ["stripe"],
-      chosen: [],
-      onWrite: (names) => written.push(names),
-    });
+    const { choice, written } = writingChoice([]);
     choice.freeze("blank", 1);
     expect(written).toEqual([]);
     expect(choice.hidden("blank").servers).toEqual([]);
@@ -559,14 +502,7 @@ describe("servers that start turned off", () => {
     expect((await manager.getSessionMcp("blank")).disabled).toEqual(["stripe"]);
 
     // The first prompt starts: the session fixes what it runs with.
-    ctx.emit(
-      "session/event",
-      { id: "blank" } as unknown as Session,
-      {
-        type: "turn/start",
-        data: { turn: 1 },
-      } as unknown as SessionEvent,
-    );
+    emitTurn(ctx, "blank", "turn/start");
     await flush();
 
     // The operator then changes the server's default.

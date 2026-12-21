@@ -4,6 +4,8 @@ import type {
   TypertSchema,
 } from "@deepseek-ai/dsh-typert-protocol";
 
+import { describeRemote, stringSchema } from "../core/typert.js";
+import { isObject, isRecord, isStringArray } from "../core/validation.js";
 import type { McpServerEntry } from "./mcp-store.js";
 
 /** How the control plane authenticates to one server. */
@@ -71,32 +73,14 @@ export interface SandboxMcpRemote {
   ): Promise<RemoteResult<string>>;
 }
 
-const stringSchema: TypertSchema<string> = {
-  parse(value: unknown): string {
-    if (typeof value !== "string") {
-      throw new TypeError("expected a string");
-    }
-    return value;
-  },
-};
-
 const entrySchema: TypertSchema<McpServerEntry> = {
   parse(value: unknown): McpServerEntry {
-    if (typeof value !== "object" || value === null) {
+    if (!isObject(value)) {
       throw new TypeError("expected an MCP server entry");
     }
-    const record = value as Record<string, unknown>;
+    const record = value;
     for (const key of Object.keys(record)) {
-      if (
-        ![
-          "serverName",
-          "url",
-          "auth",
-          "token",
-          "enabled",
-          "offByDefault",
-        ].includes(key)
-      ) {
+      if (!ENTRY_FIELDS.has(key)) {
         throw new TypeError(`unexpected MCP server entry field: ${key}`);
       }
     }
@@ -144,7 +128,16 @@ const entrySchema: TypertSchema<McpServerEntry> = {
   },
 };
 
-const statuses: readonly McpServerStatus[] = [
+const ENTRY_FIELDS = new Set([
+  "serverName",
+  "url",
+  "auth",
+  "token",
+  "enabled",
+  "offByDefault",
+]);
+
+export const mcpServerStatuses: readonly McpServerStatus[] = [
   "connected",
   "starting",
   "error",
@@ -154,36 +147,34 @@ const statuses: readonly McpServerStatus[] = [
 
 const viewSchema: TypertSchema<McpServerView> = {
   parse(value: unknown): McpServerView {
-    if (typeof value !== "object" || value === null) {
+    if (!isRecord(value)) {
       throw new TypeError("expected an MCP server view");
     }
-    const record = value as Record<string, unknown>;
     if (
-      typeof record.serverName !== "string" ||
-      typeof record.url !== "string" ||
-      !mcpAuthModes.includes(record.auth as McpAuth) ||
-      typeof record.enabled !== "boolean" ||
-      typeof record.offByDefault !== "boolean" ||
-      typeof record.hasToken !== "boolean" ||
-      (record.authorization !== undefined &&
-        !isAuthorizationView(record.authorization)) ||
-      !statuses.includes(record.status as McpServerStatus) ||
-      typeof record.toolCount !== "number" ||
-      !Array.isArray(record.tools) ||
-      record.tools.some((name: unknown) => typeof name !== "string") ||
-      (record.error !== undefined && typeof record.error !== "string")
+      typeof value.serverName !== "string" ||
+      typeof value.url !== "string" ||
+      !mcpAuthModes.includes(value.auth as McpAuth) ||
+      typeof value.enabled !== "boolean" ||
+      typeof value.offByDefault !== "boolean" ||
+      typeof value.hasToken !== "boolean" ||
+      (value.authorization !== undefined &&
+        !isAuthorizationView(value.authorization)) ||
+      !mcpServerStatuses.includes(value.status as McpServerStatus) ||
+      typeof value.toolCount !== "number" ||
+      !isStringArray(value.tools) ||
+      (value.error !== undefined && typeof value.error !== "string")
     ) {
       throw new TypeError("expected an MCP server view");
     }
-    return value as McpServerView;
+    return value as unknown as McpServerView;
   },
 };
 
 function isAuthorizationView(value: unknown): boolean {
-  if (typeof value !== "object" || value === null) {
+  if (!isRecord(value)) {
     return false;
   }
-  const { kind, until } = value as Record<string, unknown>;
+  const { kind, until } = value;
   return (
     kind === "none" ||
     kind === "expired" ||
@@ -202,79 +193,37 @@ const viewsSchema: TypertSchema<McpServerView[]> = {
 
 const testResultSchema: TypertSchema<McpTestResult> = {
   parse(value: unknown): McpTestResult {
-    if (typeof value !== "object" || value === null) {
+    if (!isRecord(value)) {
       throw new TypeError("expected an MCP test result");
     }
-    const record = value as Record<string, unknown>;
     if (
-      typeof record.ok !== "boolean" ||
-      typeof record.toolCount !== "number" ||
-      (record.error !== undefined && typeof record.error !== "string")
+      typeof value.ok !== "boolean" ||
+      typeof value.toolCount !== "number" ||
+      (value.error !== undefined && typeof value.error !== "string")
     ) {
       throw new TypeError("expected an MCP test result");
     }
-    return value as McpTestResult;
+    return value as unknown as McpTestResult;
   },
 };
 
-function describe(
-  method: string,
-  parameters: Array<{ name: string; schema: TypertSchema }>,
-  result: TypertSchema,
-): InvocationDescriptor {
-  const id = `@zhming0/dsh-yawn#sandboxManager/${method}`;
-  return {
-    id,
-    service: "sandboxManager",
-    namespace: "sandboxManager",
-    method,
-    invocation: { kind: "direct" },
-    parameters: parameters.map(({ name, schema }) => ({
-      name,
-      wire: name,
-      source: "json",
-      codec: {
-        mode: "strict",
-        typeSymbol: `${id}:${name}`,
-        create: () => schema,
-      },
-    })),
-    result: {
-      mode: "strict",
-      typeSymbol: `${id}:result`,
-      create: () => result,
-    },
-  };
-}
-
 export const sandboxMcpDescriptors: InvocationDescriptor[] = [
-  describe("listMcpServers", [], viewsSchema),
-  describe(
+  describeRemote("listMcpServers", [], viewsSchema),
+  describeRemote(
     "setMcpServer",
     [{ name: "entry", schema: entrySchema }],
     viewsSchema,
   ),
-  describe(
-    "deleteMcpServer",
-    [{ name: "serverName", schema: stringSchema }],
-    viewsSchema,
-  ),
-  describe(
-    "retryMcpServer",
-    [{ name: "serverName", schema: stringSchema }],
-    viewsSchema,
-  ),
-  describe(
+  describeRemote("deleteMcpServer", ["serverName"], viewsSchema),
+  describeRemote("retryMcpServer", ["serverName"], viewsSchema),
+  describeRemote(
     "testMcpServer",
     [{ name: "entry", schema: entrySchema }],
     testResultSchema,
   ),
-  describe(
+  describeRemote(
     "startMcpAuthorization",
-    [
-      { name: "serverName", schema: stringSchema },
-      { name: "origin", schema: stringSchema },
-    ],
+    ["serverName", "origin"],
     stringSchema,
   ),
 ];

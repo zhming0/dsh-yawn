@@ -5,6 +5,8 @@ import z from "@deepseek-ai/schemastery";
 import type { Volatile } from "@deepseek-ai/cosmokit";
 import { parse as parseYaml } from "yaml";
 
+import { errorMessage } from "../core/errors.js";
+import { isObject, isRecord } from "../core/validation.js";
 import { DEFAULT_RUNNER_IMAGE } from "./runner-image.js";
 import type { SandboxPlatform, SandboxProfile } from "../core/types.js";
 
@@ -21,40 +23,37 @@ export const DEFAULT_KAS_READY_TIMEOUT_MS = 3 * 60_000;
  */
 export const DEFAULT_NO_SANDBOX_PRESETS = ["chat"] as const;
 
+interface ProfileCommon {
+  workspace?: string;
+  platform?: SandboxPlatform;
+  idleMs?: number;
+}
+
 /** A profile as written in the settings file: a backend plus its settings. */
 export type ProfileConfig =
-  | {
+  | ({
       backend: "docker";
       image?: string;
       binary?: string;
-      workspace?: string;
-      platform?: SandboxPlatform;
       controlPlaneUrl?: string;
-      idleMs?: number;
-    }
-  | {
+    } & ProfileCommon)
+  | ({
       backend: "kas";
       namespace?: string;
       warmPool?: string;
-      workspace?: string;
-      platform?: SandboxPlatform;
       readyTimeoutMs?: number;
       kubeconfig?: string;
-      idleMs?: number;
-    }
-  | {
+    } & ProfileCommon)
+  | ({
       backend: "buildkite";
       organization: string;
       pipeline: string;
       controlPlaneUrl: string;
       image?: string;
-      workspace?: string;
-      platform?: SandboxPlatform;
       readyTimeoutMs?: number;
-      idleMs?: number;
       secretKey?: string;
       tokenCredential?: string;
-    };
+    } & ProfileCommon);
 
 /**
  * One runtime setting as it can arrive: a volatile reference when the Loader
@@ -69,16 +68,10 @@ interface VolatileReader<T> {
 }
 
 export function readSetting<T>(value: RuntimeSetting<T>): T | undefined {
-  if (
-    typeof value === "object" &&
-    value !== null &&
-    "get" in value &&
-    typeof value.get === "function"
-  ) {
-    // The snapshot type is structural; the reference owns the value's type.
-    return (value as VolatileReader<T>).get();
-  }
-  return value as T | undefined;
+  // The snapshot type is structural; the reference owns the value's type.
+  return isObject(value) && typeof value.get === "function"
+    ? (value as unknown as VolatileReader<T>).get()
+    : (value as T | undefined);
 }
 
 export interface Config {
@@ -298,22 +291,18 @@ export function parseDeploymentSettings(
   try {
     value = parseYaml(raw);
   } catch (error) {
-    throw new Error(`${source} is not valid YAML: ${messageOf(error)}`, {
+    throw new Error(`${source} is not valid YAML: ${errorMessage(error)}`, {
       cause: error,
     });
   }
-  if (typeof value !== "object" || value === null || Array.isArray(value)) {
+  if (!isRecord(value)) {
     throw new Error(`${source} must be a YAML mapping`);
   }
-  const section = Reflect.get(value, "sandboxManager") as unknown;
+  const section = value.sandboxManager;
   if (section === undefined) {
     return {};
   }
-  if (
-    typeof section !== "object" ||
-    section === null ||
-    Array.isArray(section)
-  ) {
+  if (!isRecord(section)) {
     throw new Error(
       `${source}'s sandboxManager section must be a YAML mapping`,
     );
@@ -322,7 +311,7 @@ export function parseDeploymentSettings(
     return deploymentSettingsSchema(section);
   } catch (error) {
     throw new Error(
-      `${source} does not match the sandbox-manager settings: ${messageOf(error)}`,
+      `${source} does not match the sandbox-manager settings: ${errorMessage(error)}`,
       { cause: error },
     );
   }
@@ -426,7 +415,7 @@ export function resolveDegradingRuntime(
       );
     } catch (error) {
       warnings.push(
-        `ignoring sandbox profile ${name}, which the host cannot apply: ${messageOf(error)}`,
+        `ignoring sandbox profile ${name}, which the host cannot apply: ${errorMessage(error)}`,
       );
     }
   }
@@ -468,9 +457,7 @@ function assembleConfig(
   const resolved: ResolvedConfig = {
     ...runtime,
     stateDir,
-    ...(config.repository === undefined
-      ? {}
-      : { repository: config.repository }),
+    ...definedEntry("repository", config.repository),
     revision: config.revision ?? "",
     workspace: config.workspace ?? "/workspace/repository",
     tunnel: {
@@ -529,10 +516,6 @@ function bootTimer(
   return value;
 }
 
-function messageOf(error: unknown): string {
-  return error instanceof Error ? error.message : String(error);
-}
-
 function resolveProfile(
   name: string,
   profile: ProfileConfig,
@@ -548,7 +531,7 @@ function resolveProfile(
       name,
       backend: "docker",
       image: profile.image ?? DEFAULT_RUNNER_IMAGE,
-      ...(profile.binary === undefined ? {} : { binary: profile.binary }),
+      ...definedEntry("binary", profile.binary),
       ...workspace,
       ...platform,
       // host-gateway resolves the Docker host from inside a container on
@@ -576,12 +559,8 @@ function resolveProfile(
         defaultReadyTimeoutMs ??
         DEFAULT_BUILDKITE_READY_TIMEOUT_MS,
       ...idle,
-      ...(profile.secretKey === undefined
-        ? {}
-        : { secretKey: profile.secretKey }),
-      ...(profile.tokenCredential === undefined
-        ? {}
-        : { tokenCredential: profile.tokenCredential }),
+      ...definedEntry("secretKey", profile.secretKey),
+      ...definedEntry("tokenCredential", profile.tokenCredential),
     };
   }
   return {
@@ -595,11 +574,16 @@ function resolveProfile(
       profile.readyTimeoutMs ??
       defaultReadyTimeoutMs ??
       DEFAULT_KAS_READY_TIMEOUT_MS,
-    ...(profile.kubeconfig === undefined
-      ? {}
-      : { kubeconfig: profile.kubeconfig }),
+    ...definedEntry("kubeconfig", profile.kubeconfig),
     ...idle,
   };
+}
+
+function definedEntry<K extends string, V>(
+  key: K,
+  value: V | undefined,
+): Partial<Record<K, V>> {
+  return value === undefined ? {} : ({ [key]: value } as Partial<Record<K, V>>);
 }
 
 function profileWorkspace(
@@ -611,34 +595,27 @@ function profileWorkspace(
     return {};
   }
   if (!workspace.startsWith("/")) {
-    throw new Error(
-      `profile ${profileName}: workspace must be an absolute path`,
-    );
+    profileError(profileName, "workspace must be an absolute path");
   }
   const normalized = posix.normalize(workspace);
   const trimmed =
     normalized.length > 1 ? normalized.replace(/\/+$/, "") : normalized;
   if (trimmed === "/") {
-    throw new Error(
-      `profile ${profileName}: workspace must not be the filesystem root`,
-    );
+    profileError(profileName, "workspace must not be the filesystem root");
   }
   if (backend === "kas" && !trimmed.startsWith("/workspace/")) {
-    throw new Error(
-      `profile ${profileName}: kas workspace must be under /workspace`,
-    );
+    profileError(profileName, "kas workspace must be under /workspace");
   }
   if (posix.join(posix.dirname(trimmed), "artifacts") === trimmed) {
-    throw new Error(
-      `profile ${profileName}: workspace must not be the artifacts directory`,
-    );
+    profileError(profileName, "workspace must not be the artifacts directory");
   }
   if (
     backend === "docker" &&
     (trimmed === "/dev/shm" || trimmed.startsWith("/dev/shm/"))
   ) {
-    throw new Error(
-      `profile ${profileName}: docker workspace must not be on ephemeral storage`,
+    profileError(
+      profileName,
+      "docker workspace must not be on ephemeral storage",
     );
   }
   if (
@@ -647,21 +624,21 @@ function profileWorkspace(
     trimmed === "/workspace/.dsh-yawn" ||
     trimmed.startsWith("/workspace/.dsh-yawn/")
   ) {
-    throw new Error(
-      `profile ${profileName}: workspace is reserved by the runner`,
-    );
+    profileError(profileName, "workspace is reserved by the runner");
   }
   if (
     trimmed === "/var/lib/dsh-yawn" ||
     trimmed.startsWith("/var/lib/dsh-yawn/")
   ) {
-    throw new Error(
-      `profile ${profileName}: workspace must not be inside the runner state directory`,
+    profileError(
+      profileName,
+      "workspace must not be inside the runner state directory",
     );
   }
   if (posix.dirname(trimmed) === "/") {
-    throw new Error(
-      `profile ${profileName}: workspace must not be directly under the filesystem root`,
+    profileError(
+      profileName,
+      "workspace must not be directly under the filesystem root",
     );
   }
   return { workspace: trimmed };
@@ -676,9 +653,13 @@ function profileIdleMs(
     return {};
   }
   if (!Number.isFinite(idleMs) || idleMs <= 0) {
-    throw new Error(`profile ${profileName}: idleMs must be positive`);
+    profileError(profileName, "idleMs must be positive");
   }
   return { idleMs };
+}
+
+function profileError(profileName: string, reason: string): never {
+  throw new Error(`profile ${profileName}: ${reason}`);
 }
 
 /**
@@ -694,13 +675,15 @@ function checkControlPlaneUrl(
   try {
     parsed = new URL(controlPlaneUrl);
   } catch {
-    throw new Error(
-      `profile ${profileName}: controlPlaneUrl ${controlPlaneUrl} is not a URL`,
+    profileError(
+      profileName,
+      `controlPlaneUrl ${controlPlaneUrl} is not a URL`,
     );
   }
   if (parsed.protocol !== "ws:" && parsed.protocol !== "wss:") {
-    throw new Error(
-      `profile ${profileName}: controlPlaneUrl must be a ws:// or wss:// URL, such as wss://dsh.example.com/tunnel`,
+    profileError(
+      profileName,
+      "controlPlaneUrl must be a ws:// or wss:// URL, such as wss://dsh.example.com/tunnel",
     );
   }
   return controlPlaneUrl;

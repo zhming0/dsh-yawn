@@ -11,6 +11,7 @@ import type { Duplex } from "node:stream";
 import { createWebSocketStream, WebSocketServer, type WebSocket } from "ws";
 
 import { runnerClientForSocket, type RunnerClient } from "./runner-client.js";
+import { listenOn, listeningPort } from "./net.js";
 
 /**
  * How the manager reaches a runner. Runners dial the host, so acquiring a
@@ -86,22 +87,12 @@ export class TunnelServer implements RunnerGateway {
   }
 
   listen(): Promise<void> {
-    return new Promise((resolve, reject) => {
-      this.server.once("error", reject);
-      this.server.listen(this.options.port, this.options.bind, () => {
-        this.server.off("error", reject);
-        resolve();
-      });
-    });
+    return listenOn(this.server, this.options.port, this.options.bind);
   }
 
   /** The bound port; useful when constructed with port 0 in tests. */
   port(): number {
-    const address = this.server.address();
-    if (address === null || typeof address === "string") {
-      throw new Error("tunnel server is not listening");
-    }
-    return address.port;
+    return listeningPort(this.server, "tunnel server");
   }
 
   async close(): Promise<void> {

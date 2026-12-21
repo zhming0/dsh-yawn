@@ -2,8 +2,6 @@ package service
 
 import (
 	"context"
-	"net/http"
-	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"sort"
@@ -11,20 +9,7 @@ import (
 
 	"connectrpc.com/connect"
 	v1 "github.com/zhming0/dsh-yawn/runner/gen/dsh/yawn/v1"
-	"github.com/zhming0/dsh-yawn/runner/gen/dsh/yawn/v1/yawnv1connect"
 )
-
-func newTreeClient(t *testing.T) yawnv1connect.RunnerServiceClient {
-	t.Helper()
-	s := New("box")
-	mux := http.NewServeMux()
-	mux.Handle(yawnv1connect.NewRunnerServiceHandler(s))
-	server := httptest.NewUnstartedServer(mux)
-	server.EnableHTTP2 = true
-	server.StartTLS()
-	t.Cleanup(server.Close)
-	return yawnv1connect.NewRunnerServiceClient(server.Client(), server.URL)
-}
 
 func relativePaths(entries []*v1.TreeEntry) []string {
 	paths := make([]string, 0, len(entries))
@@ -51,7 +36,7 @@ func TestTreeListsRecursively(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	client := newTreeClient(t)
+	client := newRunnerClient(t)
 	response, err := client.Tree(context.Background(), connect.NewRequest(&v1.TreeRequest{
 		Path: root,
 		ExcludedDirectories: []string{
@@ -102,7 +87,7 @@ func TestTreeTruncatesAtCap(t *testing.T) {
 	for _, name := range []string{"a.txt", "b.txt", "c.txt", "d.txt", "e.txt"} {
 		writeTestFile(t, filepath.Join(root, name))
 	}
-	client := newTreeClient(t)
+	client := newRunnerClient(t)
 	response, err := client.Tree(context.Background(), connect.NewRequest(&v1.TreeRequest{Path: root, MaxEntries: 2}))
 	if err != nil {
 		t.Fatal(err)
@@ -116,7 +101,7 @@ func TestTreeTruncatesAtCap(t *testing.T) {
 }
 
 func TestTreeMissingRoot(t *testing.T) {
-	client := newTreeClient(t)
+	client := newRunnerClient(t)
 	_, err := client.Tree(context.Background(), connect.NewRequest(&v1.TreeRequest{Path: filepath.Join(t.TempDir(), "absent")}))
 	if err == nil {
 		t.Fatal("expected an error for a missing root")
@@ -127,7 +112,7 @@ func TestTreeMissingRoot(t *testing.T) {
 }
 
 func TestTreeRejectsInvalidExcludedName(t *testing.T) {
-	client := newTreeClient(t)
+	client := newRunnerClient(t)
 	_, err := client.Tree(context.Background(), connect.NewRequest(&v1.TreeRequest{
 		Path:                t.TempDir(),
 		ExcludedDirectories: []string{"a/b"},
@@ -145,7 +130,5 @@ func writeTestFile(t *testing.T, path string) {
 	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(path, []byte("x"), 0o644); err != nil {
-		t.Fatal(err)
-	}
+	writeFile(t, path, "x", 0o644)
 }

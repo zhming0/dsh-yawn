@@ -38,11 +38,12 @@ export class ProfileRegistry {
       resolveBuildkiteToken(profile, undefined),
   ) {
     this.profiles = profiles;
-    this.backends = buildBackends(
-      profiles,
-      replacements,
-      registrationToken,
-      buildkiteToken,
+    this.backends = new Map(
+      Object.entries(profiles).map(([name, profile]) => [
+        name,
+        replacements?.[name] ??
+          createBackend(profile, registrationToken, buildkiteToken),
+      ]),
     );
     this.dormant = new Map();
   }
@@ -68,22 +69,18 @@ export class ProfileRegistry {
         existing !== undefined &&
         this.profiles[name] !== undefined &&
         backendIdentity(this.profiles[name]) === identity;
+      const parked = dormant.get(name);
       if (unchanged) {
         backends.set(name, existing);
-        dormant.delete(name);
-        continue;
-      }
-      const parked = dormant.get(name);
-      if (parked !== undefined && parked.identity === identity) {
+      } else if (parked !== undefined && parked.identity === identity) {
         backends.set(name, parked.backend);
-        dormant.delete(name);
-        continue;
+      } else {
+        backends.set(
+          name,
+          this.replacements?.[name] ??
+            createBackend(profile, this.registrationToken, this.buildkiteToken),
+        );
       }
-      backends.set(
-        name,
-        this.replacements?.[name] ??
-          createBackend(profile, this.registrationToken, this.buildkiteToken),
-      );
       dormant.delete(name);
     }
     for (const [name, backend] of this.backends) {
@@ -141,29 +138,8 @@ export class ProfileRegistry {
  * would lose its expiry timers and in-flight work.
  */
 function backendIdentity(profile: SandboxProfile): string {
-  const backend: Record<string, unknown> = {};
-  for (const [key, value] of Object.entries(profile)) {
-    if (key === "workspace" || key === "platform") {
-      continue;
-    }
-    backend[key] = value;
-  }
+  const { workspace: _workspace, platform: _platform, ...backend } = profile;
   return JSON.stringify(backend);
-}
-
-function buildBackends(
-  profiles: Record<string, SandboxProfile>,
-  replacements: Record<string, SandboxBackend> | undefined,
-  registrationToken: string,
-  buildkiteToken: (profile: BuildkiteProfile) => Promise<string>,
-): Map<string, SandboxBackend> {
-  return new Map(
-    Object.entries(profiles).map(([name, profile]) => [
-      name,
-      replacements?.[name] ??
-        createBackend(profile, registrationToken, buildkiteToken),
-    ]),
-  );
 }
 
 function createBackend(
@@ -172,37 +148,35 @@ function createBackend(
   buildkiteToken: (profile: BuildkiteProfile) => Promise<string>,
 ): SandboxBackend {
   if (profile.backend === "docker") {
-    const {
-      name: _name,
-      backend: _backend,
-      workspace: _workspace,
-      ...options
-    } = profile;
-    return new DockerBackend({ ...options, registrationToken });
+    return new DockerBackend({
+      ...backendOptions(profile),
+      registrationToken,
+    });
   }
   if (profile.backend === "buildkite") {
     // The token resolves per request from the host credential service or the
     // process environment. It is not a broker secret: it must never reach a
     // runner.
-    const {
-      name: _name,
-      backend: _backend,
-      workspace: _workspace,
-      ...options
-    } = profile;
     return new BuildkiteBackend({
-      ...options,
+      ...backendOptions(profile),
       token: () => buildkiteToken(profile),
       registrationToken,
     });
   }
+  return new KasBackend({ ...backendOptions(profile), registrationToken });
+}
+
+/** A profile's backend options, dropping the manager-owned fields. */
+function backendOptions<T extends SandboxProfile>(
+  profile: T,
+): Omit<T, "name" | "backend" | "workspace"> {
   const {
     name: _name,
     backend: _backend,
     workspace: _workspace,
     ...options
   } = profile;
-  return new KasBackend({ ...options, registrationToken });
+  return options;
 }
 
 /** What an operator sees for a record whose profile this registry cannot serve. */

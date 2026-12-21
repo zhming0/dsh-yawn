@@ -4,6 +4,9 @@ import type {
   TypertSchema,
 } from "@deepseek-ai/dsh-typert-protocol";
 
+import { describeRemote } from "../core/typert.js";
+import { isRecord, isStringRecord } from "../core/validation.js";
+
 /** One profile as the Sandboxes page shows it. */
 export interface SandboxProfileOptionView {
   name: string;
@@ -51,67 +54,51 @@ export interface SandboxSettingsRemote {
   getSandboxSettings(): Promise<RemoteResult<SandboxSettingsView>>;
 }
 
-function isStringRecord(value: unknown): value is Record<string, string> {
-  return (
-    typeof value === "object" &&
-    value !== null &&
-    !Array.isArray(value) &&
-    Object.values(value).every((entry) => typeof entry === "string")
-  );
-}
-
 const viewSchema: TypertSchema<SandboxSettingsView> = {
   parse(value: unknown): SandboxSettingsView {
-    const view = value as Partial<SandboxSettingsView> | null;
     if (
-      typeof view !== "object" ||
-      view === null ||
-      !Array.isArray(view.profiles) ||
-      view.profiles.some(
-        (profile) =>
-          typeof profile !== "object" ||
-          profile === null ||
-          typeof profile.name !== "string" ||
-          typeof profile.backend !== "string" ||
-          !isStringRecord(profile.fields) ||
-          typeof profile.locked !== "boolean" ||
-          typeof profile.idleMs !== "number" ||
-          (profile.readyTimeoutMs !== undefined &&
-            typeof profile.readyTimeoutMs !== "number"),
-      ) ||
-      (view.defaultProfile !== undefined &&
-        typeof view.defaultProfile !== "string") ||
-      typeof view.idleMs !== "number" ||
-      typeof view.expiresAfterMs !== "number" ||
-      (view.readyTimeoutMs !== undefined &&
-        typeof view.readyTimeoutMs !== "number") ||
-      typeof view.overridden !== "object" ||
-      view.overridden === null ||
-      typeof view.overridden.defaultProfile !== "boolean" ||
-      typeof view.overridden.idleMs !== "boolean" ||
-      typeof view.overridden.expiresAfterMs !== "boolean" ||
-      typeof view.overridden.readyTimeoutMs !== "boolean" ||
-      typeof view.revision !== "number" ||
-      typeof view.writable !== "boolean"
+      !isRecord(value) ||
+      !Array.isArray(value.profiles) ||
+      value.profiles.some((profile) => !isProfile(profile)) ||
+      (value.defaultProfile !== undefined &&
+        typeof value.defaultProfile !== "string") ||
+      typeof value.idleMs !== "number" ||
+      typeof value.expiresAfterMs !== "number" ||
+      (value.readyTimeoutMs !== undefined &&
+        typeof value.readyTimeoutMs !== "number") ||
+      !isOverridden(value.overridden) ||
+      typeof value.revision !== "number" ||
+      typeof value.writable !== "boolean"
     ) {
       throw new TypeError("expected sandbox settings");
     }
-    return view as SandboxSettingsView;
+    return value as unknown as SandboxSettingsView;
   },
 };
 
+function isProfile(value: unknown): boolean {
+  return (
+    isRecord(value) &&
+    typeof value.name === "string" &&
+    typeof value.backend === "string" &&
+    isStringRecord(value.fields) &&
+    typeof value.locked === "boolean" &&
+    typeof value.idleMs === "number" &&
+    (value.readyTimeoutMs === undefined ||
+      typeof value.readyTimeoutMs === "number")
+  );
+}
+
+function isOverridden(value: unknown): boolean {
+  return (
+    isRecord(value) &&
+    typeof value.defaultProfile === "boolean" &&
+    typeof value.idleMs === "boolean" &&
+    typeof value.expiresAfterMs === "boolean" &&
+    typeof value.readyTimeoutMs === "boolean"
+  );
+}
+
 export const sandboxSettingsDescriptors: InvocationDescriptor[] = [
-  {
-    id: "@zhming0/dsh-yawn#sandboxManager/getSandboxSettings",
-    service: "sandboxManager",
-    namespace: "sandboxManager",
-    method: "getSandboxSettings",
-    invocation: { kind: "direct" },
-    parameters: [],
-    result: {
-      mode: "strict",
-      typeSymbol: "@zhming0/dsh-yawn#sandboxManager/getSandboxSettings:result",
-      create: () => viewSchema,
-    },
-  },
+  describeRemote("getSandboxSettings", [], viewSchema),
 ];

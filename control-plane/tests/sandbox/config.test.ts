@@ -8,15 +8,19 @@ import {
 } from "../../src/sandbox/config.js";
 import { DEFAULT_RUNNER_IMAGE } from "../../src/sandbox/runner-image.js";
 
+const hostedProfile = {
+  backend: "buildkite" as const,
+  organization: "acme",
+  pipeline: "dsh-yawn",
+  controlPlaneUrl: "wss://dsh.example.com/tunnel",
+};
+
 describe("sandbox provider settings", () => {
   it("keeps a Buildkite profile's explicit token credential", () => {
     const { config } = resolveBootConfig({
       profiles: {
         hosted: {
-          backend: "buildkite",
-          organization: "acme",
-          pipeline: "dsh-yawn",
-          controlPlaneUrl: "wss://dsh.example.com/tunnel",
+          ...hostedProfile,
           tokenCredential: "DSH_YAWN_BUILDKITE_ORIGINAL_TOKEN",
         },
       },
@@ -32,10 +36,7 @@ describe("sandbox provider settings", () => {
       workspace: "/workspace/repository",
       profiles: {
         mac: {
-          backend: "buildkite",
-          organization: "acme",
-          pipeline: "dsh-yawn",
-          controlPlaneUrl: "wss://dsh.example.com/tunnel",
+          ...hostedProfile,
           workspace: "/tmp/dsh-yawn/repository",
           platform: "macos",
         },
@@ -47,149 +48,101 @@ describe("sandbox provider settings", () => {
       platform: "macos",
     });
 
-    const invalid = resolveBootConfig({
-      profiles: {
-        bad: { backend: "docker", workspace: "relative/path" },
+    const expectRejected = (
+      config: Parameters<typeof resolveBootConfig>[0],
+      warning: string,
+    ) => {
+      const result = resolveBootConfig(config);
+      expect(result.warnings).toEqual([expect.stringContaining(warning)]);
+      expect(result.config.profiles).toEqual({});
+    };
+    expectRejected(
+      {
+        profiles: {
+          bad: { backend: "docker", workspace: "relative/path" },
+        },
       },
-    });
-    expect(invalid.warnings).toEqual([
-      expect.stringContaining(
-        "profile bad: workspace must be an absolute path",
-      ),
-    ]);
-    expect(invalid.config.profiles).toEqual({});
-
-    const outsideVolume = resolveBootConfig({
-      profiles: {
-        cluster: { backend: "kas", workspace: "/tmp/dsh-yawn/repository" },
+      "profile bad: workspace must be an absolute path",
+    );
+    expectRejected(
+      {
+        profiles: {
+          cluster: { backend: "kas", workspace: "/tmp/dsh-yawn/repository" },
+        },
       },
-    });
-    expect(outsideVolume.warnings).toEqual([
-      expect.stringContaining(
-        "profile cluster: kas workspace must be under /workspace",
-      ),
-    ]);
-    expect(outsideVolume.config.profiles).toEqual({});
-
+      "profile cluster: kas workspace must be under /workspace",
+    );
     for (const workspace of ["/workspace/", "/workspace/project/../"]) {
-      const trailing = resolveBootConfig({
-        profiles: { cluster: { backend: "kas", workspace } },
-      });
-      expect(trailing.warnings).toEqual([
-        expect.stringContaining(
-          "profile cluster: kas workspace must be under /workspace",
-        ),
-      ]);
-      expect(trailing.config.profiles).toEqual({});
+      expectRejected(
+        { profiles: { cluster: { backend: "kas", workspace } } },
+        "profile cluster: kas workspace must be under /workspace",
+      );
     }
-
-    const collision = resolveBootConfig({
-      profiles: {
-        standard: { backend: "docker", workspace: "/tmp/project/artifacts" },
+    expectRejected(
+      {
+        profiles: {
+          standard: {
+            backend: "docker",
+            workspace: "/tmp/project/artifacts",
+          },
+        },
       },
-    });
-    expect(collision.warnings).toEqual([
-      expect.stringContaining(
-        "profile standard: workspace must not be the artifacts directory",
-      ),
-    ]);
-    expect(collision.config.profiles).toEqual({});
-
-    for (const workspace of [
-      "/workspace",
-      "/workspace/home",
-      "/workspace/.dsh-yawn",
-      "/workspace/.dsh-yawn/apt-cache",
-    ]) {
-      const reserved = resolveBootConfig({
-        profiles: { standard: { backend: "docker", workspace } },
-      });
-      expect(reserved.warnings).toEqual([
-        expect.stringContaining(
-          "profile standard: workspace is reserved by the runner",
-        ),
-      ]);
-      expect(reserved.config.profiles).toEqual({});
-    }
-    for (const workspace of ["/", "/tmp/.."]) {
-      const root = resolveBootConfig({
-        profiles: { standard: { backend: "docker", workspace } },
-      });
-      expect(root.warnings).toEqual([
-        expect.stringContaining(
-          "profile standard: workspace must not be the filesystem root",
-        ),
-      ]);
-      expect(root.config.profiles).toEqual({});
-    }
-    const directRootChild = resolveBootConfig({
-      profiles: { standard: { backend: "docker", workspace: "/tmp" } },
-    });
-    expect(directRootChild.warnings).toEqual([
-      expect.stringContaining(
+      "profile standard: workspace must not be the artifacts directory",
+    );
+    const rejectedDockerWorkspaces: Array<[string[], string]> = [
+      [
+        [
+          "/workspace",
+          "/workspace/home",
+          "/workspace/.dsh-yawn",
+          "/workspace/.dsh-yawn/apt-cache",
+        ],
+        "profile standard: workspace is reserved by the runner",
+      ],
+      [
+        ["/", "/tmp/.."],
+        "profile standard: workspace must not be the filesystem root",
+      ],
+      [
+        ["/tmp"],
         "profile standard: workspace must not be directly under the filesystem root",
-      ),
-    ]);
-    expect(directRootChild.config.profiles).toEqual({});
-    for (const workspace of ["/dev/shm", "/dev/shm/repository"]) {
-      const ephemeral = resolveBootConfig({
-        profiles: { standard: { backend: "docker", workspace } },
-      });
-      expect(ephemeral.warnings).toEqual([
-        expect.stringContaining(
-          "profile standard: docker workspace must not be on ephemeral storage",
-        ),
-      ]);
-      expect(ephemeral.config.profiles).toEqual({});
+      ],
+      [
+        ["/dev/shm", "/dev/shm/repository"],
+        "profile standard: docker workspace must not be on ephemeral storage",
+      ],
+      [
+        ["/var/lib/dsh-yawn", "/var/lib/dsh-yawn/setup-done"],
+        "profile standard: workspace must not be inside the runner state directory",
+      ],
+    ];
+    for (const [workspaces, warning] of rejectedDockerWorkspaces) {
+      for (const workspace of workspaces) {
+        expectRejected(
+          { profiles: { standard: { backend: "docker", workspace } } },
+          warning,
+        );
+      }
     }
-    for (const workspace of [
-      "/var/lib/dsh-yawn",
-      "/var/lib/dsh-yawn/setup-done",
-    ]) {
-      const stateDir = resolveBootConfig({
-        profiles: { standard: { backend: "docker", workspace } },
-      });
-      expect(stateDir.warnings).toEqual([
-        expect.stringContaining(
-          "profile standard: workspace must not be inside the runner state directory",
-        ),
-      ]);
-      expect(stateDir.config.profiles).toEqual({});
-    }
-    const hostedStateDir = resolveBootConfig({
-      profiles: {
-        hosted: {
-          backend: "buildkite",
-          organization: "acme",
-          pipeline: "dsh-yawn",
-          controlPlaneUrl: "wss://dsh.example.com/tunnel",
-          workspace: "/var/lib/dsh-yawn/setup-done",
+    expectRejected(
+      {
+        profiles: {
+          hosted: {
+            ...hostedProfile,
+            workspace: "/var/lib/dsh-yawn/setup-done",
+          },
         },
       },
-    });
-    expect(hostedStateDir.warnings).toEqual([
-      expect.stringContaining(
-        "profile hosted: workspace must not be inside the runner state directory",
-      ),
-    ]);
-    expect(hostedStateDir.config.profiles).toEqual({});
-    const hostedReserved = resolveBootConfig({
-      profiles: {
-        hosted: {
-          backend: "buildkite",
-          organization: "acme",
-          pipeline: "dsh-yawn",
-          controlPlaneUrl: "wss://dsh.example.com/tunnel",
-          workspace: "/workspace",
+      "profile hosted: workspace must not be inside the runner state directory",
+    );
+    expectRejected(
+      {
+        profiles: {
+          hosted: { ...hostedProfile, workspace: "/workspace" },
         },
       },
-    });
-    expect(hostedReserved.warnings).toEqual([
-      expect.stringContaining(
-        "profile hosted: workspace is reserved by the runner",
-      ),
-    ]);
-    expect(hostedReserved.config.profiles).toEqual({});
+      "profile hosted: workspace is reserved by the runner",
+    );
   });
 
   it("names chat as the preset that runs without a sandbox", () => {
@@ -324,12 +277,7 @@ describe("sandbox provider settings", () => {
       profiles: {
         cluster: { backend: "kas", idleMs: 3_600_000 },
         pinned: { backend: "kas", readyTimeoutMs: 60_000 },
-        hosted: {
-          backend: "buildkite",
-          organization: "acme",
-          pipeline: "dsh-yawn",
-          controlPlaneUrl: "wss://dsh.example.com/tunnel",
-        },
+        hosted: hostedProfile,
       },
     }).config;
     expect(resolved.profiles.cluster).toMatchObject({
@@ -343,12 +291,7 @@ describe("sandbox provider settings", () => {
     // Unset everywhere, each backend keeps its own default.
     const defaults = resolveBootConfig({
       profiles: {
-        hosted: {
-          backend: "buildkite",
-          organization: "acme",
-          pipeline: "dsh-yawn",
-          controlPlaneUrl: "wss://dsh.example.com/tunnel",
-        },
+        hosted: hostedProfile,
       },
     }).config;
     expect(defaults.profiles.hosted).toMatchObject({ readyTimeoutMs: 600_000 });

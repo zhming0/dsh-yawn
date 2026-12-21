@@ -236,22 +236,17 @@ function failure(method: string, status: number, message: string): Response {
 }
 
 /** Map filesystem failures onto the status the browser expects. */
+const ERROR_STATUSES = new Map<FsError["code"], number>([
+  ["FS_NOT_FOUND", 404],
+  ["FS_NOT_REGULAR_FILE", 403],
+  ["FS_PERMISSION_DENIED", 403],
+  ["FS_SANDBOX_DENIED", 403],
+  ["FS_TOO_LARGE", 413],
+  ["FS_ABORTED", 499],
+]);
+
 function errorStatus(error: unknown): number {
-  if (!(error instanceof FsError)) {
-    return 500;
-  }
-  switch (error.code) {
-    case "FS_NOT_FOUND":
-      return 404;
-    case "FS_NOT_REGULAR_FILE":
-    case "FS_PERMISSION_DENIED":
-    case "FS_SANDBOX_DENIED":
-      return 403;
-    case "FS_TOO_LARGE":
-      return 413;
-    case "FS_ABORTED":
-      return 499;
-    default:
-      return 500;
-  }
+  return error instanceof FsError
+    ? (ERROR_STATUSES.get(error.code) ?? 500)
+    : 500;
 }

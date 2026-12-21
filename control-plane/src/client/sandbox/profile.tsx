@@ -1,9 +1,6 @@
 import { useEffect, useState } from "react";
 
-import {
-  Menu,
-  IconChevronDownOutlineMedium,
-} from "@deepseek-ai/dsh-client-ui-primitives";
+import { Menu } from "@deepseek-ai/dsh-client-ui-primitives";
 // Type-only import for the declaration merge that puts `agentPreset` in the
 // session projection map the `useProjection` hook reads.
 import type {} from "@deepseek-ai/dsh-api-remotes/client";
@@ -15,6 +12,7 @@ import type { PropsRuntime } from "@deepseek-ai/dsh-client-ui-slots";
 
 import type { SessionProfileView } from "../../sandbox/session-profile-remote.js";
 
+import { ChipCaption, ChipChevron, chipButtonStyle } from "../shared/chip.js";
 import { SandboxIcon } from "../shared/icons.js";
 
 export interface SessionProfileActions {
@@ -24,9 +22,6 @@ export interface SessionProfileActions {
     profile: string,
   ) => Promise<SessionProfileView>;
 }
-
-type SandboxProfileChipProps = PropsRuntime<"conversation.input.left"> &
-  SessionProfileActions;
 
 /**
  * Composer tool-row chip that picks the sandbox profile for a session before
@@ -40,7 +35,7 @@ export function SandboxProfileChip({
   useProjection,
   getSessionProfile,
   setSessionProfile,
-}: SandboxProfileChipProps) {
+}: PropsRuntime<"conversation.input.left"> & SessionProfileActions) {
   const sessionId = String(id);
   const blank = useSession((s) => s.blank);
   const running = useSession((s) => s.running);
@@ -105,15 +100,7 @@ export function SandboxProfileChip({
         label: (
           <>
             {name}
-            <span
-              style={{
-                marginLeft: 8,
-                fontSize: 11,
-                color: "var(--dsw-alias-label-caption)",
-              }}
-            >
-              {backend}
-            </span>
+            <ChipCaption>{backend}</ChipCaption>
           </>
         ),
       }))}
@@ -135,22 +122,9 @@ export function SandboxProfileChip({
           disabled={disabled}
           onClick={() => setOpen(!open)}
           style={{
-            display: "inline-flex",
-            alignItems: "center",
-            gap: 4,
-            height: 28,
+            ...chipButtonStyle({ disabled, hovered }),
             minWidth: 0,
             maxWidth: 220,
-            padding: "0 4px 0 8px",
-            background: hovered && !disabled ? hoverBackground : "none",
-            border: "none",
-            borderRadius: 24,
-            color: disabled ? "var(--dsw-alias-label-dimmed)" : labelColor,
-            cursor: disabled ? "default" : "pointer",
-            font: "inherit",
-            fontSize: 13,
-            fontWeight: 500,
-            lineHeight: "20px",
           }}
           onMouseEnter={() => setHovered(true)}
           onMouseLeave={() => setHovered(false)}
@@ -165,22 +139,9 @@ export function SandboxProfileChip({
           >
             {view.selected}
           </span>
-          <span
-            aria-hidden
-            style={{
-              display: "inline-flex",
-              color: "var(--dsw-alias-label-caption)",
-              transition: "transform .12s",
-              transform: open ? "rotate(180deg)" : undefined,
-            }}
-          >
-            <IconChevronDownOutlineMedium />
-          </span>
+          <ChipChevron open={open} />
         </button>
       }
     />
   );
 }
-
-const labelColor = "var(--dsw-alias-label-secondary)";
-const hoverBackground = "var(--dsw-alias-interactive-bg-hover)";

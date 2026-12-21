@@ -15,6 +15,7 @@ import { homedir } from "node:os";
 import { isAbsolute, join, relative, resolve, sep } from "node:path";
 
 import { isContentHash, VERSIONS_DIRECTORY } from "./store.js";
+import { isObject } from "../core/validation.js";
 
 /** The profile facts the store needs. */
 export interface ProfileContextLike {
@@ -38,11 +39,11 @@ export async function installedVersions(
   } catch {
     return new Map();
   }
-  if (typeof value !== "object" || value === null) {
+  if (!isObject(value)) {
     return new Map();
   }
-  const dependencies = (value as { dependencies?: unknown }).dependencies;
-  if (typeof dependencies !== "object" || dependencies === null) {
+  const dependencies = value.dependencies;
+  if (!isObject(dependencies)) {
     return new Map();
   }
   const installed = new Map<string, string>();

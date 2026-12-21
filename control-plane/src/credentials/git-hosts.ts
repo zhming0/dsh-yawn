@@ -7,6 +7,8 @@
  * (which edits the table), so both agree on the rules without the wire
  * carrying derived fields.
  */
+import { isRecord } from "../core/validation.js";
+
 export interface GitHostCredential {
   host: string;
   username: string;
@@ -103,16 +105,11 @@ export function isGitHostCredential(
   value: unknown,
 ): value is GitHostCredential {
   return (
-    typeof value === "object" &&
-    value !== null &&
-    !Array.isArray(value) &&
-    "host" in value &&
+    isRecord(value) &&
     typeof value.host === "string" &&
     value.host.length > 0 &&
-    "username" in value &&
     typeof value.username === "string" &&
     value.username.length > 0 &&
-    "secret" in value &&
     typeof value.secret === "string" &&
     value.secret.length > 0
   );

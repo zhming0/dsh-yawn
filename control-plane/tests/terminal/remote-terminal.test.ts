@@ -168,6 +168,23 @@ function closedEvent(): TerminalResponseRecord {
   return { event: { case: "closed", value: {} } };
 }
 
+function foregroundEvent(
+  present: boolean,
+  processGroupId: number,
+  inputWaiting: boolean,
+): TerminalResponseRecord {
+  return {
+    event: {
+      case: "foreground",
+      value: { present, processGroupId, inputWaiting },
+    },
+  };
+}
+
+function activityEvent(state: TerminalActivityState): TerminalResponseRecord {
+  return { event: { case: "activity", value: { state } } };
+}
+
 function terminalSpec(
   overrides: Partial<SubprocessTerminalSpawnSpec> = {},
 ): SubprocessTerminalSpawnSpec {
@@ -200,18 +217,36 @@ function lastRequest(runner: FakeTerminalRunner): TerminalRequestRecord {
   return runner.requests[runner.requests.length - 1]!;
 }
 
+async function startedTerminal(
+  pid: number,
+  spec: SubprocessTerminalSpawnSpec = terminalSpec(),
+) {
+  const runner = fakeTerminalRunner();
+  const spawning = spawnTerminal(runner, spec);
+  runner.responses.push(startedEvent(pid));
+  const handle = await spawning;
+  return { runner, handle };
+}
+
+async function terminateTerminal(
+  runner: FakeTerminalRunner,
+  handle: SubprocessTerminalHandle,
+): Promise<void> {
+  const terminating = handle.terminate();
+  runner.responses.push(exitedEvent(0));
+  runner.responses.end();
+  await terminating;
+}
+
 describe("sandbox terminal seam", () => {
   it("allocates a terminal and translates session-frame paths", async () => {
-    const runner = fakeTerminalRunner();
-    const spawning = spawnTerminal(
-      runner,
+    const { runner, handle } = await startedTerminal(
+      7,
       terminalSpec({
         argv: ["/bin/bash", `${SESSION_WORKSPACE}/profile.sh`],
         cwd: `${SESSION_WORKSPACE}/src`,
       }),
     );
-    runner.responses.push(startedEvent(7));
-    const handle = await spawning;
 
     expect(handle.pid).toBe(7);
     expect(runner.requests[0]).toEqual({
@@ -229,17 +264,11 @@ describe("sandbox terminal seam", () => {
       },
     });
 
-    const terminating = handle.terminate();
-    runner.responses.push(exitedEvent(0));
-    runner.responses.end();
-    await terminating;
+    await terminateTerminal(runner, handle);
   });
 
   it("streams output and resolves the exit facts", async () => {
-    const runner = fakeTerminalRunner();
-    const spawning = spawnTerminal(runner, terminalSpec());
-    runner.responses.push(startedEvent(11));
-    const handle = await spawning;
+    const { runner, handle } = await startedTerminal(11);
 
     runner.responses.push(outputEvent("hello "));
     runner.responses.push(outputEvent("terminal"));
@@ -255,10 +284,7 @@ describe("sandbox terminal seam", () => {
   });
 
   it("sends input, resize, queries, and signals in order", async () => {
-    const runner = fakeTerminalRunner();
-    const spawning = spawnTerminal(runner, terminalSpec());
-    runner.responses.push(startedEvent(12));
-    const handle = await spawning;
+    const { runner, handle } = await startedTerminal(12);
 
     await handle.write("echo hi\n");
     expect(lastRequest(runner)).toEqual({
@@ -278,12 +304,7 @@ describe("sandbox terminal seam", () => {
         value: { kind: TerminalQueryKind.FOREGROUND },
       },
     });
-    runner.responses.push({
-      event: {
-        case: "foreground",
-        value: { present: true, processGroupId: 42, inputWaiting: false },
-      },
-    });
+    runner.responses.push(foregroundEvent(true, 42, false));
     await expect(foreground).resolves.toEqual({
       processGroupId: 42,
       inputWaiting: false,
@@ -291,21 +312,11 @@ describe("sandbox terminal seam", () => {
 
     const activity = handle.inspectActivity();
     await settled();
-    runner.responses.push({
-      event: {
-        case: "activity",
-        value: { state: TerminalActivityState.BUSY },
-      },
-    });
+    runner.responses.push(activityEvent(TerminalActivityState.BUSY));
     await expect(activity).resolves.toEqual({ state: "busy", revision: 1 });
     const stillBusy = handle.inspectActivity();
     await settled();
-    runner.responses.push({
-      event: {
-        case: "activity",
-        value: { state: TerminalActivityState.BUSY },
-      },
-    });
+    runner.responses.push(activityEvent(TerminalActivityState.BUSY));
     await expect(stillBusy).resolves.toEqual({ state: "busy", revision: 1 });
 
     const signaled = handle.signalForeground("SIGINT");
@@ -316,26 +327,15 @@ describe("sandbox terminal seam", () => {
     runner.responses.push({ event: { case: "signaled", value: 42 } });
     await expect(signaled).resolves.toBe(42);
 
-    const terminating = handle.terminate();
-    runner.responses.push(exitedEvent(0));
-    runner.responses.end();
-    await terminating;
+    await terminateTerminal(runner, handle);
   });
 
   it("reports no foreground group and refuses an unanswered signal", async () => {
-    const runner = fakeTerminalRunner();
-    const spawning = spawnTerminal(runner, terminalSpec());
-    runner.responses.push(startedEvent(13));
-    const handle = await spawning;
+    const { runner, handle } = await startedTerminal(13);
 
     const foreground = handle.inspectForeground();
     await settled();
-    runner.responses.push({
-      event: {
-        case: "foreground",
-        value: { present: false, processGroupId: 0, inputWaiting: false },
-      },
-    });
+    runner.responses.push(foregroundEvent(false, 0, false));
     await expect(foreground).resolves.toBeUndefined();
 
     const signaled = handle.signalForeground("SIGKILL");
@@ -343,17 +343,11 @@ describe("sandbox terminal seam", () => {
     runner.responses.push({ event: { case: "signaled", value: 0 } });
     await expect(signaled).rejects.toThrow("no foreground process group");
 
-    const terminating = handle.terminate();
-    runner.responses.push(exitedEvent(0));
-    runner.responses.end();
-    await terminating;
+    await terminateTerminal(runner, handle);
   });
 
   it("ends output and the request stream when the runner reports closed", async () => {
-    const runner = fakeTerminalRunner();
-    const spawning = spawnTerminal(runner, terminalSpec());
-    runner.responses.push(startedEvent(17));
-    const handle = await spawning;
+    const { runner, handle } = await startedTerminal(17);
 
     runner.responses.push(outputEvent("bye"));
     runner.responses.push(exitedEvent(0));
@@ -399,14 +393,11 @@ describe("sandbox terminal seam", () => {
   });
 
   it("keeps a published terminal alive when the allocation signal aborts", async () => {
-    const runner = fakeTerminalRunner();
     const allocation = new AbortController();
-    const spawning = spawnTerminal(
-      runner,
+    const { runner, handle } = await startedTerminal(
+      15,
       terminalSpec({ signal: allocation.signal }),
     );
-    runner.responses.push(startedEvent(15));
-    const handle = await spawning;
 
     allocation.abort(new Error("request cancelled"));
     expect(runner.allocation()?.aborted).toBe(false);
@@ -415,17 +406,11 @@ describe("sandbox terminal seam", () => {
       control: { case: "input" },
     });
 
-    const terminating = handle.terminate();
-    runner.responses.push(exitedEvent(0));
-    runner.responses.end();
-    await terminating;
+    await terminateTerminal(runner, handle);
   });
 
   it("fails the handle when the transport dies", async () => {
-    const runner = fakeTerminalRunner();
-    const spawning = spawnTerminal(runner, terminalSpec());
-    runner.responses.push(startedEvent(16));
-    const handle = await spawning;
+    const { runner, handle } = await startedTerminal(16);
 
     runner.responses.fail(new Error("runner tunnel closed"));
     await expect(handle.done).rejects.toThrow("runner tunnel closed");

@@ -40,6 +40,15 @@ import { installVideoPreview } from "./media/video-preview.js";
  */
 export const inject = ["remote", "slots"];
 
+/** Call one Remote method and return its value, or throw its error. */
+async function rpc<T>(request: () => Promise<RemoteResult<T>>): Promise<T> {
+  const result = await request();
+  if (!result.ok) {
+    throw new Error(result.error.message);
+  }
+  return result.value;
+}
+
 /** Mount the Remote endpoints, replace folder picking with repository entry,
  * add the Instructions, Secrets, Git credentials, Sandboxes, MCP, and
  * Notifications sections to the Settings page, offer per-session MCP opt-out
@@ -48,95 +57,52 @@ export const inject = ["remote", "slots"];
 export async function apply(ctx: Context) {
   const disposeRemote = await ctx.remote.$mount(yawnRemote);
 
-  const unwrap = <T,>(result: RemoteResult<T>): T => {
-    if (!result.ok) {
-      throw new Error(result.error.message);
-    }
-    return result.value;
-  };
-
   registerSettingsIcons(ctx);
 
   ctx.inject(["remote.sandboxManager"], (remoteCtx) => {
+    const sandboxManager = remoteCtx.remote.sandboxManager;
     const injectedSecrets = () => ({
-      getSecrets: async () =>
-        unwrap(await remoteCtx.remote.sandboxManager.getSecrets()),
-      setGlobalSecret: async (name: string, value: string) =>
-        unwrap(
-          await remoteCtx.remote.sandboxManager.setGlobalSecret(name, value),
-        ),
-      setWorkspaceSecret: async (
+      getSecrets: () => rpc(() => sandboxManager.getSecrets()),
+      setGlobalSecret: (name: string, value: string) =>
+        rpc(() => sandboxManager.setGlobalSecret(name, value)),
+      setWorkspaceSecret: (
         repositoryUrl: string,
         name: string,
         value: string,
       ) =>
-        unwrap(
-          await remoteCtx.remote.sandboxManager.setWorkspaceSecret(
-            repositoryUrl,
-            name,
-            value,
-          ),
+        rpc(() =>
+          sandboxManager.setWorkspaceSecret(repositoryUrl, name, value),
         ),
-      deleteGlobalSecret: async (name: string) =>
-        unwrap(await remoteCtx.remote.sandboxManager.deleteGlobalSecret(name)),
-      deleteWorkspaceSecret: async (repositoryUrl: string, name: string) =>
-        unwrap(
-          await remoteCtx.remote.sandboxManager.deleteWorkspaceSecret(
-            repositoryUrl,
-            name,
-          ),
-        ),
-      setGitHost: async (host: string, username: string, secret: string) =>
-        unwrap(
-          await remoteCtx.remote.sandboxManager.setGitHost(
-            host,
-            username,
-            secret,
-          ),
-        ),
-      deleteGitHost: async (host: string) =>
-        unwrap(await remoteCtx.remote.sandboxManager.deleteGitHost(host)),
+      deleteGlobalSecret: (name: string) =>
+        rpc(() => sandboxManager.deleteGlobalSecret(name)),
+      deleteWorkspaceSecret: (repositoryUrl: string, name: string) =>
+        rpc(() => sandboxManager.deleteWorkspaceSecret(repositoryUrl, name)),
+      setGitHost: (host: string, username: string, secret: string) =>
+        rpc(() => sandboxManager.setGitHost(host, username, secret)),
+      deleteGitHost: (host: string) =>
+        rpc(() => sandboxManager.deleteGitHost(host)),
     });
     const injectedInstructions = () => ({
-      getInstructions: async () =>
-        unwrap(await remoteCtx.remote.sandboxManager.getInstructions()),
-      setGlobalInstructions: async (content: string) =>
-        unwrap(
-          await remoteCtx.remote.sandboxManager.setGlobalInstructions(content),
-        ),
-      setWorkspaceInstructions: async (
-        repositoryUrl: string,
-        content: string,
-      ) =>
-        unwrap(
-          await remoteCtx.remote.sandboxManager.setWorkspaceInstructions(
-            repositoryUrl,
-            content,
-          ),
+      getInstructions: () => rpc(() => sandboxManager.getInstructions()),
+      setGlobalInstructions: (content: string) =>
+        rpc(() => sandboxManager.setGlobalInstructions(content)),
+      setWorkspaceInstructions: (repositoryUrl: string, content: string) =>
+        rpc(() =>
+          sandboxManager.setWorkspaceInstructions(repositoryUrl, content),
         ),
     });
     const injectedMcp = () => ({
-      listMcpServers: async () =>
-        unwrap(await remoteCtx.remote.sandboxManager.listMcpServers()),
-      setMcpServer: async (entry: McpServerEntry) =>
-        unwrap(await remoteCtx.remote.sandboxManager.setMcpServer(entry)),
-      deleteMcpServer: async (serverName: string) =>
-        unwrap(
-          await remoteCtx.remote.sandboxManager.deleteMcpServer(serverName),
-        ),
-      retryMcpServer: async (serverName: string) =>
-        unwrap(
-          await remoteCtx.remote.sandboxManager.retryMcpServer(serverName),
-        ),
-      testMcpServer: async (entry: McpServerEntry) =>
-        unwrap(await remoteCtx.remote.sandboxManager.testMcpServer(entry)),
-      startMcpAuthorization: async (serverName: string, origin: string) =>
-        unwrap(
-          await remoteCtx.remote.sandboxManager.startMcpAuthorization(
-            serverName,
-            origin,
-          ),
-        ),
+      listMcpServers: () => rpc(() => sandboxManager.listMcpServers()),
+      setMcpServer: (entry: McpServerEntry) =>
+        rpc(() => sandboxManager.setMcpServer(entry)),
+      deleteMcpServer: (serverName: string) =>
+        rpc(() => sandboxManager.deleteMcpServer(serverName)),
+      retryMcpServer: (serverName: string) =>
+        rpc(() => sandboxManager.retryMcpServer(serverName)),
+      testMcpServer: (entry: McpServerEntry) =>
+        rpc(() => sandboxManager.testMcpServer(entry)),
+      startMcpAuthorization: (serverName: string, origin: string) =>
+        rpc(() => sandboxManager.startMcpAuthorization(serverName, origin)),
     });
     remoteCtx.slots.inject(
       "settings.section",
@@ -184,102 +150,76 @@ export async function apply(ctx: Context) {
       },
     );
     const injectedProfile = () => ({
-      getSessionProfile: async (sessionId: string) =>
-        unwrap(
-          await remoteCtx.remote.sandboxManager.getSessionProfile(sessionId),
-        ),
-      setSessionProfile: async (sessionId: string, profile: string) =>
-        unwrap(
-          await remoteCtx.remote.sandboxManager.setSessionProfile(
-            sessionId,
-            profile,
-          ),
-        ),
+      getSessionProfile: (sessionId: string) =>
+        rpc(() => sandboxManager.getSessionProfile(sessionId)),
+      setSessionProfile: (sessionId: string, profile: string) =>
+        rpc(() => sandboxManager.setSessionProfile(sessionId, profile)),
     });
-    remoteCtx.slots.inject(
-      "conversation.input.left",
-      function* registerProfileChip() {
-        yield remoteCtx.slots.register(
-          {
-            name: "conversation.input.left",
-            id: "dsh-yawn.profile",
-            inject: injectedProfile,
-          },
-          SandboxProfileChip,
-        );
-      },
+    remoteCtx.slots.inject("conversation.input.left", () =>
+      remoteCtx.slots.register(
+        {
+          name: "conversation.input.left",
+          id: "dsh-yawn.profile",
+          inject: injectedProfile,
+        },
+        SandboxProfileChip,
+      ),
     );
     const injectedSessionMcp = () => ({
-      getSessionMcp: async (sessionId: string) =>
-        unwrap(await remoteCtx.remote.sandboxManager.getSessionMcp(sessionId)),
-      setSessionMcp: async (sessionId: string, disabled: string[]) =>
-        unwrap(
-          await remoteCtx.remote.sandboxManager.setSessionMcp(
-            sessionId,
-            disabled,
-          ),
-        ),
+      getSessionMcp: (sessionId: string) =>
+        rpc(() => sandboxManager.getSessionMcp(sessionId)),
+      setSessionMcp: (sessionId: string, disabled: string[]) =>
+        rpc(() => sandboxManager.setSessionMcp(sessionId, disabled)),
     });
     // The New Session row: it is on screen exactly while the session is blank,
     // which is the cheapest moment to turn a server off. The MCP view edits the
     // same choice later.
-    remoteCtx.slots.inject(
-      "conversation.hero.options",
-      function* registerSessionMcpChip() {
-        yield remoteCtx.slots.register(
-          {
-            name: "conversation.hero.options",
-            id: "dsh-yawn.session-mcp",
-            inject: injectedSessionMcp,
-          },
-          SessionMcpChip,
-        );
-      },
+    remoteCtx.slots.inject("conversation.hero.options", () =>
+      remoteCtx.slots.register(
+        {
+          name: "conversation.hero.options",
+          id: "dsh-yawn.session-mcp",
+          inject: injectedSessionMcp,
+        },
+        SessionMcpChip,
+      ),
     );
     const injectedStatus = () => ({
-      getSandboxStatus: async (sessionId: string) =>
-        unwrap(
-          await remoteCtx.remote.sandboxManager.getSandboxStatus(sessionId),
-        ),
+      getSandboxStatus: (sessionId: string) =>
+        rpc(() => sandboxManager.getSandboxStatus(sessionId)),
     });
     // The first prompt waits for the sandbox; show what it is waiting for
     // while the host says a turn is provisioning.
-    remoteCtx.slots.inject(
-      "conversation.input.dock",
-      function* registerSandboxWait() {
-        yield remoteCtx.slots.register(
-          {
-            name: "conversation.input.dock",
-            id: "dsh-yawn.sandbox-wait",
-            // After the Todo dock (0), before the queue dock (20).
-            order: 10,
-            inject: injectedStatus,
-          },
-          SandboxWait,
-        );
-      },
+    remoteCtx.slots.inject("conversation.input.dock", () =>
+      remoteCtx.slots.register(
+        {
+          name: "conversation.input.dock",
+          id: "dsh-yawn.sandbox-wait",
+          // After the Todo dock (0), before the queue dock (20).
+          order: 10,
+          inject: injectedStatus,
+        },
+        SandboxWait,
+      ),
     );
-    remoteCtx.slots.inject(
-      "conversation.view",
-      function* registerSandboxView() {
-        yield remoteCtx.slots.register(
-          {
-            name: "conversation.view",
-            id: "dsh-yawn.sandbox",
-            // After Chat (0) and Trajectory (10).
-            order: 20,
-            label: () => "Sandbox",
-            inject: (sessionId) => ({
-              sessionId,
-              ...injectedStatus(),
-            }),
-          },
-          SandboxStatusTab,
-        );
-      },
+    remoteCtx.slots.inject("conversation.view", () =>
+      remoteCtx.slots.register(
+        {
+          name: "conversation.view",
+          id: "dsh-yawn.sandbox",
+          // After Chat (0) and Trajectory (10).
+          order: 20,
+          label: () => "Sandbox",
+          inject: (sessionId) => ({
+            sessionId,
+            ...injectedStatus(),
+          }),
+        },
+        SandboxStatusTab,
+      ),
     );
-    remoteCtx.slots.inject("conversation.view", function* registerMcpView() {
-      yield remoteCtx.slots.register(
+    remoteCtx.slots.inject("conversation.view", () =>
+      remoteCtx.slots.register(
         {
           name: "conversation.view",
           id: "dsh-yawn.mcp",
@@ -292,21 +232,14 @@ export async function apply(ctx: Context) {
           }),
         },
         McpServersView,
-      );
-    });
+      ),
+    );
   });
 
   ctx.inject(["remote.sandboxManager"], (remoteCtx) => {
-    const createWorkspaceAnchor = async (repositoryUrl: string) => {
-      const result =
-        await remoteCtx.remote.sandboxManager.createRepositoryWorkspace(
-          repositoryUrl,
-        );
-      if (!result.ok) {
-        throw new Error(result.error.message);
-      }
-      return result.value;
-    };
+    const sandboxManager = remoteCtx.remote.sandboxManager;
+    const createWorkspaceAnchor = (repositoryUrl: string) =>
+      rpc(() => sandboxManager.createRepositoryWorkspace(repositoryUrl));
     const injected = () => ({ createWorkspaceAnchor });
 
     remoteCtx.slots.inject("conversation.hero.workspace.directoryFlow", () =>
@@ -344,47 +277,41 @@ export async function apply(ctx: Context) {
       const settings = settingsCtx.remote.settings;
       const credentials = settingsCtx.remote.credentials;
       const sandboxManager = settingsCtx.remote.sandboxManager;
-      settingsCtx.slots.inject(
-        "settings.section",
-        function* registerSandboxesSection() {
-          yield settingsCtx.slots.register(
-            {
-              name: "settings.section",
-              id: "dsh-yawn.sandboxes",
-              order: 33,
-              label: "Sandboxes",
-              inject: () => ({
-                updateSettings: async (
-                  ns: string,
-                  patch: Record<string, JsonValue>,
-                  expectedRevision: number | undefined,
-                ) => unwrap(await settings.update(ns, patch, expectedRevision)),
-                mutateSettings: async (
-                  ns: string,
-                  ops: SettingsPathOpView[],
-                  expectedRevision: number | undefined,
-                ) => unwrap(await settings.mutate(ns, ops, expectedRevision)),
-                replaceSettings: async (
-                  ns: string,
-                  section: Record<string, JsonValue>,
-                  expectedRevision: number | undefined,
-                ) =>
-                  unwrap(await settings.replace(ns, section, expectedRevision)),
-                describeCredentials: async (refs: string[]) =>
-                  unwrap(await credentials.describe(refs)),
-                setCredential: async (ref: string, value: string) => {
-                  unwrap(await credentials.set(ref, value));
-                },
-                unsetCredential: async (ref: string) => {
-                  unwrap(await credentials.unset(ref));
-                },
-                getSandboxSettings: async () =>
-                  unwrap(await sandboxManager.getSandboxSettings()),
-              }),
-            },
-            SandboxesSettings,
-          );
-        },
+      settingsCtx.slots.inject("settings.section", () =>
+        settingsCtx.slots.register(
+          {
+            name: "settings.section",
+            id: "dsh-yawn.sandboxes",
+            order: 33,
+            label: "Sandboxes",
+            inject: () => ({
+              updateSettings: (
+                ns: string,
+                patch: Record<string, JsonValue>,
+                expectedRevision: number | undefined,
+              ) => rpc(() => settings.update(ns, patch, expectedRevision)),
+              mutateSettings: (
+                ns: string,
+                ops: SettingsPathOpView[],
+                expectedRevision: number | undefined,
+              ) => rpc(() => settings.mutate(ns, ops, expectedRevision)),
+              replaceSettings: (
+                ns: string,
+                section: Record<string, JsonValue>,
+                expectedRevision: number | undefined,
+              ) => rpc(() => settings.replace(ns, section, expectedRevision)),
+              describeCredentials: (refs: string[]) =>
+                rpc(() => credentials.describe(refs)),
+              setCredential: (ref: string, value: string) =>
+                rpc(() => credentials.set(ref, value)),
+              unsetCredential: (ref: string) =>
+                rpc(() => credentials.unset(ref)),
+              getSandboxSettings: () =>
+                rpc(() => sandboxManager.getSandboxSettings()),
+            }),
+          },
+          SandboxesSettings,
+        ),
       );
     },
   );
@@ -412,19 +339,16 @@ export async function apply(ctx: Context) {
   // one that streams through `sandbox-video-route`.
   installVideoPreview(ctx);
 
-  ctx.slots.inject(
-    "settings.section",
-    function* registerNotificationsSection() {
-      yield ctx.slots.register(
-        {
-          name: "settings.section",
-          id: "dsh-yawn.notifications",
-          order: 35,
-          label: "Notifications",
-        },
-        NotificationsSettings,
-      );
-    },
+  ctx.slots.inject("settings.section", () =>
+    ctx.slots.register(
+      {
+        name: "settings.section",
+        id: "dsh-yawn.notifications",
+        order: 35,
+        label: "Notifications",
+      },
+      NotificationsSettings,
+    ),
   );
 
   // A checkout profile mounts no sign-in row, so the host injects no
@@ -438,14 +362,14 @@ export async function apply(ctx: Context) {
       document.head.append(style);
       return () => style.remove();
     }, "auth: more menu style");
-    ctx.slots.inject("settings.launcher", function* registerMoreMenu() {
-      yield ctx.slots.register(
+    ctx.slots.inject("settings.launcher", () =>
+      ctx.slots.register(
         {
           name: "settings.launcher",
         },
         MoreMenu,
-      );
-    });
+      ),
+    );
   }
 
   return () => {

@@ -18,15 +18,11 @@ func (s *Service) preparePackageCache() error {
 	return os.MkdirAll(filepath.Join(s.aptCacheDir(), "partial"), 0755)
 }
 
-func (s *Service) trimPackageCache(ctx context.Context) {
-	s.trimAptCache(ctx)
-}
-
-// trimAptCache drops the .deb files the configured sources no longer offer,
+// trimPackageCache drops the .deb files the configured sources no longer offer,
 // then clears the cache outright when it is still over the cap. Every failure
 // is ignored: the cache only changes how long a setup takes, so a machine
 // whose cache could not be trimmed still has a working setup.
-func (s *Service) trimAptCache(ctx context.Context) {
+func (s *Service) trimPackageCache(ctx context.Context) {
 	cache := s.aptCacheDir()
 	debs, err := filepath.Glob(filepath.Join(cache, "*.deb"))
 	if err != nil || len(debs) == 0 {

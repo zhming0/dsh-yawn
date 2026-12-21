@@ -1,11 +1,6 @@
 import { useEffect, useState, type FormEvent } from "react";
 
-import {
-  Button,
-  Input,
-  Modal,
-  Tag,
-} from "@deepseek-ai/dsh-client-ui-primitives";
+import { Input, Tag } from "@deepseek-ai/dsh-client-ui-primitives";
 import type { SettingsSectionOwnerProps } from "@deepseek-ai/dsh-client-ui-settings/client";
 
 import {
@@ -23,11 +18,11 @@ import {
   addButtonStyle,
   cardStyle,
   codeStyle,
-  dialogFormStyle,
-  errorStyle,
+  dialogErrorStyle,
   fieldLabelStyle,
   firstFieldLabelStyle,
   firstRowStyle,
+  fullWidthInputStyle,
   groupHeadStyle,
   groupStyle,
   hintStyle,
@@ -36,9 +31,16 @@ import {
   listStyle,
   mutedStyle,
   rowStyle,
-  sectionStyle,
-  titleStyle,
 } from "../shared/settings-page-style.js";
+import {
+  ConfirmActions,
+  ErrorLine,
+  FormModal,
+  LoadingLine,
+  SettingsSection,
+  SmallButton,
+} from "../shared/settings-ui.js";
+import { useSettingsResource } from "../shared/use-settings-resource.js";
 
 interface GitCredentialActions {
   getSecrets: () => Promise<SecretSettingsView>;
@@ -49,10 +51,6 @@ interface GitCredentialActions {
   ) => Promise<SecretSettingsView>;
   deleteGitHost: (host: string) => Promise<SecretSettingsView>;
 }
-
-interface GitCredentialsSettingsProps
-  extends SettingsSectionOwnerProps,
-    GitCredentialActions {}
 
 type Dialog = { kind: "add" } | { kind: "edit"; entry: GitHostCredential };
 
@@ -65,34 +63,15 @@ export function GitCredentialsSettings({
   getSecrets,
   setGitHost,
   deleteGitHost,
-}: GitCredentialsSettingsProps) {
-  const [settings, setSettings] = useState<SecretSettingsView>();
+}: SettingsSectionOwnerProps & GitCredentialActions) {
+  const { settings, pending, error, run, act } =
+    useSettingsResource(getSecrets);
   const [dialog, setDialog] = useState<Dialog>();
   const [confirming, setConfirming] = useState<string>();
-  const [pending, setPending] = useState(false);
-  const [error, setError] = useState<string>();
-
-  useEffect(() => {
-    getSecrets().then(setSettings, (reason) => setError(describeError(reason)));
-  }, [getSecrets]);
-
-  /** Run one write; the caller decides where a failure shows. */
-  const run = async (action: () => Promise<SecretSettingsView>) => {
-    setPending(true);
-    try {
-      setSettings(await action());
-    } finally {
-      setPending(false);
-    }
-  };
 
   const remove = async (host: string) => {
-    setError(undefined);
-    try {
-      await run(() => deleteGitHost(host));
+    if (await act(() => deleteGitHost(host))) {
       setConfirming(undefined);
-    } catch (reason) {
-      setError(describeError(reason));
     }
   };
 
@@ -102,16 +81,12 @@ export function GitCredentialsSettings({
   const hasGithubRow = hasGithubCredentialRow(rows);
 
   return (
-    <section style={sectionStyle}>
-      <h2 style={titleStyle}>Git credentials</h2>
-      <p style={introStyle}>
-        New Workspaces clone over HTTPS. Add the token for a private host here;
-        the password comes from the named secret, so a workspace that overrides
-        the secret clones with its own value.
-      </p>
-
+    <SettingsSection
+      title="Git credentials"
+      intro="New Workspaces clone over HTTPS. Add the token for a private host here; the password comes from the named secret, so a workspace that overrides the secret clones with its own value."
+    >
       {settings === undefined && error === undefined ? (
-        <p style={introStyle}>Loading…</p>
+        <LoadingLine style={introStyle} />
       ) : null}
 
       {settings !== undefined ? (
@@ -149,52 +124,32 @@ export function GitCredentialsSettings({
                   </span>
                   <span style={actionsStyle}>
                     {confirming === entry.host ? (
-                      <>
-                        <span style={{ ...mutedStyle, marginRight: 4 }}>
-                          Remove?
-                        </span>
-                        <Button
-                          type="button"
-                          size="sm"
-                          disabled={pending}
-                          onClick={() => setConfirming(undefined)}
-                        >
-                          Cancel
-                        </Button>
-                        <Button
-                          type="button"
-                          size="sm"
-                          variant="primary"
-                          disabled={pending}
-                          onClick={() => void remove(entry.host)}
-                          aria-label={`Confirm remove ${entry.host}`}
-                        >
-                          Remove
-                        </Button>
-                      </>
+                      <ConfirmActions
+                        prompt="Remove?"
+                        promptStyle={{ ...mutedStyle, marginRight: 4 }}
+                        confirmLabel="Remove"
+                        confirmAriaLabel={`Confirm remove ${entry.host}`}
+                        disabled={pending}
+                        onCancel={() => setConfirming(undefined)}
+                        onConfirm={() => void remove(entry.host)}
+                      />
                     ) : (
                       <>
-                        <Button
-                          type="button"
-                          size="sm"
+                        <SmallButton
+                          label="Edit"
                           disabled={pending}
                           onClick={() => {
                             setConfirming(undefined);
                             setDialog({ kind: "edit", entry });
                           }}
-                          aria-label={`Edit ${entry.host}`}
-                        >
-                          Edit
-                        </Button>
-                        <Button
-                          type="button"
-                          size="sm"
+                          ariaLabel={`Edit ${entry.host}`}
+                        />
+                        <SmallButton
+                          label="Remove"
                           disabled={pending}
                           onClick={() => setConfirming(entry.host)}
-                          aria-label={`Remove ${entry.host}`}
-                        >
-                          Remove
-                        </Button>
+                          ariaLabel={`Remove ${entry.host}`}
+                        />
                       </>
                     )}
                   </span>
@@ -229,12 +184,8 @@ export function GitCredentialsSettings({
         </>
       ) : null}
 
-      {error !== undefined ? (
-        <p role="alert" style={errorStyle}>
-          {error}
-        </p>
-      ) : null}
-    </section>
+      {error !== undefined ? <ErrorLine message={error} /> : null}
+    </SettingsSection>
   );
 }
 
@@ -258,35 +209,27 @@ function GitHostDialog({
   const [username, setUsername] = useState(DEFAULT_GIT_USERNAME);
   const [secret, setSecret] = useState("");
   const [error, setError] = useState<string>();
+  const entry = dialog?.kind === "edit" ? dialog.entry : undefined;
 
   useEffect(() => {
-    if (dialog?.kind === "edit") {
-      setHost(dialog.entry.host);
-      setUsername(dialog.entry.username);
-      setSecret(dialog.entry.secret);
-    } else {
-      setHost("");
-      setUsername(DEFAULT_GIT_USERNAME);
-      setSecret("");
-    }
+    setHost(entry?.host ?? "");
+    setUsername(entry?.username ?? DEFAULT_GIT_USERNAME);
+    setSecret(entry?.secret ?? "");
     setError(undefined);
-  }, [dialog]);
+  }, [dialog, entry]);
 
   const editing = dialog?.kind === "edit";
   const trimmedHost = host.trim();
   const trimmedUsername = username.trim();
   const trimmedSecret = secret.trim();
+  const complete =
+    trimmedHost !== "" && trimmedUsername !== "" && trimmedSecret !== "";
   const missingSecret = trimmedSecret !== "" && !names.includes(trimmedSecret);
   const replacesBuiltIn = trimmedHost.toLowerCase() === GITHUB_HOST;
 
   const submit = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
-    if (
-      pending ||
-      trimmedHost === "" ||
-      trimmedUsername === "" ||
-      trimmedSecret === ""
-    ) {
+    if (pending || !complete) {
       return;
     }
     setError(undefined);
@@ -303,119 +246,90 @@ function GitHostDialog({
   };
 
   return (
-    <Modal
+    <FormModal
       open={dialog !== undefined}
-      onClose={() => {
-        if (!pending) {
-          onClose();
-        }
-      }}
       title={editing ? `Edit ${dialog.entry.host}` : "Add Git host"}
-      closeLabel="Close"
-      footer={
-        <>
-          <Button type="button" disabled={pending} onClick={onClose}>
-            Cancel
-          </Button>
-          <Button
-            type="submit"
-            form="dsh-yawn-git-host-form"
-            variant="primary"
-            disabled={
-              pending ||
-              trimmedHost === "" ||
-              trimmedUsername === "" ||
-              trimmedSecret === ""
-            }
-          >
-            {pending ? "Saving…" : "Save"}
-          </Button>
-        </>
-      }
+      formId="dsh-yawn-git-host-form"
+      busy={pending}
+      submitDisabled={pending || !complete}
+      submitLabel={pending ? "Saving…" : "Save"}
+      onSubmit={submit}
+      onCancel={onClose}
     >
-      <form
-        id="dsh-yawn-git-host-form"
-        onSubmit={submit}
-        style={dialogFormStyle}
-      >
-        <label htmlFor="dsh-yawn-git-host" style={firstFieldLabelStyle}>
-          Host
-        </label>
-        <Input
-          id="dsh-yawn-git-host"
-          {...(editing ? {} : { "data-modal-autofocus": true })}
-          placeholder="git.example.com"
-          autoComplete="off"
-          spellCheck={false}
-          value={host}
-          disabled={pending || editing}
-          onChange={(event) => setHost(event.currentTarget.value)}
-          style={{ width: "100%" }}
-        />
-        <label htmlFor="dsh-yawn-git-username" style={fieldLabelStyle}>
-          Username
-        </label>
-        <Input
-          id="dsh-yawn-git-username"
-          placeholder={DEFAULT_GIT_USERNAME}
-          autoComplete="off"
-          spellCheck={false}
-          value={username}
-          disabled={pending}
-          onChange={(event) => setUsername(event.currentTarget.value)}
-          style={{ width: "100%" }}
-        />
-        <label htmlFor="dsh-yawn-git-secret" style={fieldLabelStyle}>
-          Secret
-        </label>
-        <Input
-          id="dsh-yawn-git-secret"
-          {...(editing ? { "data-modal-autofocus": true } : {})}
-          list="dsh-yawn-git-secret-names"
-          placeholder="GITHUB_TOKEN"
-          autoComplete="off"
-          spellCheck={false}
-          value={secret}
-          disabled={pending}
-          onChange={(event) => setSecret(event.currentTarget.value)}
-          style={{ width: "100%" }}
-        />
-        <datalist id="dsh-yawn-git-secret-names">
-          {names.map((name) => (
-            <option key={name} value={name} />
-          ))}
-        </datalist>
+      <label htmlFor="dsh-yawn-git-host" style={firstFieldLabelStyle}>
+        Host
+      </label>
+      <Input
+        id="dsh-yawn-git-host"
+        {...(editing ? {} : { "data-modal-autofocus": true })}
+        placeholder="git.example.com"
+        autoComplete="off"
+        spellCheck={false}
+        value={host}
+        disabled={pending || editing}
+        onChange={(event) => setHost(event.currentTarget.value)}
+        style={fullWidthInputStyle}
+      />
+      <label htmlFor="dsh-yawn-git-username" style={fieldLabelStyle}>
+        Username
+      </label>
+      <Input
+        id="dsh-yawn-git-username"
+        placeholder={DEFAULT_GIT_USERNAME}
+        autoComplete="off"
+        spellCheck={false}
+        value={username}
+        disabled={pending}
+        onChange={(event) => setUsername(event.currentTarget.value)}
+        style={fullWidthInputStyle}
+      />
+      <label htmlFor="dsh-yawn-git-secret" style={fieldLabelStyle}>
+        Secret
+      </label>
+      <Input
+        id="dsh-yawn-git-secret"
+        {...(editing ? { "data-modal-autofocus": true } : {})}
+        list="dsh-yawn-git-secret-names"
+        placeholder="GITHUB_TOKEN"
+        autoComplete="off"
+        spellCheck={false}
+        value={secret}
+        disabled={pending}
+        onChange={(event) => setSecret(event.currentTarget.value)}
+        style={fullWidthInputStyle}
+      />
+      <datalist id="dsh-yawn-git-secret-names">
+        {names.map((name) => (
+          <option key={name} value={name} />
+        ))}
+      </datalist>
+      <p style={hintStyle}>
+        Git sends the username and the secret&apos;s value. A workspace-scoped
+        secret overrides the global one there.
+      </p>
+      {replacesBuiltIn ? (
         <p style={hintStyle}>
-          Git sends the username and the secret&apos;s value. A workspace-scoped
-          secret overrides the global one there.
+          This row replaces the built-in {GITHUB_SECRET} credential for{" "}
+          {GITHUB_HOST}, even before the secret is set. Remove the row to use
+          the built-in.
         </p>
-        {replacesBuiltIn ? (
-          <p style={hintStyle}>
-            This row replaces the built-in {GITHUB_SECRET} credential for{" "}
-            {GITHUB_HOST}, even before the secret is set. Remove the row to use
-            the built-in.
-          </p>
-        ) : null}
-        {missingSecret ? (
-          <p style={hintStyle}>
-            No secret is named {trimmedSecret} yet. Add it on the Secrets page.
-          </p>
-        ) : null}
-        {error !== undefined ? (
-          <p role="alert" style={{ ...errorStyle, margin: "8px 0 0" }}>
-            {error}
-          </p>
-        ) : null}
-      </form>
-    </Modal>
+      ) : null}
+      {missingSecret ? (
+        <p style={hintStyle}>
+          No secret is named {trimmedSecret} yet. Add it on the Secrets page.
+        </p>
+      ) : null}
+      {error !== undefined ? (
+        <ErrorLine message={error} style={dialogErrorStyle} />
+      ) : null}
+    </FormModal>
   );
 }
 
 function allSecretNames(settings: SecretSettingsView): string[] {
-  return [
-    ...new Set([
-      ...settings.global,
-      ...settings.workspaces.flatMap((workspace) => workspace.names),
-    ]),
-  ].sort();
+  const names = [
+    ...settings.global,
+    ...settings.workspaces.flatMap((workspace) => workspace.names),
+  ];
+  return [...new Set(names)].sort();
 }

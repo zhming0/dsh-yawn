@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { promisify } from "node:util";
 
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { beforeEach, describe, expect, it } from "vitest";
 
 import { artifactsDirectory } from "../../src/sandbox/artifacts.js";
 import {
@@ -20,6 +20,7 @@ import {
   type GitCheckpoint,
 } from "../../src/sandbox/checkpoint.js";
 import type { RunnerClient } from "../../src/core/runner-client.js";
+import { useTempDirectory } from "../support/fakes.js";
 
 const execute = promisify(execFile);
 const COMMIT = "0123456789abcdef0123456789abcdef01234567";
@@ -34,6 +35,12 @@ function tarBytes(): Uint8Array {
   const tar = new Uint8Array(2048);
   tar.set(encode("ustar"), 257);
   return tar;
+}
+
+function expectArtifactsRejected(bytes: Uint8Array): void {
+  expect(() => parseArtifactsOutput(bytes)).toThrow(
+    /unexpected artifacts output/,
+  );
 }
 
 describe("checkpoint", () => {
@@ -65,22 +72,14 @@ describe("checkpoint", () => {
       parseArtifactsOutput(new Uint8Array([...encode("1\n"), ...tar])),
     ).toEqual(tar);
     expect(parseArtifactsOutput(encode("0\n"))).toHaveLength(0);
-    expect(() => parseArtifactsOutput(encode(""))).toThrow(
-      /unexpected artifacts output/,
-    );
-    expect(() => parseArtifactsOutput(encode("2\n"))).toThrow(
-      /unexpected artifacts output/,
-    );
-    expect(() =>
-      parseArtifactsOutput(new Uint8Array([...encode("1\n"), 1, 2, 3])),
-    ).toThrow(/unexpected artifacts output/);
+    expectArtifactsRejected(encode(""));
+    expectArtifactsRejected(encode("2\n"));
+    expectArtifactsRejected(new Uint8Array([...encode("1\n"), 1, 2, 3]));
     // A `1` with a buffer too short to hold a tar header is truncated, not a
     // tar with a missing magic.
-    expect(() =>
-      parseArtifactsOutput(
-        new Uint8Array([...encode("1\n"), ...new Uint8Array(100)]),
-      ),
-    ).toThrow(/unexpected artifacts output/);
+    expectArtifactsRejected(
+      new Uint8Array([...encode("1\n"), ...new Uint8Array(100)]),
+    );
   });
 
   it("rejects a tar the output cap or the stream cut short", () => {
@@ -88,19 +87,13 @@ describe("checkpoint", () => {
     const withFlag = (bytes: Uint8Array) =>
       new Uint8Array([...encode("1\n"), ...bytes]);
     // Cut inside the header: the closing zero blocks never arrive.
-    expect(() => parseArtifactsOutput(withFlag(tar.slice(0, 1024)))).toThrow(
-      /unexpected artifacts output/,
-    );
+    expectArtifactsRejected(withFlag(tar.slice(0, 1024)));
     // Cut one byte short of a block boundary.
-    expect(() =>
-      parseArtifactsOutput(withFlag(tar.slice(0, tar.length - 1))),
-    ).toThrow(/unexpected artifacts output/);
+    expectArtifactsRejected(withFlag(tar.slice(0, tar.length - 1)));
     // Whole blocks, but the archive never closed.
     const unclosed = tarBytes();
     unclosed.set(encode("x"), unclosed.length - 1);
-    expect(() => parseArtifactsOutput(withFlag(unclosed))).toThrow(
-      /unexpected artifacts output/,
-    );
+    expectArtifactsRejected(withFlag(unclosed));
   });
 
   it("hands the restore script everything it reads", () => {
@@ -152,10 +145,13 @@ describe("checkpoint", () => {
  * bundle travels between them through memory, as it does through the host.
  */
 describe("checkpoint scripts", () => {
-  let directory: string;
+  let directory = "";
   let origin: string;
   let work: string;
   let replacement: string;
+  useTempDirectory("dsh-checkpoint-", (value) => {
+    directory = value;
+  });
 
   async function git(cwd: string, ...args: string[]): Promise<string> {
     const { stdout } = await execute("git", args, { cwd });
@@ -238,7 +234,6 @@ describe("checkpoint scripts", () => {
   }
 
   beforeEach(async () => {
-    directory = await mkdtemp(join(tmpdir(), "dsh-checkpoint-"));
     origin = join(directory, "origin.git");
     work = join(directory, "work");
     replacement = join(directory, "replacement");
@@ -255,10 +250,6 @@ describe("checkpoint scripts", () => {
     // while origin was still empty.
     await git(work, "remote", "set-head", "origin", "--auto");
     await git(work, "checkout", "-q", "-b", "feature");
-  });
-
-  afterEach(async () => {
-    await rm(directory, { recursive: true, force: true });
   });
 
   it("round-trips unpushed commits and every non-ignored change, staged or not", async () => {

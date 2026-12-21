@@ -24,12 +24,12 @@ const SECTION_ICONS = [
 
 /** Give every settings section this bundle adds its own navigation icon. */
 export function registerSettingsIcons(ctx: Context) {
-  ctx.slots.inject("settings.section.icon", function* registerIcons() {
-    for (const [id, Icon] of SECTION_ICONS) {
-      yield ctx.slots.register(
+  ctx.slots.inject("settings.section.icon", () =>
+    SECTION_ICONS.map(([id, Icon]) =>
+      ctx.slots.register(
         { name: "settings.section.icon", id },
         ({ size }: SettingsSectionIconOwnerProps) => <Icon size={size} />,
-      );
-    }
-  });
+      ),
+    ),
+  );
 }

@@ -4,6 +4,9 @@ import type {
   TypertSchema,
 } from "@deepseek-ai/dsh-typert-protocol";
 
+import { describeRemote } from "../core/typert.js";
+import { isObject } from "../core/validation.js";
+
 /** What the host knows about a session's sandbox without asking it anything. */
 export interface SandboxHostFacts {
   backend: string;
@@ -86,64 +89,55 @@ export interface SandboxStatusRemote {
   getSandboxStatus(sessionId: string): Promise<RemoteResult<SandboxStatusView>>;
 }
 
-const stringSchema: TypertSchema<string> = {
-  parse(value: unknown): string {
-    if (typeof value !== "string") {
-      throw new TypeError("expected a string");
-    }
-    return value;
-  },
-};
-
 const hostFactsSchema: TypertSchema<SandboxHostFacts> = {
   parse(value: unknown): SandboxHostFacts {
-    const facts = value as Partial<SandboxHostFacts> | null;
     if (
-      typeof facts !== "object" ||
-      facts === null ||
-      typeof facts.backend !== "string" ||
-      typeof facts.profile !== "string" ||
-      (facts.image !== undefined && typeof facts.image !== "string") ||
-      (facts.sandboxId !== undefined && typeof facts.sandboxId !== "string") ||
-      (facts.state !== "running" &&
-        facts.state !== "hibernated" &&
-        facts.state !== "checkpointed") ||
-      typeof facts.repositoryUrl !== "string" ||
-      typeof facts.startedAt !== "string" ||
-      (facts.expiresAt !== undefined && typeof facts.expiresAt !== "string") ||
-      (facts.previewHost !== undefined && typeof facts.previewHost !== "string")
+      !isObject(value) ||
+      typeof value.backend !== "string" ||
+      typeof value.profile !== "string" ||
+      !isOptionalString(value.image) ||
+      !isOptionalString(value.sandboxId) ||
+      (value.state !== "running" &&
+        value.state !== "hibernated" &&
+        value.state !== "checkpointed") ||
+      typeof value.repositoryUrl !== "string" ||
+      typeof value.startedAt !== "string" ||
+      !isOptionalString(value.expiresAt) ||
+      !isOptionalString(value.previewHost)
     ) {
       throw new TypeError("expected sandbox host facts");
     }
-    return facts as SandboxHostFacts;
+    return value as unknown as SandboxHostFacts;
   },
 };
 
 const liveFactsSchema: TypertSchema<SandboxLiveFacts> = {
   parse(value: unknown): SandboxLiveFacts {
-    const facts = value as Partial<SandboxLiveFacts> | null;
     if (
-      typeof facts !== "object" ||
-      facts === null ||
-      typeof facts.hostname !== "string" ||
-      typeof facts.osName !== "string" ||
-      typeof facts.kernelVersion !== "string" ||
-      typeof facts.architecture !== "string" ||
-      !isNonNegativeNumber(facts.cpuCount) ||
-      !isNonNegativeNumber(facts.memoryTotalBytes) ||
-      !isNonNegativeNumber(facts.workspaceDiskUsedBytes) ||
-      !isNonNegativeNumber(facts.workspaceDiskTotalBytes) ||
-      !isNonNegativeNumber(facts.filesystemDiskUsedBytes) ||
-      !isNonNegativeNumber(facts.filesystemDiskTotalBytes) ||
-      !isNonNegativeNumber(facts.uptimeSeconds) ||
-      !Array.isArray(facts.listeningPorts) ||
-      !facts.listeningPorts.every(isPort)
+      !isObject(value) ||
+      typeof value.hostname !== "string" ||
+      typeof value.osName !== "string" ||
+      typeof value.kernelVersion !== "string" ||
+      typeof value.architecture !== "string" ||
+      !isNonNegativeNumber(value.cpuCount) ||
+      !isNonNegativeNumber(value.memoryTotalBytes) ||
+      !isNonNegativeNumber(value.workspaceDiskUsedBytes) ||
+      !isNonNegativeNumber(value.workspaceDiskTotalBytes) ||
+      !isNonNegativeNumber(value.filesystemDiskUsedBytes) ||
+      !isNonNegativeNumber(value.filesystemDiskTotalBytes) ||
+      !isNonNegativeNumber(value.uptimeSeconds) ||
+      !Array.isArray(value.listeningPorts) ||
+      !value.listeningPorts.every(isPort)
     ) {
       throw new TypeError("expected sandbox live facts");
     }
-    return facts as SandboxLiveFacts;
+    return value as unknown as SandboxLiveFacts;
   },
 };
+
+function isOptionalString(value: unknown): boolean {
+  return value === undefined || typeof value === "string";
+}
 
 function isNonNegativeNumber(value: unknown): value is number {
   return typeof value === "number" && Number.isFinite(value) && value >= 0;
@@ -161,25 +155,15 @@ function isPort(value: unknown): value is number {
 const viewSchema: TypertSchema<SandboxStatusView> = {
   parse(value: unknown): SandboxStatusView {
     const view = value as SandboxStatusView | null;
-    if (typeof view !== "object" || view === null) {
-      throw new TypeError("expected a sandbox status view");
-    }
     if (
-      view.phase !== undefined &&
-      view.phase !== "starting" &&
-      view.phase !== "setup"
-    ) {
-      throw new TypeError("expected a sandbox status view");
-    }
-    if (
-      view.previewDomain !== undefined &&
-      typeof view.previewDomain !== "string"
-    ) {
-      throw new TypeError("expected a sandbox status view");
-    }
-    if (
-      view.withoutSandbox !== undefined &&
-      typeof view.withoutSandbox !== "boolean"
+      !isObject(view) ||
+      (view.phase !== undefined &&
+        view.phase !== "starting" &&
+        view.phase !== "setup") ||
+      (view.previewDomain !== undefined &&
+        typeof view.previewDomain !== "string") ||
+      (view.withoutSandbox !== undefined &&
+        typeof view.withoutSandbox !== "boolean")
     ) {
       throw new TypeError("expected a sandbox status view");
     }
@@ -194,26 +178,5 @@ const viewSchema: TypertSchema<SandboxStatusView> = {
 };
 
 export const sandboxStatusDescriptors: InvocationDescriptor[] = [
-  {
-    id: "@zhming0/dsh-yawn#sandboxManager/getSandboxStatus",
-    service: "sandboxManager",
-    namespace: "sandboxManager",
-    method: "getSandboxStatus",
-    invocation: { kind: "direct" },
-    parameters: ["sessionId"].map((name) => ({
-      name,
-      wire: name,
-      source: "json" as const,
-      codec: {
-        mode: "strict" as const,
-        typeSymbol: `@zhming0/dsh-yawn#sandboxManager/getSandboxStatus:${name}`,
-        create: () => stringSchema,
-      },
-    })),
-    result: {
-      mode: "strict",
-      typeSymbol: "@zhming0/dsh-yawn#sandboxManager/getSandboxStatus:result",
-      create: () => viewSchema,
-    },
-  },
+  describeRemote("getSandboxStatus", ["sessionId"], viewSchema),
 ];

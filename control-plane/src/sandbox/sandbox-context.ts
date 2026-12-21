@@ -24,6 +24,7 @@ import type { Context } from "@deepseek-ai/cordis";
 import type { Agent } from "@deepseek-ai/dsh-agent";
 
 import { artifactsDirectory } from "./artifacts.js";
+import { AgentScopes } from "../tools/agent-scopes.js";
 import type { BackendCapabilities, SandboxPlatform } from "../core/types.js";
 
 /** Name of the environment section this module contributes. */
@@ -249,40 +250,23 @@ export const name = "sandbox-context";
 export const inject = ["sandboxManager", "agents"];
 
 export function apply(ctx: Context): void {
-  const promptFibers = new Map<Agent, ReturnType<Context["inject"]>>();
-  const promptDisposals = new Set<Promise<void>>();
+  const prompts = new AgentScopes("sandbox-context", (message) =>
+    ctx.logger.warn(message),
+  );
   const installPrompt = (agent: Agent): void => {
-    if (promptFibers.has(agent)) {
-      return;
-    }
-    const fiber = agent.ctx.inject(["systemPrompt"], (scope) => {
-      installSandboxContext(
-        scope.systemPrompt,
-        () => ctx.sandboxManager.workspaceForAgent(agent),
-        () => ctx.sandboxManager.sandboxCapabilitiesFor(agent),
-        () => ctx.sandboxManager.previewOriginFor(agent),
-        !ctx.sandboxManager.inScratchWorkspace(agent),
-        () => ctx.sandboxManager.retentionRootForAgent(agent),
-        () => ctx.sandboxManager.platformForAgent(agent),
-      );
-    });
-    promptFibers.set(agent, fiber);
-  };
-  const disposePrompt = (agent: Agent): void => {
-    const fiber = promptFibers.get(agent);
-    if (fiber === undefined) {
-      return;
-    }
-    promptFibers.delete(agent);
-    const task = fiber.dispose().catch((error: unknown) => {
-      ctx.logger.warn(
-        `sandbox-context: prompt cleanup failed: ${error instanceof Error ? error.message : String(error)}`,
-      );
-    });
-    promptDisposals.add(task);
-    void task.finally(() => {
-      promptDisposals.delete(task);
-    });
+    prompts.install(agent, () =>
+      agent.ctx.inject(["systemPrompt"], (scope) => {
+        installSandboxContext(
+          scope.systemPrompt,
+          () => ctx.sandboxManager.workspaceForAgent(agent),
+          () => ctx.sandboxManager.sandboxCapabilitiesFor(agent),
+          () => ctx.sandboxManager.previewOriginFor(agent),
+          !ctx.sandboxManager.inScratchWorkspace(agent),
+          () => ctx.sandboxManager.retentionRootForAgent(agent),
+          () => ctx.sandboxManager.platformForAgent(agent),
+        );
+      }),
+    );
   };
   for (const agent of ctx.agents.list()) {
     installPrompt(agent);
@@ -292,16 +276,11 @@ export function apply(ctx: Context): void {
     return undefined;
   });
   ctx.on("agent/disposed", ({ agent }) => {
-    disposePrompt(agent);
+    prompts.dispose(agent);
   });
   ctx.effect(
     () => async () => {
-      const fibers = [...promptFibers.values()];
-      promptFibers.clear();
-      await Promise.all([
-        ...fibers.map((fiber) => fiber.dispose()),
-        ...promptDisposals,
-      ]);
+      await prompts.disposeAll();
     },
     "sandbox-context: disposal",
   );
