@@ -108,6 +108,54 @@ describe("sandbox-manager settings", () => {
     expect(manager.sandboxCapabilitiesFor(agent)).toBeUndefined();
   });
 
+  it("keeps the provisioned platform across a profile platform edit", async () => {
+    const ctx = new Context();
+    const backend = new FakeBackend();
+    const credentials = { resolve: async () => undefined };
+    const profiles = setting<Record<string, ProfileConfig>>({
+      standard: { backend: "docker", workspace: "/workspace/repository" },
+    });
+    const manager = new SandboxManager(
+      ctx,
+      {
+        profiles: profiles.ref,
+        defaultProfile: setting<string>(undefined).ref,
+        idleMs: setting<number>(60_000).ref,
+        expiresAfterMs: setting<number>(60_000).ref,
+        stateDir: directory,
+        repository: "https://github.com/example/public.git",
+      },
+      {
+        backends: { standard: backend },
+        gateway: gatewayFor(backend),
+        credentials,
+      },
+    );
+    const agent = {
+      id: "session-one",
+      session: { header: {} },
+    } as unknown as Agent;
+    await manager.ensureRunning(agent);
+    expect(manager.platformForAgent(agent)).toBe("linux");
+
+    profiles.set({
+      standard: {
+        backend: "docker",
+        workspace: "/workspace/repository",
+        platform: "macos",
+      },
+    });
+    await manager.ensureRunning(agent);
+    expect(manager.platformForAgent(agent)).toBe("linux");
+
+    const newAgent = {
+      id: "session-two",
+      session: { header: {} },
+    } as unknown as Agent;
+    await manager.ensureRunning(newAgent);
+    expect(manager.platformForAgent(newAgent)).toBe("macos");
+  });
+
   it("does not keep an invalid backend change selectable for fresh sessions", async () => {
     const ctx = new Context();
     const backend = new FakeBackend();

@@ -37,12 +37,14 @@ describe("sandbox provider settings", () => {
           pipeline: "dsh-yawn",
           controlPlaneUrl: "wss://dsh.example.com/tunnel",
           workspace: "/tmp/dsh-yawn/repository",
+          platform: "macos",
         },
       },
     }).config;
     expect(resolved.workspace).toBe("/workspace/repository");
     expect(resolved.profiles.mac).toMatchObject({
       workspace: "/tmp/dsh-yawn/repository",
+      platform: "macos",
     });
 
     const invalid = resolveBootConfig({

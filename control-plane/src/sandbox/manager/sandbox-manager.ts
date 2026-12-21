@@ -80,6 +80,7 @@ import {
   type BuildkiteProfile,
   type SandboxBackend,
   type SandboxProfile,
+  type SandboxPlatform,
   type SessionRecord,
 } from "../../core/types.js";
 import {
@@ -852,6 +853,34 @@ export class SandboxManager extends TypertRemoteService {
   /** The workspace the calling agent's sandbox uses. */
   workspaceForAgent(agent: Agent): string {
     return this.workspaceForSession(this.rootSessionId(agent));
+  }
+
+  /**
+   * The platform of the agent's sandbox, using the provisioned snapshot for
+   * existing records. Older records fall back to the applied profile only
+   * when its backend still owns the record; Linux is the cautious default.
+   */
+  platformForAgent(agent: Agent): SandboxPlatform {
+    const sessionId = this.rootSessionId(agent);
+    const pending = this.engine.pendingProvision(sessionId);
+    if (pending !== undefined) {
+      return pending.profile.platform ?? "linux";
+    }
+    const record = this.engine.record(sessionId);
+    if (record !== undefined && !recordExpired(record)) {
+      if (record.platform !== undefined) {
+        return record.platform;
+      }
+      if (this.registry.findBackend(record) === undefined) {
+        return "linux";
+      }
+      return this.registry.profile(record.profile)?.platform ?? "linux";
+    }
+    const profile =
+      record === undefined
+        ? this.profileChoice.current(sessionId)
+        : this.freshProfile(sessionId);
+    return profile?.platform ?? "linux";
   }
 
   /** The calling agent's workspace, or the host default outside an agent. */

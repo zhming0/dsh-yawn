@@ -4,6 +4,8 @@ import { SystemPrompt, renderPrompt } from "@deepseek-ai/dsh-system-prompt";
 import { describe, expect, it } from "vitest";
 
 import {
+  MACOS_NO_REPOSITORY_ENVIRONMENT_PROMPT,
+  MACOS_SANDBOX_ENVIRONMENT_PROMPT,
   NO_REPOSITORY_ENVIRONMENT_PROMPT,
   SANDBOX_ENVIRONMENT_PROMPT,
   SANDBOX_ENVIRONMENT_SECTION,
@@ -13,19 +15,36 @@ import type { BackendCapabilities } from "../../src/core/types.js";
 
 /** A recording systemPrompt stub. */
 function makeSystemPromptStub() {
-  const sections: Array<{ name: string; order: number; text: string }> = [];
+  const sections: Array<{
+    name: string;
+    order: number;
+    text: string | (() => string);
+  }> = [];
   const variables = new Map<string, (context: unknown) => string | undefined>();
   return {
     sections,
     variables,
     getSectionOrder: () => 0,
-    section(section: { name: string; order: number; text: string }) {
+    section(section: {
+      name: string;
+      order: number;
+      text: string | (() => string);
+    }) {
       sections.push(section);
     },
     variable(name: string, provider: (context: unknown) => string | undefined) {
       variables.set(name, provider);
     },
   };
+}
+
+function textOf(
+  section: { text: string | (() => string) } | undefined,
+): string | undefined {
+  if (section === undefined) {
+    return undefined;
+  }
+  return typeof section.text === "function" ? section.text() : section.text;
 }
 
 describe("installSandboxContext", () => {
@@ -51,13 +70,10 @@ describe("installSandboxContext", () => {
       () => undefined,
     );
     expect(systemPrompt.variables.get("preview")?.({})).toBe("");
-    expect(systemPrompt.sections).toEqual([
-      {
-        name: SANDBOX_ENVIRONMENT_SECTION,
-        order: 0,
-        text: SANDBOX_ENVIRONMENT_PROMPT,
-      },
-    ]);
+    expect(systemPrompt.sections).toHaveLength(1);
+    expect(systemPrompt.sections[0]?.name).toBe(SANDBOX_ENVIRONMENT_SECTION);
+    expect(systemPrompt.sections[0]?.order).toBe(0);
+    expect(textOf(systemPrompt.sections[0])).toBe(SANDBOX_ENVIRONMENT_PROMPT);
     expect(systemPrompt.variables.get("cwd")?.({})).toBe(
       "/workspace/repository",
     );
@@ -208,13 +224,10 @@ describe("installSandboxContext", () => {
       );
       return systemPrompt;
     };
-    expect(install(undefined).sections).toEqual([
-      {
-        name: SANDBOX_ENVIRONMENT_SECTION,
-        order: 0,
-        text: NO_REPOSITORY_ENVIRONMENT_PROMPT,
-      },
-    ]);
+    expect(install(undefined).sections).toHaveLength(1);
+    expect(textOf(install(undefined).sections[0])).toBe(
+      NO_REPOSITORY_ENVIRONMENT_PROMPT,
+    );
     expect(NO_REPOSITORY_ENVIRONMENT_PROMPT).not.toMatch(
       /repository|checkout is mounted|\.agents\/setup/,
     );
@@ -233,6 +246,49 @@ describe("installSandboxContext", () => {
     expect(
       retention({ supportsHibernate: true, wakeKeepsFilesystem: false }),
     ).toContain("your working directory included");
+  });
+
+  it("uses macOS instructions for a macOS profile", () => {
+    const systemPrompt = makeSystemPromptStub();
+    installSandboxContext(
+      systemPrompt,
+      () => "/tmp/dsh-yawn/repository",
+      () => ({ supportsHibernate: false }),
+      () => undefined,
+      true,
+      () => "/tmp/dsh-yawn",
+      () => "macos",
+    );
+    const text = textOf(systemPrompt.sections[0]) ?? "";
+    expect(text).toBe(MACOS_SANDBOX_ENVIRONMENT_PROMPT);
+    expect(text).toContain("natively on macOS");
+    expect(text).not.toContain("The sandbox user has passwordless sudo");
+    expect(text).not.toContain("mise use -g");
+    expect(text).toContain("`.agents/setup`");
+    expect(systemPrompt.variables.get("cwd")?.({})).toBe(
+      "/tmp/dsh-yawn/repository",
+    );
+    expect(systemPrompt.variables.get("artifacts")?.({})).toBe(
+      "/tmp/dsh-yawn/artifacts",
+    );
+  });
+
+  it("uses macOS Scratch instructions without claiming a repository", () => {
+    const systemPrompt = makeSystemPromptStub();
+    installSandboxContext(
+      systemPrompt,
+      () => "/tmp/dsh-yawn/repository",
+      () => ({ supportsHibernate: false }),
+      () => undefined,
+      false,
+      () => "/tmp/dsh-yawn",
+      () => "macos",
+    );
+    const text = textOf(systemPrompt.sections[0]) ?? "";
+    expect(text).toBe(MACOS_NO_REPOSITORY_ENVIRONMENT_PROMPT);
+    expect(text).toContain("natively on macOS");
+    expect(text).not.toMatch(/repository|checkout is mounted|\.agents\/setup/);
+    expect(text).toContain("started empty");
   });
 });
 

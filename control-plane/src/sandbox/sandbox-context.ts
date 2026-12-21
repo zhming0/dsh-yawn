@@ -24,7 +24,7 @@ import type { Context } from "@deepseek-ai/cordis";
 import type { Agent } from "@deepseek-ai/dsh-agent";
 
 import { artifactsDirectory } from "./artifacts.js";
-import type { BackendCapabilities } from "../core/types.js";
+import type { BackendCapabilities, SandboxPlatform } from "../core/types.js";
 
 /** Name of the environment section this module contributes. */
 export const SANDBOX_ENVIRONMENT_SECTION = "environment:sandbox";
@@ -46,6 +46,15 @@ const HOST_SENTENCES =
  */
 const TOOL_SENTENCES =
   "The sandbox user has passwordless sudo, so system package managers can install software, but what you install yourself outside $HOME lasts only as long as this machine. Prefer the preinstalled managers for project tools: `mise use -g` for toolchains, `uv tool install` for Python tools, and `npm install -g` for Node tools. Those write under $HOME. {{tool_retention}}";
+
+/**
+ * What the model can install on a native macOS sandbox: the Linux image's
+ * passwordless sudo and preinstalled package managers are not assumed.
+ */
+const MACOS_TOOL_SENTENCES =
+  "This sandbox runs natively on macOS. Do not assume passwordless sudo or the Linux runner image's preinstalled package managers; install project tools through the repository's `.agents/setup` hook or under `$HOME` (or a Git-ignored directory) rather than into tracked workspace files. {{tool_retention}}";
+const MACOS_NO_REPOSITORY_TOOL_SENTENCES =
+  "This sandbox runs natively on macOS. Do not assume passwordless sudo or the Linux runner image's preinstalled package managers; install project tools under `$HOME` or into your working directory. {{tool_retention}}";
 
 /**
  * The environment section text. `{{cwd}}` renders the sandbox workspace
@@ -77,11 +86,27 @@ export const SANDBOX_ENVIRONMENT_PROMPT = [
  * nothing, because without a remote to diff against the checkpoint would have
  * to carry the whole directory. The artifacts rule is the same as above.
  */
+export const MACOS_SANDBOX_ENVIRONMENT_PROMPT = [
+  "You are working inside an isolated sandbox: file and shell tools resolve paths inside this sandbox, and the repository checkout is at {{cwd}}.",
+  HOST_SENTENCES,
+  "When a sleep rebuilds the machine, the repository checkout and durable artifacts come back, and the repository's setup hook, `.agents/setup`, runs again on it, so what the repository installs is back.",
+  MACOS_TOOL_SENTENCES,
+  "Anything the user should keep but that does not belong in the repository — screenshots, recordings, reports — goes in {{artifacts}}, which always comes back.",
+].join(" ");
+
 export const NO_REPOSITORY_ENVIRONMENT_PROMPT = [
   "You are working inside an isolated sandbox: file and shell tools resolve paths inside this sandbox, and your working directory, {{cwd}}, started empty.",
   HOST_SENTENCES,
   "{{workdir_retention}}",
   TOOL_SENTENCES,
+  "Anything the user should keep — screenshots, recordings, reports — goes in {{artifacts}}, which always comes back.",
+].join(" ");
+
+export const MACOS_NO_REPOSITORY_ENVIRONMENT_PROMPT = [
+  "You are working inside an isolated sandbox: file and shell tools resolve paths inside this sandbox, and your working directory, {{cwd}}, started empty.",
+  HOST_SENTENCES,
+  "{{workdir_retention}}",
+  MACOS_NO_REPOSITORY_TOOL_SENTENCES,
   "Anything the user should keep — screenshots, recordings, reports — goes in {{artifacts}}, which always comes back.",
 ].join(" ");
 
@@ -148,7 +173,11 @@ function toolRetention(
 /** The systemPrompt surface this module needs, structural for testing. */
 interface SystemPromptLike {
   getSectionOrder(name: string): number;
-  section(section: { name: string; order: number; text: string }): unknown;
+  section(section: {
+    name: string;
+    order: number;
+    text: string | (() => string);
+  }): unknown;
   variable(
     name: string,
     provider: (context: unknown) => string | undefined,
@@ -170,13 +199,22 @@ export function installSandboxContext(
   previewOrigin: () => string | undefined,
   withRepository = true,
   workspaceRoot: () => string = () => dirname(workspace()),
+  platform: () => SandboxPlatform | undefined = () => "linux",
 ): void {
   systemPrompt.section({
     name: SANDBOX_ENVIRONMENT_SECTION,
     order: systemPrompt.getSectionOrder("DEPLOYMENT_PERSONA_PREFIX"),
-    text: withRepository
-      ? SANDBOX_ENVIRONMENT_PROMPT
-      : NO_REPOSITORY_ENVIRONMENT_PROMPT,
+    text: () => {
+      const macos = platform() === "macos";
+      if (withRepository) {
+        return macos
+          ? MACOS_SANDBOX_ENVIRONMENT_PROMPT
+          : SANDBOX_ENVIRONMENT_PROMPT;
+      }
+      return macos
+        ? MACOS_NO_REPOSITORY_ENVIRONMENT_PROMPT
+        : NO_REPOSITORY_ENVIRONMENT_PROMPT;
+    },
   });
   systemPrompt.variable("cwd", () => workspace());
   systemPrompt.variable("workspace_root", () => workspaceRoot());
@@ -225,6 +263,7 @@ export function apply(ctx: Context): void {
         () => ctx.sandboxManager.previewOriginFor(agent),
         !ctx.sandboxManager.inScratchWorkspace(agent),
         () => ctx.sandboxManager.retentionRootForAgent(agent),
+        () => ctx.sandboxManager.platformForAgent(agent),
       );
     });
     promptFibers.set(agent, fiber);
