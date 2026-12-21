@@ -111,6 +111,30 @@ func parseListeningPorts(sources ...[]byte) []int32 {
 	return slices.Compact(ports)
 }
 
+// Parse the LISTEN rows of `netstat -an -p tcp` on macOS. Local addresses
+// carry the port after a dot, including IPv6, and netstat separates the state
+// into the final column. The helper is shared with tests on other platforms.
+func parseDarwinListeningPorts(raw string) []int32 {
+	var ports []int32
+	for line := range strings.SplitSeq(raw, "\n") {
+		fields := strings.Fields(line)
+		if len(fields) < 6 || fields[5] != "LISTEN" {
+			continue
+		}
+		dot := strings.LastIndexByte(fields[3], '.')
+		if dot < 0 || dot == len(fields[3])-1 {
+			continue
+		}
+		port, err := strconv.ParseInt(fields[3][dot+1:], 10, 32)
+		if err != nil || port < 1 || port > 65535 {
+			continue
+		}
+		ports = append(ports, int32(port))
+	}
+	slices.Sort(ports)
+	return slices.Compact(ports)
+}
+
 func hostname() string {
 	name, err := os.Hostname()
 	if err != nil {
