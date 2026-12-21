@@ -7,7 +7,10 @@ import {
 import { resolveBuildkiteToken } from "../../../src/credentials/buildkite-token.js";
 import { resolveBootConfig } from "../../../src/sandbox/config.js";
 import { testing as managerTesting } from "../../../src/sandbox/manager/profile-registry.js";
-import { DEFAULT_RUNNER_IMAGE } from "../../../src/sandbox/runner-image.js";
+import {
+  DEFAULT_RUNNER_IMAGE,
+  RUNNER_VERSION,
+} from "../../../src/sandbox/runner-image.js";
 import { SandboxNotFoundError } from "../../../src/core/types.js";
 
 const API_ROOT = "https://api.buildkite.com/v2/organizations/acme";
@@ -135,6 +138,7 @@ describe("Buildkite backend", () => {
         DSH_YAWN_SANDBOX_ID: handle.sandboxId,
         DSH_YAWN_CONTROL_PLANE_URL: "wss://dsh.example.com/tunnel",
         DSH_YAWN_RUNNER_IMAGE: "ghcr.io/zhming0/dsh-yawn-runner:test",
+        DSH_YAWN_RUNNER_VERSION: RUNNER_VERSION,
       },
       meta_data: { "dsh-session": "session-one" },
     });
