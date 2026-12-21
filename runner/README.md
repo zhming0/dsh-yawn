@@ -26,7 +26,10 @@ from a mode-0600 Unix socket at `CREDENTIAL_SOCKET` (default
 The runner's machine layout comes from the environment, with the image's paths
 as defaults: `DSH_YAWN_WORKSPACE` is the default workspace when `Setup` names
 none (`/workspace/repository`), `DSH_YAWN_STATE_DIR` is the machine-local state
-directory holding the setup marker (`/var/lib/dsh-yawn`).
+directory holding the setup marker (`/var/lib/dsh-yawn`). On macOS the defaults
+live under the user's home: the state directory is `~/.dsh-yawn`, the default
+workspace is `~/dsh-yawn/repository`, and the default credential socket is
+`$DSH_YAWN_STATE_DIR/credentials.sock` (or `~/.dsh-yawn/credentials.sock`).
 
 Setup defaults to `/workspace/repository`, preserves an already initialized
 workspace, and runs the repository's `.agents/setup` hook once per machine. The
