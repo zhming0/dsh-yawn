@@ -114,6 +114,9 @@ Dockerfile's `DSH_PTC_RUNTIME_VERSION` equal to the dsh pin in
 `control-plane/package.json`: a control-plane test asserts it, and a bootstrap
 from another release fails the control handshake.
 
+Interactive terminals and PTC are Linux-only. Other platforms refuse both
+services.
+
 Releases are published to `ghcr.io/zhming0/dsh-yawn-runner`, tagged with the same
 version as the `@zhming0/dsh-yawn` package that expects them.
 
