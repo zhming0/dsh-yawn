@@ -44,9 +44,10 @@ agent-browser skills get core --full
   blocks the kernel feature Chrome's own sandbox needs, and
   `--disable-dev-shm-usage`, because `/dev/shm` is 64 MB. This is only safe in
   a sandbox that is disposable by design; do not load untrusted pages into it.
-- Write screenshots and recordings the user should see to
-  `/workspace/artifacts/` by absolute path, and keep the folder small. A path
-  starting with `.` is read as a CSS selector, so pass the full path.
+- Write screenshots and recordings the user should see to the absolute
+  artifacts directory named in your environment instructions, and keep the
+  folder small. Use the full absolute path: a path starting with `.` is read
+  as a CSS selector.
 - `set viewport` and `set device` change size, DPR, and user agent only: they
   never make `(pointer: coarse)` match, so a `set device` capture is not what
   the UI looks like on a phone. When a task needs real touch, drive Playwright

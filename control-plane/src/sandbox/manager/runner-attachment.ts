@@ -19,7 +19,7 @@ export interface RunnerAttachmentDependencies {
   gateway: RunnerGateway;
   broker: CredentialBroker;
   revision: string;
-  workspace: string;
+  workspaceFor(record: SessionRecord): string;
 }
 
 /**
@@ -77,16 +77,17 @@ export class RunnerAttachment {
     checkpoint?: SavedCheckpoint,
   ): Promise<RunnerClient> {
     const client = await this.waitForRunner(record);
+    const workspace = this.deps.workspaceFor(record);
     await this.pushCredentials(client, repositoryUrl);
     await client.setup({
       repositoryUrl,
       revision: this.deps.revision,
-      workspace: this.deps.workspace,
+      workspace,
     });
     if (checkpoint !== undefined) {
       await restoreCheckpoint(
         client,
-        this.deps.workspace,
+        workspace,
         hasRepository({ repositoryUrl }),
         checkpoint.checkpoint,
         checkpoint.bundle,
@@ -118,7 +119,11 @@ export class RunnerAttachment {
    */
   async checkpoint(record: RunningRecord): Promise<SavedCheckpoint> {
     const client = await this.connect(record);
-    return saveCheckpoint(client, this.deps.workspace, hasRepository(record));
+    return saveCheckpoint(
+      client,
+      this.deps.workspaceFor(record),
+      hasRepository(record),
+    );
   }
 
   private async pushCredentials(

@@ -246,12 +246,14 @@ export const BACKEND_FIELDS: Record<string, ProfileField[]> = {
   docker: [
     { key: "image", label: "Runner image", optional: true },
     { key: "binary", label: "Docker command", optional: true },
+    { key: "workspace", label: "Workspace path", optional: true },
     { key: "controlPlaneUrl", label: "Control plane URL", optional: true },
     idleField,
   ],
   kas: [
     { key: "namespace", label: "Namespace" },
     { key: "warmPool", label: "Warm pool" },
+    { key: "workspace", label: "Workspace path", optional: true },
     { key: "kubeconfig", label: "Kubeconfig path", optional: true },
     readyTimeoutField,
     idleField,
@@ -261,6 +263,7 @@ export const BACKEND_FIELDS: Record<string, ProfileField[]> = {
     { key: "pipeline", label: "Pipeline" },
     { key: "controlPlaneUrl", label: "Control plane URL" },
     { key: "image", label: "Runner image", optional: true },
+    { key: "workspace", label: "Workspace path", optional: true },
     readyTimeoutField,
     idleField,
     {

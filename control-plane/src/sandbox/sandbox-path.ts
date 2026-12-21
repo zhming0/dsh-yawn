@@ -47,6 +47,9 @@ export function isInsideSandboxWorkspace(
   path: string,
   sandboxWorkspace: string,
 ): boolean {
+  if (sandboxWorkspace === "/") {
+    return false;
+  }
   if (!posix.isAbsolute(path)) {
     return false;
   }

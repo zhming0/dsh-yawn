@@ -296,7 +296,7 @@ starting, so the settings can still be corrected.
 | `noSandboxPresets` | boot | `[chat]`                | Agent presets whose sessions run without a sandbox                                          |
 | `repository`       | boot | session repository      | Fallback repository for non-anchor sessions                                                 |
 | `revision`         | boot | repository default      | Optional branch, tag, or commit to check out                                                |
-| `workspace`        | boot | `/workspace/repository` | Repository checkout and working directory                                                   |
+| `workspace`        | boot | `/workspace/repository` | Default sandbox workspace for profiles that do not set their own                            |
 | `stateDir`         | boot | `~/.dsh-yawn`           | Records, secret store, registration token, instructions, MCP servers, and Workspace anchors |
 | `tunnel.port`      | boot | `8081`                  | Port the host listens on for runner tunnels (see Tunnel)                                    |
 | `tunnel.bind`      | boot | `0.0.0.0`               | Address the tunnel listener binds to                                                        |
@@ -318,6 +318,7 @@ on.
 | `idleMs`          | all                   | top-level `idleMs`               | Idle delay before this profile's sandboxes hibernate                                         |
 | `image`           | `docker`, `buildkite` | matching release tag             | Runner image                                                                                 |
 | `binary`          | `docker`              | `docker`                         | Docker-compatible command                                                                    |
+| `workspace`       | all                   | top-level `workspace`            | Sandbox workspace path for this profile's sandboxes                                          |
 | `controlPlaneUrl` | `docker`, `buildkite` | `host.docker.internal`           | `DSH_YAWN_CONTROL_PLANE_URL` runners dial, `ws://` or `wss://`                               |
 | `namespace`       | `kas`                 | `dsh-yawn`                       | Namespace containing claims and warm sandboxes                                               |
 | `warmPool`        | `kas`                 | `dsh-yawn-universal`             | Warm pool used for claims                                                                    |
@@ -501,12 +502,12 @@ backend:
   the restore succeeds.
 
 The one path outside the checkout that survives either kind of sleep is the
-session's artifacts folder, `/workspace/artifacts/`. It holds output the user
-should keep that does not belong in the repository — screenshots, recordings,
-reports. It sits on the workspace volume beside the checkout, so a capture
-never becomes an untracked file, a hibernation keeps it, and a checkpoint
-carries it into the machine it rebuilds. Nothing else outside the checkout
-survives both.
+session's artifacts folder, a sibling of its workspace named in the environment
+prompt. It holds output the user should keep that does not belong in the
+repository — screenshots, recordings, reports. It sits on the workspace volume
+beside the checkout, so a capture never becomes an untracked file, a
+hibernation keeps it, and a checkpoint carries it into the machine it rebuilds.
+Nothing else outside the checkout survives both.
 
 A checkpoint keeps the checked-out branch, its commits (pushed or not), every
 tracked or untracked file that is not ignored, and the artifacts folder. It

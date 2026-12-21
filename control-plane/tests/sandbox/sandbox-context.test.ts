@@ -61,6 +61,9 @@ describe("installSandboxContext", () => {
     expect(systemPrompt.variables.get("cwd")?.({})).toBe(
       "/workspace/repository",
     );
+    expect(systemPrompt.variables.get("workspace_root")?.({})).toBe(
+      "/workspace",
+    );
     expect(systemPrompt.variables.get("artifacts")?.({})).toBe(
       "/workspace/artifacts",
     );
@@ -76,6 +79,9 @@ describe("installSandboxContext", () => {
       () => undefined,
     );
     expect(systemPrompt.variables.get("cwd")?.({})).toBe("/workspace/one");
+    expect(systemPrompt.variables.get("workspace_root")?.({})).toBe(
+      "/workspace",
+    );
     expect(systemPrompt.variables.get("artifacts")?.({})).toBe(
       "/workspace/artifacts",
     );
@@ -92,13 +98,36 @@ describe("installSandboxContext", () => {
       () => "https://sandbox-one-pPORT.sandbox.example.com/",
     );
     expect(systemPrompt.variables.get("cwd")?.({})).toBe("/host/checkout");
+    expect(systemPrompt.variables.get("workspace_root")?.({})).toBe("/host");
     expect(systemPrompt.variables.get("artifacts")?.({})).toBe(
       "/host/artifacts",
     );
   });
 
+  it("uses an explicit retention root for workspace_root and retention text", () => {
+    const systemPrompt = makeSystemPromptStub();
+    installSandboxContext(
+      systemPrompt,
+      () => "/workspace/project/repository",
+      () => ({ supportsHibernate: true, wakeKeepsFilesystem: false }),
+      () => undefined,
+      true,
+      () => "/workspace",
+    );
+    expect(systemPrompt.variables.get("workspace_root")?.({})).toBe(
+      "/workspace",
+    );
+    expect(systemPrompt.variables.get("artifacts")?.({})).toBe(
+      "/workspace/project/artifacts",
+    );
+    expect(systemPrompt.variables.get("tool_retention")?.({})).toContain(
+      "files under /workspace come back",
+    );
+  });
+
   it("references the workspace variables from the section text", () => {
     expect(SANDBOX_ENVIRONMENT_PROMPT).toContain("{{cwd}}");
+    expect(SANDBOX_ENVIRONMENT_PROMPT).toContain("{{workspace_retention}}");
     expect(SANDBOX_ENVIRONMENT_PROMPT).toContain("{{artifacts}}");
     expect(SANDBOX_ENVIRONMENT_PROMPT).toContain("{{preview}}");
   });
@@ -116,10 +145,30 @@ describe("installSandboxContext", () => {
     expect(SANDBOX_ENVIRONMENT_PROMPT).toContain("{{tool_retention}}");
   });
 
-  it("states the wake rule", () => {
-    expect(SANDBOX_ENVIRONMENT_PROMPT).toContain("`.agents/setup`");
-    expect(SANDBOX_ENVIRONMENT_PROMPT).toContain("runs again");
-    expect(SANDBOX_ENVIRONMENT_PROMPT).toContain("under /workspace");
+  it("states the wake rule according to what the backend keeps", () => {
+    expect(SANDBOX_ENVIRONMENT_PROMPT).toContain("{{workspace_retention}}");
+    const retention = (capabilities: BackendCapabilities | undefined) => {
+      const systemPrompt = makeSystemPromptStub();
+      installSandboxContext(
+        systemPrompt,
+        () => "/workspace/repository",
+        () => capabilities,
+        () => undefined,
+      );
+      return systemPrompt.variables.get("workspace_retention")?.({});
+    };
+    expect(retention(undefined)).toContain("`.agents/setup`");
+    expect(retention(undefined)).toContain("may replace this machine");
+    expect(retention({ supportsHibernate: false })).toContain(
+      "Git work and the artifacts folder",
+    );
+    expect(retention({ supportsHibernate: false })).toContain("do not survive");
+    expect(
+      retention({ supportsHibernate: true, wakeKeepsFilesystem: true }),
+    ).toContain("keeps this machine's files");
+    expect(
+      retention({ supportsHibernate: true, wakeKeepsFilesystem: false }),
+    ).toContain("under /workspace");
   });
 
   it("tells the model what this backend keeps across a sleep", () => {

@@ -68,7 +68,7 @@ type StockSet = (
 export function useSandboxFrame(
   directories: WorkingDirectoryService,
   agents: Initiators,
-  sandboxWorkspace: () => string,
+  sandboxWorkspace: (session: Session, agent?: Agent) => string,
   needsSandbox: (agent: Agent) => boolean,
 ): () => void {
   const stockGet: StockGet = Reflect.get(directories, "get");
@@ -80,7 +80,7 @@ export function useSandboxFrame(
       return pathInSandbox(
         stockGet.call(this, session),
         session.header.cwd,
-        sandboxWorkspace(),
+        sandboxWorkspace(session),
       );
     },
     ensure(
@@ -139,7 +139,10 @@ export function apply(ctx: Context): void {
       useSandboxFrame(
         directories,
         scope.agents,
-        () => scope.sandboxManager.workspace,
+        (session, agent) =>
+          agent !== undefined
+            ? scope.sandboxManager.workspaceForAgent(agent)
+            : scope.sandboxManager.workspaceForSessionId(String(session.id)),
         (agent) => scope.sandboxManager.needsSandbox(agent),
       ),
     );

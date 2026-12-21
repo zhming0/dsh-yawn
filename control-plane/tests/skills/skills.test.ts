@@ -276,11 +276,17 @@ describe("apply", () => {
     // commands the image carries and the place media must go.
     const browserSkill = await ctx.skills.get("using-agent-browser");
     expect(browserSkill?.content).toContain("install-browser");
-    expect(browserSkill?.content).toContain("/workspace/artifacts/");
-    expect(browserSkill?.content).toContain("keep the folder small");
+    expect(browserSkill?.content).toContain(
+      "artifacts directory named in your environment instructions",
+    );
+    expect(browserSkill?.content).not.toContain("/workspace/artifacts");
+    expect(browserSkill?.content).toMatch(/keep the\s+folder small/);
     const attachSkill = await ctx.skills.get("attaching-media-to-github");
     expect(attachSkill?.content).toContain("--attach");
-    expect(attachSkill?.content).toContain("/workspace/artifacts/");
+    expect(attachSkill?.content).toContain(
+      "artifacts directory named in your environment instructions",
+    );
+    expect(attachSkill?.content).not.toContain("/workspace/artifacts");
     expect(attachSkill?.content).toContain("instead of falling back");
   });
 });

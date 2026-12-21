@@ -318,7 +318,11 @@ export class SandboxFileReferenceService extends FileReferenceService {
       return undefined;
     }
     const client = await manager.ensureRunning(agent);
-    return captureFileIndex(client, manager.workspace, {
+    const workspace =
+      typeof manager.workspaceForAgent === "function"
+        ? manager.workspaceForAgent(agent)
+        : manager.workspace;
+    return captureFileIndex(client, workspace, {
       excludedDirectories: this.excludedDirectories,
       maxEntries: this.maxEntries,
     });
