@@ -12,8 +12,8 @@ import {
   profileWithTokenCredential,
   tokenCredentialOwner,
   unlistedProfileFields,
-  workspacePlaceholder,
 } from "../../../src/client/sandbox/settings-shared.js";
+import { workspacePlaceholder } from "../../../src/core/sandbox-platform.js";
 import type { SandboxProfileOptionView } from "../../../src/sandbox/sandbox-settings-remote.js";
 
 function profile(

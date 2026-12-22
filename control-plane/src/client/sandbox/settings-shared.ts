@@ -7,6 +7,7 @@ import type {
 import type { CredentialInfo } from "@deepseek-ai/dsh-credentials/types";
 import type { JsonValue } from "@deepseek-ai/dsh-util-values";
 
+import { SANDBOX_PLATFORM_OPTIONS } from "../../core/sandbox-platform.js";
 import { defaultBuildkiteTokenCredential } from "../../credentials/buildkite-credential.js";
 import type {
   SandboxProfileOptionView,
@@ -218,16 +219,6 @@ export const BACKEND_LABELS: Record<string, string> = {
   buildkite: "Buildkite",
 };
 
-/** The default workspace path the empty field placeholder shows. */
-export function workspacePlaceholder(
-  platform: string | undefined,
-  backend?: string,
-): string {
-  return backend === "buildkite" && platform === "macos"
-    ? "/tmp/dsh-yawn/repository"
-    : "default";
-}
-
 /** One option in a select field. */
 export interface ProfileFieldOption {
   value: string;
@@ -262,11 +253,7 @@ const platformField: ProfileField = {
   label: "Platform",
   kind: "select",
   optional: true,
-  options: [
-    { value: "", label: "Default (Linux)" },
-    { value: "linux", label: "Linux" },
-    { value: "macos", label: "macOS" },
-  ],
+  options: SANDBOX_PLATFORM_OPTIONS,
 };
 
 /** Fields per backend, in display order. */
