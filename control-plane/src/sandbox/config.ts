@@ -14,6 +14,8 @@ import type { SandboxPlatform, SandboxProfile } from "../core/types.js";
 // self-hosted one may be busy.
 export const DEFAULT_BUILDKITE_READY_TIMEOUT_MS = 10 * 60_000;
 export const DEFAULT_KAS_READY_TIMEOUT_MS = 3 * 60_000;
+export const DEFAULT_WORKSPACE = "/workspace/repository";
+export const DEFAULT_MACOS_WORKSPACE = "/tmp/dsh-yawn/repository";
 
 /**
  * Agent presets whose sessions never need a sandbox. The stock `chat` preset
@@ -245,7 +247,7 @@ export const configSchema = z.object({
   stateDir: z.string(),
   repository: z.string(),
   revision: z.string().default(""),
-  workspace: z.string().default("/workspace/repository"),
+  workspace: z.string().default(DEFAULT_WORKSPACE),
   tunnel: z.object({
     port: z.natural().min(1).max(65_535).default(8081),
     bind: z.string().default("0.0.0.0"),
@@ -459,7 +461,7 @@ function assembleConfig(
     stateDir,
     ...definedEntry("repository", config.repository),
     revision: config.revision ?? "",
-    workspace: config.workspace ?? "/workspace/repository",
+    workspace: config.workspace ?? DEFAULT_WORKSPACE,
     tunnel: {
       port: tunnelPort,
       bind: config.tunnel?.bind ?? "0.0.0.0",
@@ -523,7 +525,13 @@ function resolveProfile(
   defaultReadyTimeoutMs: number | undefined,
 ): SandboxProfile {
   const idle = profileIdleMs(name, profile.idleMs);
-  const workspace = profileWorkspace(name, profile.backend, profile.workspace);
+  const platformName = profile.platform ?? "linux";
+  const workspace = profileWorkspace(
+    name,
+    profile.backend,
+    platformName,
+    profile.workspace,
+  );
   const platform =
     profile.platform === undefined ? {} : { platform: profile.platform };
   if (profile.backend === "docker") {
@@ -589,10 +597,13 @@ function definedEntry<K extends string, V>(
 function profileWorkspace(
   profileName: string,
   backend: ProfileConfig["backend"],
+  platform: SandboxPlatform,
   workspace: string | undefined,
 ): { workspace?: string } {
   if (workspace === undefined) {
-    return {};
+    return backend === "buildkite" && platform === "macos"
+      ? { workspace: DEFAULT_MACOS_WORKSPACE }
+      : {};
   }
   if (!workspace.startsWith("/")) {
     profileError(profileName, "workspace must be an absolute path");

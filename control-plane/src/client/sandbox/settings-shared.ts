@@ -218,6 +218,16 @@ export const BACKEND_LABELS: Record<string, string> = {
   buildkite: "Buildkite",
 };
 
+/** The default workspace path the empty field placeholder shows. */
+export function workspacePlaceholder(
+  platform: string | undefined,
+  backend?: string,
+): string {
+  return backend === "buildkite" && platform === "macos"
+    ? "/tmp/dsh-yawn/repository"
+    : "default";
+}
+
 /** One option in a select field. */
 export interface ProfileFieldOption {
   value: string;

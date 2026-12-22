@@ -13,6 +13,7 @@ import {
   formTokenCredential,
   isPositiveWholeNumber,
   labelStyle,
+  workspacePlaceholder,
   type ProfileDraft,
   type SandboxesSettingsActions,
 } from "./settings-shared.js";
@@ -252,7 +253,13 @@ export function ProfileForm({
             <Input
               id={`dsh-yawn-profile-field-${field.key}`}
               inputMode={field.kind === "minutes" ? "decimal" : undefined}
-              placeholder={field.kind === "minutes" ? "default" : undefined}
+              placeholder={
+                field.kind === "minutes"
+                  ? "default"
+                  : field.key === "workspace"
+                    ? workspacePlaceholder(draft.fields.platform, draft.backend)
+                    : undefined
+              }
               value={draft.fields[field.key] ?? ""}
               disabled={pending}
               onChange={(event) =>
