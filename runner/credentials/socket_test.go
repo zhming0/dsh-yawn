@@ -1,10 +1,10 @@
 package credentials
 
 import (
-	"bytes"
 	"context"
-	"path/filepath"
-	"strings"
+	"fmt"
+	"io"
+	"net"
 	"testing"
 
 	"connectrpc.com/connect"
@@ -12,23 +12,29 @@ import (
 	"github.com/zhming0/dsh-yawn/runner/service"
 )
 
-func TestHelperGet(t *testing.T) {
+func TestHandleOverPipe(t *testing.T) {
 	s := service.New("box")
 	_, err := s.SetGitCredentials(context.Background(), connect.NewRequest(&v1.SetGitCredentialsRequest{Credentials: []*v1.GitCredential{{Host: "https://example.com/repo", Username: "u", Password: "secret"}}}))
 	if err != nil {
 		t.Fatal(err)
 	}
-	path := filepath.Join(t.TempDir(), "c.sock")
-	l, err := Serve(path, s)
+	server, client := net.Pipe()
+	defer func() { _ = server.Close() }()
+	go handle(server, s)
+	if _, err := fmt.Fprintln(client, "action=get"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := fmt.Fprintln(client, "host=example.com"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := fmt.Fprintln(client); err != nil {
+		t.Fatal(err)
+	}
+	output, err := io.ReadAll(client)
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer func() { _ = l.Close() }()
-	var out bytes.Buffer
-	if err := Helper(path, "get", strings.NewReader("protocol=https\nhost=example.com\n\n"), &out); err != nil {
-		t.Fatal(err)
-	}
-	if out.String() != "username=u\npassword=secret\n\n" {
-		t.Fatalf("output = %q", out.String())
+	if string(output) != "username=u\npassword=secret\n\n" {
+		t.Fatalf("output = %q", string(output))
 	}
 }
