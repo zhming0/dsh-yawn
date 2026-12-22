@@ -275,7 +275,6 @@ export const BACKEND_FIELDS: Record<string, ProfileField[]> = {
     { key: "image", label: "Runner image", optional: true },
     { key: "binary", label: "Docker command", optional: true },
     { key: "workspace", label: "Workspace path", optional: true },
-    platformField,
     { key: "controlPlaneUrl", label: "Control plane URL", optional: true },
     idleField,
   ],
@@ -283,7 +282,6 @@ export const BACKEND_FIELDS: Record<string, ProfileField[]> = {
     { key: "namespace", label: "Namespace" },
     { key: "warmPool", label: "Warm pool" },
     { key: "workspace", label: "Workspace path", optional: true },
-    platformField,
     { key: "kubeconfig", label: "Kubeconfig path", optional: true },
     readyTimeoutField,
     idleField,
@@ -329,6 +327,9 @@ export function unlistedProfileFields(
     ...INTERNAL_PROFILE_FIELDS,
     ...(BACKEND_FIELDS[backend] ?? []).map((field) => field.key),
   ]);
+  if (backend !== "buildkite") {
+    rendered.add("platform");
+  }
   return Object.fromEntries(
     Object.entries(initial.fields).filter(([key]) => !rendered.has(key)),
   );

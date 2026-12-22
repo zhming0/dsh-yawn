@@ -525,15 +525,13 @@ function resolveProfile(
   defaultReadyTimeoutMs: number | undefined,
 ): SandboxProfile {
   const idle = profileIdleMs(name, profile.idleMs);
-  const platformName = profile.platform ?? "linux";
+  const platform = profilePlatform(name, profile.backend, profile.platform);
   const workspace = profileWorkspace(
     name,
     profile.backend,
-    platformName,
+    platform.platform ?? "linux",
     profile.workspace,
   );
-  const platform =
-    profile.platform === undefined ? {} : { platform: profile.platform };
   if (profile.backend === "docker") {
     return {
       name,
@@ -653,6 +651,24 @@ function profileWorkspace(
     );
   }
   return { workspace: trimmed };
+}
+
+/** A platform a backend can run on; only Buildkite can choose macOS. */
+function profilePlatform(
+  profileName: string,
+  backend: ProfileConfig["backend"],
+  platform: SandboxPlatform | undefined,
+): { platform?: SandboxPlatform } {
+  if (platform === undefined) {
+    return {};
+  }
+  if (backend !== "buildkite" && platform !== "linux") {
+    profileError(
+      profileName,
+      `platform ${platform} is only supported by the buildkite backend`,
+    );
+  }
+  return { platform };
 }
 
 /** A profile's own idle delay; unset uses the top-level idleMs. */

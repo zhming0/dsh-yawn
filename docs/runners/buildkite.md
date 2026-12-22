@@ -89,7 +89,9 @@ steps:
 
 Variables meant for the shell use `$$` so Buildkite pipeline interpolation leaves them for the job. Set `queue` to the hosted macOS queue in your Buildkite cluster.
 
-A Buildkite profile with `platform: macos` defaults to
+Only Buildkite profiles can choose a platform; Docker and Kubernetes run
+Linux. An explicit `platform: linux` on those profiles is accepted and dropped
+when the form saves the profile. A Buildkite profile with `platform: macos` defaults to
 `/tmp/dsh-yawn/repository` because macOS `/` is read-only. Mark the platform so
 the model receives macOS instructions:
 
