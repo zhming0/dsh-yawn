@@ -120,18 +120,6 @@ func (s *Service) Health(_ context.Context, _ *connect.Request[v1.HealthRequest]
 	return connect.NewResponse(&v1.HealthResponse{SandboxId: s.sandboxID, SetupComplete: err == nil}), nil
 }
 
-func safeBase() map[string]string {
-	// DOCKER_HOST points the Docker CLI at the sandbox's own daemon sidecar,
-	// which the pod template sets; there is none on the Docker backend.
-	keep := []string{"PATH", "HOME", "LANG", "LC_ALL", "LC_CTYPE", "MISE_DATA_DIR", "MISE_CACHE_DIR", "NPM_CONFIG_PREFIX", "DOCKER_HOST", "CREDENTIAL_SOCKET", "HTTP_PROXY", "HTTPS_PROXY", "NO_PROXY", "http_proxy", "https_proxy", "no_proxy"}
-	environment := map[string]string{"PATH": "/usr/local/bin:/usr/bin:/bin"}
-	for _, name := range keep {
-		if value, ok := os.LookupEnv(name); ok {
-			environment[name] = value
-		}
-	}
-	return environment
-}
 func (s *Service) environment(extra map[string]string) []string {
 	environment := safeBase()
 	s.mu.RLock()

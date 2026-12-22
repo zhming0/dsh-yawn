@@ -146,18 +146,6 @@ func (s *Service) aptCacheDir() string {
 	return filepath.Join(s.volumeRoot, ".dsh-yawn", "apt-cache")
 }
 
-// setupHookPath resolves a repository's `.agents/setup` hook and returns it
-// only when it exists and is executable. It runs once per machine, which may
-// be long after the checkout was made, so it must be safe to re-run.
-func setupHookPath(workspace string) (string, bool) {
-	path := filepath.Join(workspace, ".agents", "setup")
-	info, err := os.Stat(path)
-	if err != nil || info.Mode()&0111 == 0 {
-		return "", false
-	}
-	return path, true
-}
-
 func (s *Service) Setup(ctx context.Context, request *connect.Request[v1.SetupRequest]) (*connect.Response[v1.SetupResponse], error) {
 	workspace := request.Msg.Workspace
 	if workspace == "" {
@@ -241,8 +229,8 @@ func (s *Service) Setup(ctx context.Context, request *connect.Request[v1.SetupRe
 	// Only a repository's own hook runs. Without one the workspace holds what
 	// the session wrote, and a file it happened to name `.agents/setup` is not
 	// setup.
-	if path, ok := setupHookPath(workspace); ok && request.Msg.RepositoryUrl != "" {
-		if err := s.run(ctx, workspace, path); err != nil {
+	if argv, ok := setupHookCommand(workspace); ok && request.Msg.RepositoryUrl != "" {
+		if err := s.run(ctx, workspace, argv...); err != nil {
 			return nil, cerr(connect.CodeInternal, err)
 		}
 	}
