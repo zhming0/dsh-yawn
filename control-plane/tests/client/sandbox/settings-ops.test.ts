@@ -52,22 +52,27 @@ describe("profile fields", () => {
     ).toBe(true);
   });
 
-  it("renders the profile platform as a select with Linux and macOS options", () => {
-    for (const backend of ["docker", "kas", "buildkite"]) {
-      const platform = (BACKEND_FIELDS[backend] ?? []).find(
-        (field) => field.key === "platform",
-      );
-      expect(platform).toMatchObject({
-        label: "Platform",
-        kind: "select",
-        optional: true,
-      });
-      expect(platform?.options).toEqual([
-        { value: "", label: "Default (Linux)" },
-        { value: "linux", label: "Linux" },
-        { value: "macos", label: "macOS" },
-      ]);
+  it("renders the profile platform select only for Buildkite", () => {
+    for (const backend of ["docker", "kas"]) {
+      expect(
+        (BACKEND_FIELDS[backend] ?? []).some(
+          (field) => field.key === "platform",
+        ),
+      ).toBe(false);
     }
+    const platform = (BACKEND_FIELDS.buildkite ?? []).find(
+      (field) => field.key === "platform",
+    );
+    expect(platform).toMatchObject({
+      label: "Platform",
+      kind: "select",
+      optional: true,
+    });
+    expect(platform?.options).toEqual([
+      { value: "", label: "Default (Linux)" },
+      { value: "linux", label: "Linux" },
+      { value: "macos", label: "macOS" },
+    ]);
   });
 });
 
@@ -90,6 +95,20 @@ describe("unlistedProfileFields", () => {
 
   it("drops the old backend's unlisted fields after a backend change", () => {
     expect(unlistedProfileFields(initial, "docker", "buildkite")).toEqual({});
+  });
+
+  it("drops platform from a profile whose backend cannot choose it", () => {
+    expect(
+      unlistedProfileFields(
+        {
+          name: "local",
+          backend: "docker",
+          fields: { platform: "macos", handEdited: "keep-me" },
+        },
+        "docker",
+        "docker",
+      ),
+    ).toEqual({ handEdited: "keep-me" });
   });
 
   it("has nothing to preserve for a new profile", () => {

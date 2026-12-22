@@ -151,13 +151,31 @@ describe("sandbox provider settings", () => {
       profiles: {
         mac: { ...hostedProfile, platform: "macos" },
         linux: { ...hostedProfile, pipeline: "dsh-yawn-linux" },
-        cluster: { backend: "kas", platform: "macos" },
+        cluster: { backend: "kas" },
       },
     }).config;
     expect(resolved.profiles.mac?.workspace).toBe("/tmp/dsh-yawn/repository");
     expect(resolved.profiles.linux?.workspace).toBeUndefined();
     expect(resolved.profiles.cluster?.workspace).toBeUndefined();
     expect(resolved.workspace).toBe("/srv/repository");
+  });
+
+  it("rejects macOS platform on Linux-only backends", () => {
+    for (const backend of ["docker", "kas"] as const) {
+      const result = resolveBootConfig({
+        profiles: { local: { backend, platform: "macos" } },
+      });
+      expect(result.warnings).toEqual([
+        expect.stringContaining(
+          "profile local: platform macos is only supported by the buildkite backend",
+        ),
+      ]);
+      expect(result.config.profiles).toEqual({});
+    }
+    const explicitLinux = resolveBootConfig({
+      profiles: { local: { backend: "docker", platform: "linux" } },
+    }).config;
+    expect(explicitLinux.profiles.local?.platform).toBe("linux");
   });
 
   it("names chat as the preset that runs without a sandbox", () => {

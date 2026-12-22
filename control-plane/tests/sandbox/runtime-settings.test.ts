@@ -137,19 +137,20 @@ describe("sandbox-manager settings", () => {
   });
 
   it("keeps the provisioned platform across a profile platform edit", async () => {
-    const { manager, profiles } = managerFor({
-      standard: { backend: "docker", workspace: "/workspace/repository" },
-    });
+    const buildkite = {
+      backend: "buildkite" as const,
+      organization: "acme",
+      pipeline: "dsh-yawn",
+      controlPlaneUrl: "wss://dsh.example.com/tunnel",
+      workspace: "/tmp/dsh-yawn/repository",
+    };
+    const { manager, profiles } = managerFor({ standard: buildkite });
     const agent = fakeAgent();
     await manager.ensureRunning(agent);
     expect(manager.platformForAgent(agent)).toBe("linux");
 
     profiles.set({
-      standard: {
-        backend: "docker",
-        workspace: "/workspace/repository",
-        platform: "macos",
-      },
+      standard: { ...buildkite, platform: "macos" },
     });
     await manager.ensureRunning(agent);
     expect(manager.platformForAgent(agent)).toBe("linux");
