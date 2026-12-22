@@ -135,9 +135,9 @@ func (h *Handler) Run(ctx context.Context, stream *connect.BidiStream[v1.RunRequ
 		return connect.NewError(connect.CodeInternal, err)
 	}
 	cmd.ExtraFiles = inheritance
-	chunks := make(chan execChunk, channelEventBuffer)
-	cmd.Stdout = execChunkWriter{chunks: chunks, ctx: execCtx}
-	cmd.Stderr = execChunkWriter{chunks: chunks, ctx: execCtx, stderr: true}
+	chunks := make(chan process.Chunk, channelEventBuffer)
+	cmd.Stdout = process.ChunkWriter{Chunks: chunks, Context: execCtx}
+	cmd.Stderr = process.ChunkWriter{Chunks: chunks, Context: execCtx, Stderr: true}
 	cmd.WaitDelay = channelDrainGrace
 	if err := cmd.Start(); err != nil {
 		closeFiles(cmd.ExtraFiles)
@@ -161,11 +161,14 @@ func (h *Handler) Run(ctx context.Context, stream *connect.BidiStream[v1.RunRequ
 		case <-waitDone:
 		}
 	}()
-
-	if err := stream.Send(&v1.RunResponse{Event: &v1.RunResponse_Started{Started: &v1.RunStarted{Pid: int64(cmd.Process.Pid)}}}); err != nil {
+	stop := func(err error) error {
 		cancel()
 		<-waitDone
 		return err
+	}
+
+	if err := stream.Send(&v1.RunResponse{Event: &v1.RunResponse_Started{Started: &v1.RunStarted{Pid: int64(cmd.Process.Pid)}}}); err != nil {
+		return stop(err)
 	}
 
 	// Program to client: reads end when the program's end of the socket closes
@@ -177,9 +180,8 @@ func (h *Handler) Run(ctx context.Context, stream *connect.BidiStream[v1.RunRequ
 		for {
 			count, err := control.Read(buffer)
 			if count > 0 {
-				chunk := append([]byte(nil), buffer[:count]...)
 				select {
-				case channelChunks <- chunk:
+				case channelChunks <- append([]byte(nil), buffer[:count]...):
 				case <-execCtx.Done():
 					return
 				}
@@ -228,15 +230,13 @@ func (h *Handler) Run(ctx context.Context, stream *connect.BidiStream[v1.RunRequ
 				continue
 			}
 			var sendError error
-			if chunk.stderr {
-				sendError = stream.Send(&v1.RunResponse{Event: &v1.RunResponse_Stderr{Stderr: chunk.data}})
+			if chunk.Stderr {
+				sendError = stream.Send(&v1.RunResponse{Event: &v1.RunResponse_Stderr{Stderr: chunk.Data}})
 			} else {
-				sendError = stream.Send(&v1.RunResponse{Event: &v1.RunResponse_Stdout{Stdout: chunk.data}})
+				sendError = stream.Send(&v1.RunResponse{Event: &v1.RunResponse_Stdout{Stdout: chunk.Data}})
 			}
 			if sendError != nil {
-				cancel()
-				<-waitDone
-				return sendError
+				return stop(sendError)
 			}
 		case data, ok := <-channelChunks:
 			if !ok {
@@ -244,23 +244,17 @@ func (h *Handler) Run(ctx context.Context, stream *connect.BidiStream[v1.RunRequ
 				continue
 			}
 			if err := stream.Send(&v1.RunResponse{Event: &v1.RunResponse_Control{Control: data}}); err != nil {
-				cancel()
-				<-waitDone
-				return err
+				return stop(err)
 			}
 		case <-drain:
 			// The bound closed the channel, but whatever the reader already handed
 			// over still belongs to the caller.
 			if err := sendBuffered(stream, channelChunks); err != nil {
-				cancel()
-				<-waitDone
-				return err
+				return stop(err)
 			}
 			channelOpen = false
 		case err := <-protocolError:
-			cancel()
-			<-waitDone
-			return err
+			return stop(err)
 		}
 	}
 
@@ -337,33 +331,5 @@ func closeFiles(files []*os.File) {
 		if file != nil {
 			_ = file.Close()
 		}
-	}
-}
-
-// execChunk is one piece of a command's output, tagged with the stream it came
-// from.
-type execChunk struct {
-	data   []byte
-	stderr bool
-}
-
-// execChunkWriter publishes one of a command's output pipes as events on the
-// run stream. os/exec starts a copying goroutine for a writer like this
-// one and Wait drains it before closing the pipe, so no output is dropped;
-// blocking here applies backpressure, and a canceled context unblocks the
-// writer so the command can be reaped.
-type execChunkWriter struct {
-	chunks chan<- execChunk
-	ctx    context.Context
-	stderr bool
-}
-
-func (w execChunkWriter) Write(data []byte) (int, error) {
-	// io.Copy reuses its buffer, so the chunk owns its bytes.
-	select {
-	case w.chunks <- execChunk{data: append([]byte(nil), data...), stderr: w.stderr}:
-		return len(data), nil
-	case <-w.ctx.Done():
-		return 0, w.ctx.Err()
 	}
 }

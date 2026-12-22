@@ -1,9 +1,6 @@
 import { useEffect, useState } from "react";
 
-import {
-  Menu,
-  IconChevronDownOutlineMedium,
-} from "@deepseek-ai/dsh-client-ui-primitives";
+import { Menu } from "@deepseek-ai/dsh-client-ui-primitives";
 // Type-only imports for the declaration merges that define the
 // `conversation.hero.options` slot key and the session standard props.
 import type {} from "@deepseek-ai/dsh-client-ui-conversation/client";
@@ -15,6 +12,7 @@ import type {
   SessionMcpView,
 } from "../../mcp/session-mcp-remote.js";
 
+import { ChipCaption, ChipChevron, chipButtonStyle } from "../shared/chip.js";
 import { describeError } from "../shared/errors.js";
 import { PlugIcon } from "../shared/icons.js";
 
@@ -26,9 +24,6 @@ export interface SessionMcpActions {
   ) => Promise<SessionMcpView>;
 }
 
-type SessionMcpChipProps = PropsRuntime<"conversation.hero.options"> &
-  SessionMcpActions;
-
 /**
  * New Session row control that turns MCP servers off for one session before
  * its first prompt, so their tool schemas and instructions stay out of every
@@ -39,7 +34,7 @@ export function SessionMcpChip({
   sessionId: id,
   getSessionMcp,
   setSessionMcp,
-}: SessionMcpChipProps) {
+}: PropsRuntime<"conversation.hero.options"> & SessionMcpActions) {
   const sessionId = String(id);
   const [view, setView] = useState<SessionMcpView>();
   const [open, setOpen] = useState(false);
@@ -114,15 +109,7 @@ export function SessionMcpChip({
           label: (
             <>
               {server.serverName}
-              <span
-                style={{
-                  marginLeft: 8,
-                  fontSize: 11,
-                  color: "var(--dsw-alias-label-caption)",
-                }}
-              >
-                {caption(server)}
-              </span>
+              <ChipCaption>{caption(server)}</ChipCaption>
             </>
           ),
         })),
@@ -151,20 +138,10 @@ export function SessionMcpChip({
           disabled={presetHides}
           onClick={() => setOpen(!open)}
           style={{
-            display: "inline-flex",
-            alignItems: "center",
-            gap: 4,
-            height: 28,
-            padding: "0 4px 0 8px",
-            background: hovered && !presetHides ? hoverBackground : "none",
-            border: "none",
-            borderRadius: 24,
-            color: presetHides ? "var(--dsw-alias-label-dimmed)" : labelColor,
-            cursor: presetHides ? "default" : "pointer",
-            font: "inherit",
-            fontSize: 13,
-            fontWeight: 500,
-            lineHeight: "20px",
+            ...chipButtonStyle({
+              disabled: presetHides,
+              hovered,
+            }),
             whiteSpace: "nowrap",
           }}
           onMouseEnter={() => setHovered(true)}
@@ -172,17 +149,7 @@ export function SessionMcpChip({
         >
           <PlugIcon />
           {label}
-          <span
-            aria-hidden
-            style={{
-              display: "inline-flex",
-              color: "var(--dsw-alias-label-caption)",
-              transition: "transform .12s",
-              transform: open ? "rotate(180deg)" : undefined,
-            }}
-          >
-            <IconChevronDownOutlineMedium />
-          </span>
+          <ChipChevron open={open} />
         </button>
       }
     />
@@ -200,6 +167,3 @@ function caption(server: SessionMcpServer): string {
       return server.status;
   }
 }
-
-const labelColor = "var(--dsw-alias-label-secondary)";
-const hoverBackground = "var(--dsw-alias-interactive-bg-hover)";

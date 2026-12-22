@@ -97,17 +97,13 @@ func signalPTYGroup(pgid int, signal syscall.Signal) error {
 	return unix.Kill(-pgid, signal)
 }
 
-// terminatePTYGroup signals every process in the session leader's group.
+// terminatePTY and killPTY signal every process in the session leader's group.
 // Members that left the group escape this range; closing the master hangs up
 // whatever still holds the terminal.
-func terminatePTYGroup(pid int, signal syscall.Signal) error {
-	return unix.Kill(-pid, signal)
-}
-
 func terminatePTY(pid int) error {
-	return terminatePTYGroup(pid, syscall.SIGTERM)
+	return unix.Kill(-pid, syscall.SIGTERM)
 }
 
 func killPTY(pid int) error {
-	return terminatePTYGroup(pid, syscall.SIGKILL)
+	return unix.Kill(-pid, syscall.SIGKILL)
 }

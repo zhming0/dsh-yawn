@@ -28,14 +28,7 @@ func listeningPorts() []int32 {
 func osName() string {
 	name := commandOutputString(darwinSwVersPath, "-productName")
 	version := commandOutputString(darwinSwVersPath, "-productVersion")
-	parts := make([]string, 0, 2)
-	if name != "" {
-		parts = append(parts, name)
-	}
-	if version != "" {
-		parts = append(parts, version)
-	}
-	return strings.Join(parts, " ")
+	return strings.TrimSpace(name + " " + version)
 }
 
 func kernelVersion() string {
@@ -60,20 +53,6 @@ func memoryTotal() int64 {
 		return 0
 	}
 	return int64(value)
-}
-
-func diskUsage(path string) (used int64, total int64) {
-	var stat unix.Statfs_t
-	if err := unix.Statfs(path, &stat); err != nil {
-		return 0, 0
-	}
-	blockSize := int64(stat.Bsize)
-	total = int64(stat.Blocks) * blockSize
-	free := int64(stat.Bfree) * blockSize
-	if total < free {
-		free = total
-	}
-	return total - free, total
 }
 
 func commandOutput(name string, args ...string) ([]byte, error) {

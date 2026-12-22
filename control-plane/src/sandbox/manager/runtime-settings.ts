@@ -4,6 +4,8 @@ import {
   type RuntimeConfig,
 } from "../config.js";
 
+import { errorMessage } from "../../core/errors.js";
+
 /**
  * The slice of sandbox-manager settings that can change while the host runs,
  * read through the row's volatile config. Every access re-resolves piece by
@@ -53,7 +55,7 @@ export class RuntimeSettings {
     } catch (error) {
       // The degrading resolver does not throw by construction; if the source
       // itself explodes, keep the previous values and say so once.
-      const message = `keeping the previous sandbox settings: ${error instanceof Error ? error.message : String(error)}`;
+      const message = `keeping the previous sandbox settings: ${errorMessage(error)}`;
       if (this.warnedSignature !== message) {
         this.warnedSignature = message;
         this.onWarnings([message]);

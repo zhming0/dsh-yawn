@@ -2,6 +2,8 @@ import type { Context } from "@deepseek-ai/cordis";
 // Type-only: puts the optional `workspaceController` service on the Context.
 import type {} from "@deepseek-ai/dsh-api-workspace-controller";
 
+import { replaceProperty } from "../core/property.js";
+
 /**
  * Keeps fresh installations off dsh's automatic default Workspace.
  *
@@ -27,13 +29,9 @@ export function apply(ctx: Context): void {
     const controller = controllerCtx.workspaceController;
     // An own property, like the workspace-files wrappers: the stock prototype
     // and its remote markers stay untouched, and disposal removes it.
-    Object.defineProperty(controller, "initializeDefault", {
-      configurable: true,
-      writable: true,
-      value: () => Promise.resolve(undefined),
-    });
-    controllerCtx.effect(() => () => {
-      Reflect.deleteProperty(controller, "initializeDefault");
-    });
+    const restore = replaceProperty(controller, "initializeDefault", () =>
+      Promise.resolve(undefined),
+    );
+    controllerCtx.effect(() => () => restore());
   });
 }

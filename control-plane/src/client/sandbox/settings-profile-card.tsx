@@ -1,8 +1,10 @@
 import type { ReactNode } from "react";
 
-import { Button, Tag } from "@deepseek-ai/dsh-client-ui-primitives";
+import { Tag } from "@deepseek-ai/dsh-client-ui-primitives";
 
 import type { SandboxProfileOptionView } from "../../sandbox/sandbox-settings-remote.js";
+import { secondaryTextStyle } from "../shared/settings-page-style.js";
+import { ConfirmActions, SmallButton } from "../shared/settings-ui.js";
 import { BackendIcon } from "./backend-icons.js";
 import {
   BACKEND_FIELDS,
@@ -42,16 +44,23 @@ export function ProfileCard({
   const known = BACKEND_FIELDS[profile.backend] ?? [];
   for (const field of known) {
     const raw = profile.fields[field.key];
-    if (field.key === "idleMs") {
-      rows.push({
-        label: field.label,
-        value: timerValue(profile.idleMs, raw === undefined),
-      });
-    } else if (field.key === "readyTimeoutMs") {
-      if (profile.readyTimeoutMs !== undefined) {
+    if (field.key === "idleMs" || field.key === "readyTimeoutMs") {
+      const ms =
+        field.key === "idleMs" ? profile.idleMs : profile.readyTimeoutMs;
+      if (ms !== undefined) {
         rows.push({
           label: field.label,
-          value: timerValue(profile.readyTimeoutMs, raw === undefined),
+          value: (
+            <>
+              {formatDuration(ms)}
+              {raw === undefined ? (
+                <span style={{ color: "var(--dsw-alias-label-secondary)" }}>
+                  {" "}
+                  · default
+                </span>
+              ) : null}
+            </>
+          ),
         });
       }
     } else if (raw !== undefined) {
@@ -101,12 +110,7 @@ export function ProfileCard({
               <span style={{ fontWeight: 600 }}>{profile.name}</span>
               {isDefault ? <Tag tone="outline">default</Tag> : null}
             </div>
-            <div
-              style={{
-                color: "var(--dsw-alias-label-secondary)",
-                fontSize: 13,
-              }}
-            >
+            <div style={secondaryTextStyle}>
               {BACKEND_LABELS[profile.backend] ?? profile.backend} ·{" "}
               {profile.locked ? "set by the deployment" : "added on this page"}
             </div>
@@ -115,57 +119,29 @@ export function ProfileCard({
         {profile.locked ? null : (
           <div style={{ display: "flex", gap: 6, flex: "none" }}>
             {confirming ? (
-              <>
-                <span
-                  style={{
-                    color: "var(--dsw-alias-label-secondary)",
-                    alignSelf: "center",
-                    fontSize: 13,
-                  }}
-                >
-                  Delete this profile?
-                </span>
-                <Button
-                  type="button"
-                  size="sm"
-                  disabled={disabled}
-                  onClick={onCancelDelete}
-                >
-                  Cancel
-                </Button>
-                <Button
-                  type="button"
-                  size="sm"
-                  variant="primary"
-                  disabled={disabled}
-                  onClick={onConfirmDelete}
-                  aria-label={`Confirm delete ${profile.name}`}
-                >
-                  Delete
-                </Button>
-              </>
+              <ConfirmActions
+                prompt="Delete this profile?"
+                promptStyle={{ ...secondaryTextStyle, alignSelf: "center" }}
+                confirmAriaLabel={`Confirm delete ${profile.name}`}
+                disabled={disabled}
+                onCancel={onCancelDelete}
+                onConfirm={onConfirmDelete}
+              />
             ) : (
               <>
-                <Button
-                  type="button"
-                  size="sm"
+                <SmallButton
+                  label="Edit"
                   variant="outline"
                   disabled={disabled}
                   onClick={onEdit}
-                  aria-label={`Edit ${profile.name}`}
-                >
-                  Edit
-                </Button>
-                <Button
-                  type="button"
-                  size="sm"
-                  variant="ghost"
+                  ariaLabel={`Edit ${profile.name}`}
+                />
+                <SmallButton
+                  label="Delete"
                   disabled={disabled}
                   onClick={onDelete}
-                  aria-label={`Delete ${profile.name}`}
-                >
-                  Delete
-                </Button>
+                  ariaLabel={`Delete ${profile.name}`}
+                />
               </>
             )}
           </div>
@@ -197,19 +173,5 @@ export function ProfileCard({
         </dl>
       ) : null}
     </div>
-  );
-}
-
-function timerValue(ms: number, inherited: boolean): ReactNode {
-  return (
-    <>
-      {formatDuration(ms)}
-      {inherited ? (
-        <span style={{ color: "var(--dsw-alias-label-secondary)" }}>
-          {" "}
-          · default
-        </span>
-      ) : null}
-    </>
   );
 }

@@ -8,10 +8,11 @@ import {
 import type { SettingsLauncherOwnerProps } from "@deepseek-ai/dsh-client-ui-settings/client";
 import type { PropsRuntime } from "@deepseek-ai/dsh-client-ui-slots";
 
+import { SignOutIcon } from "../shared/icons.js";
 import { logoutPath } from "./logout-route.js";
 
 /** CSS class that lets the menu wrapper take the Settings row's width. */
-export const MORE_MENU_CLASS = "dsh-yawn-more-menu";
+const MORE_MENU_CLASS = "dsh-yawn-more-menu";
 
 /** The wrapper rule `Menu` cannot express as an inline style. */
 export const MORE_MENU_STYLE = `.${MORE_MENU_CLASS}{display:flex;flex:1;min-width:0}`;
@@ -109,27 +110,5 @@ export function MoreMenu({
         }
       }}
     />
-  );
-}
-
-/** A door with an arrow leaving it, in the 16px outline style of the shell. */
-function SignOutIcon() {
-  return (
-    <svg
-      aria-hidden
-      width={16}
-      height={16}
-      viewBox="0 0 16 16"
-      fill="none"
-      stroke="currentColor"
-      strokeWidth={1.3}
-      strokeLinecap="round"
-      strokeLinejoin="round"
-      style={{ flex: "none" }}
-    >
-      <path d="M6.5 2.5h-3A1.5 1.5 0 0 0 2 4v8a1.5 1.5 0 0 0 1.5 1.5h3" />
-      <path d="M5.5 8H14" />
-      <path d="m11.5 5.5 2.5 2.5-2.5 2.5" />
-    </svg>
   );
 }

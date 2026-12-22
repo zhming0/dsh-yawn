@@ -1,5 +1,6 @@
-import { createHash, randomBytes } from "node:crypto";
+import { randomBytes } from "node:crypto";
 
+import { shortHash } from "../../core/text.js";
 import { SandboxNotFoundError } from "../../core/types.js";
 import { RUNNER_VERSION } from "../runner-image.js";
 import type {
@@ -264,13 +265,13 @@ export class BuildkiteBackend implements SandboxBackend {
     const token = this.options.registrationToken;
     const pipeline = await this.request<Pipeline>("GET", "");
     const clusterId = pipeline.cluster_id;
-    if (clusterId === undefined || clusterId === null || clusterId === "") {
+    if (!clusterId) {
       throw new Error(
         `Buildkite pipeline ${this.options.pipeline} is not in a cluster, so it cannot read a Buildkite secret; move it to a cluster first`,
       );
     }
     const path = `/clusters/${encodeURIComponent(clusterId)}/secrets`;
-    const secret = await this.findSecret(clusterId, key);
+    const secret = await this.findSecret(path, key);
     if (secret === undefined) {
       await this.organizationRequest("POST", path, {
         key,
@@ -288,10 +289,9 @@ export class BuildkiteBackend implements SandboxBackend {
   }
 
   private async findSecret(
-    clusterId: string,
+    path: string,
     key: string,
   ): Promise<Secret | undefined> {
-    const path = `/clusters/${encodeURIComponent(clusterId)}/secrets`;
     for (let page = 1; ; page += 1) {
       const secrets = await this.organizationRequest<Secret[]>(
         "GET",
@@ -382,10 +382,7 @@ function buildkiteReference(value: BackendReference): BuildkiteReference {
  * of the session's stable hash alone.
  */
 function sandboxName(sessionId: string): string {
-  const hash = createHash("sha256")
-    .update(sessionId)
-    .digest("hex")
-    .slice(0, 16);
+  const hash = shortHash(sessionId, 16);
   return `dsh-${hash}-${randomBytes(3).toString("hex")}`;
 }
 

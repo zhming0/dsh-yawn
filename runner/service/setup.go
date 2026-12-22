@@ -64,11 +64,10 @@ func commandLabel(argv []string) string {
 		return "git " + argv[1]
 	}
 	base := filepath.Base(argv[0])
-	parent := filepath.Base(filepath.Dir(argv[0]))
-	if parent == "." || parent == string(filepath.Separator) {
-		return base
+	if parent := filepath.Base(filepath.Dir(argv[0])); parent != "." && parent != string(filepath.Separator) {
+		return parent + "/" + base
 	}
-	return parent + "/" + base
+	return base
 }
 
 // commandFailure reports a setup command that exited unsuccessfully, naming
@@ -217,7 +216,6 @@ func (s *Service) Setup(ctx context.Context, request *connect.Request[v1.SetupRe
 	if gitError != nil && !os.IsNotExist(gitError) {
 		return nil, cerr(connect.CodeInternal, gitError)
 	}
-	cloned := false
 	// Without a repository URL the workspace is never cloned into: it starts
 	// empty and keeps whatever the session puts there, across wakes too.
 	if os.IsNotExist(gitError) && request.Msg.RepositoryUrl != "" {
@@ -231,14 +229,13 @@ func (s *Service) Setup(ctx context.Context, request *connect.Request[v1.SetupRe
 		if err := s.run(ctx, filepath.Dir(workspace), "git", "clone", request.Msg.RepositoryUrl, workspace); err != nil {
 			return nil, cerr(connect.CodeInternal, err)
 		}
-		cloned = true
-	}
-	// Only move the checkout to the requested revision on a fresh clone. A
-	// pre-initialized workspace must not have its working tree reset by a
-	// revision it did not just request.
-	if cloned && request.Msg.Revision != "" {
-		if err := s.run(ctx, workspace, "git", "checkout", request.Msg.Revision); err != nil {
-			return nil, cerr(connect.CodeInternal, err)
+		// Only move the checkout to the requested revision on a fresh clone. A
+		// pre-initialized workspace must not have its working tree reset by a
+		// revision it did not just request.
+		if request.Msg.Revision != "" {
+			if err := s.run(ctx, workspace, "git", "checkout", request.Msg.Revision); err != nil {
+				return nil, cerr(connect.CodeInternal, err)
+			}
 		}
 	}
 	// Only a repository's own hook runs. Without one the workspace holds what

@@ -32,9 +32,7 @@ func TestDarwinStatusIgnoresPathExecutables(t *testing.T) {
 	for _, name := range []string{"netstat", "sw_vers"} {
 		path := filepath.Join(directory, name)
 		script := "#!/bin/sh\nprintf invoked > " + marker + "\nexit 1\n"
-		if err := os.WriteFile(path, []byte(script), 0o700); err != nil {
-			t.Fatal(err)
-		}
+		writeFile(t, path, script, 0o700)
 	}
 	t.Setenv("PATH", directory)
 	_ = listeningPorts()

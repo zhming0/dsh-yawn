@@ -68,9 +68,7 @@ export function SandboxWait({
     check();
     return () => {
       cancelled = true;
-      if (timer !== undefined) {
-        clearTimeout(timer);
-      }
+      clearTimeout(timer);
     };
   }, [sessionId, running, getSandboxStatus]);
 

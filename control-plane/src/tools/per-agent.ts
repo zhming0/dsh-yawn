@@ -14,6 +14,8 @@ import type { Context } from "@deepseek-ai/cordis";
 import type { Agent } from "@deepseek-ai/dsh-agent";
 import type { ToolDefinition } from "@deepseek-ai/dsh-tools";
 
+import { errorMessage } from "../core/errors.js";
+
 /** The part of an agent-scoped injection the registry keeps. */
 interface AgentFiber {
   dispose(): unknown;
@@ -25,10 +27,6 @@ export interface PerAgentToolsOptions {
   readonly tools: readonly ToolDefinition[];
   /** Whether this agent's live composition may see the tools. */
   readonly allow: (agent: Agent) => boolean;
-}
-
-function describeError(error: unknown): string {
-  return error instanceof Error ? error.message : String(error);
 }
 
 /** Install the tools on eligible agents and keep them in sync with presets. */
@@ -73,7 +71,7 @@ export function registerPerAgentTools(
       ctx
         .logger(options.label)
         .warn(
-          `could not install on agent ${String(agent.id)}: ${describeError(error)}`,
+          `could not install on agent ${String(agent.id)}: ${errorMessage(error)}`,
         );
     }
   };
@@ -89,14 +87,14 @@ export function registerPerAgentTools(
         ctx
           .logger(options.label)
           .warn(
-            `could not remove from agent ${String(agent.id)}: ${describeError(error)}`,
+            `could not remove from agent ${String(agent.id)}: ${errorMessage(error)}`,
           );
       });
     } catch (error) {
       ctx
         .logger(options.label)
         .warn(
-          `could not remove from agent ${String(agent.id)}: ${describeError(error)}`,
+          `could not remove from agent ${String(agent.id)}: ${errorMessage(error)}`,
         );
     }
   };

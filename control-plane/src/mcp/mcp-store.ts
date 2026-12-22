@@ -1,5 +1,6 @@
-import { chmod, mkdir, readFile, rename, writeFile } from "node:fs/promises";
-import { dirname } from "node:path";
+import { JsonStateFile } from "../core/atomic-file.js";
+import { compareText } from "../core/text.js";
+import { isRecord } from "../core/validation.js";
 
 import type {
   StoredOAuthClientInformation,
@@ -82,9 +83,7 @@ export function isToolOfServer(toolName: string, serverName: string): boolean {
 /** Reject the fields the mcp-client and the HTTP transport depend on. */
 export function validateMcpServerEntry(entry: McpServerEntry): void {
   if (!serverNamePattern.test(entry.serverName)) {
-    throw new Error(
-      `invalid MCP server name "${entry.serverName}": use 1-32 letters, digits, "_", or "-"`,
-    );
+    invalidName(entry, 'use 1-32 letters, digits, "_", or "-"');
   }
   // Tool names are `mcp__<serverName>__<tool>`, and a server is identified by
   // that prefix. A name holding `__` (server `gh__x`) or ending in `_`
@@ -92,14 +91,10 @@ export function validateMcpServerEntry(entry: McpServerEntry): void {
   // would report a dead server as connected on the strength of a neighbour's
   // tools.
   if (entry.serverName.includes("__")) {
-    throw new Error(
-      `invalid MCP server name "${entry.serverName}": "__" is reserved for the tool-name prefix`,
-    );
+    invalidName(entry, '"__" is reserved for the tool-name prefix');
   }
   if (entry.serverName.endsWith("_")) {
-    throw new Error(
-      `invalid MCP server name "${entry.serverName}": a trailing "_" collides with the tool-name prefix`,
-    );
+    invalidName(entry, 'a trailing "_" collides with the tool-name prefix');
   }
   const url = parseUrl(entry.url);
   if (url.protocol !== "http:" && url.protocol !== "https:") {
@@ -108,6 +103,10 @@ export function validateMcpServerEntry(entry: McpServerEntry): void {
   if (!mcpAuthModes.includes(entry.auth)) {
     throw new Error(`invalid MCP authentication method: ${String(entry.auth)}`);
   }
+}
+
+function invalidName(entry: McpServerEntry, reason: string): never {
+  throw new Error(`invalid MCP server name "${entry.serverName}": ${reason}`);
 }
 
 function parseUrl(value: string): URL {
@@ -121,34 +120,24 @@ function parseUrl(value: string): URL {
 /** Owner-only durable MCP server configuration, mirroring the credential broker. */
 export class McpServerStore {
   private state: McpFile = { version: 1, servers: [] };
-  private writeChain: Promise<void> = Promise.resolve();
+  private readonly file: JsonStateFile<McpFile>;
   private readonly now: () => number;
 
-  constructor(private readonly options: McpStoreOptions) {
+  constructor(options: McpStoreOptions) {
+    this.file = new JsonStateFile(options.path, parseMcpFile, () => ({
+      version: 1,
+      servers: [],
+    }));
     this.now = options.now ?? Date.now;
   }
 
   async initialize(): Promise<void> {
-    await mkdir(dirname(this.options.path), { recursive: true, mode: 0o700 });
-    await this.refresh();
+    this.state = await this.file.initialize();
   }
 
   /** Pick up edits made outside the running host before the next reconcile. */
   async refresh(): Promise<void> {
-    // A failed write reports only to its caller; a later refresh must still
-    // read the file instead of inheriting the rejected chain.
-    await this.writeChain.catch(() => undefined);
-    try {
-      this.state = parseMcpFile(
-        JSON.parse(await readFile(this.options.path, "utf8")),
-      );
-    } catch (error) {
-      if (isNotFound(error)) {
-        this.state = { version: 1, servers: [] };
-      } else {
-        throw error;
-      }
-    }
+    this.state = await this.file.refresh();
   }
 
   /** Every entry without its secrets, sorted by name for stable output. */
@@ -326,22 +315,7 @@ export class McpServerStore {
   }
 
   private persist(): Promise<void> {
-    const snapshot = `${JSON.stringify(
-      { version: 1, servers: sorted(this.state.servers) },
-      null,
-      2,
-    )}\n`;
-    // Chain off a handled promise: a write that failed (a full or read-only
-    // state directory) must not reject every write that follows it.
-    this.writeChain = this.writeChain
-      .catch(() => undefined)
-      .then(async () => {
-        const temporary = `${this.options.path}.${process.pid}.tmp`;
-        await writeFile(temporary, snapshot, { mode: 0o600 });
-        await chmod(temporary, 0o600);
-        await rename(temporary, this.options.path);
-      });
-    return this.writeChain;
+    return this.file.write({ version: 1, servers: sorted(this.state.servers) });
   }
 }
 
@@ -365,21 +339,14 @@ function find(
 function sorted(servers: StoredServer[]): StoredServer[] {
   // Plain code-unit order keeps the file and the API stable across locales.
   return [...servers].sort((left, right) =>
-    left.serverName < right.serverName
-      ? -1
-      : left.serverName > right.serverName
-        ? 1
-        : 0,
+    compareText(left.serverName, right.serverName),
   );
 }
 
 function parseMcpFile(value: unknown): McpFile {
   if (
-    typeof value !== "object" ||
-    value === null ||
-    !("version" in value) ||
+    !isRecord(value) ||
     value.version !== 1 ||
-    !("servers" in value) ||
     !Array.isArray(value.servers)
   ) {
     throw new Error("MCP server file has an unsupported format");
@@ -389,11 +356,10 @@ function parseMcpFile(value: unknown): McpFile {
 
 /** Keep only the known fields so retired ones drop out on the next write. */
 function parseEntry(value: unknown): StoredServer {
-  if (typeof value !== "object" || value === null) {
+  if (!isRecord(value)) {
     throw unsupported();
   }
-  const record = value as Record<string, unknown>;
-  const { serverName, url, token, enabled, auth, oauth, offByDefault } = record;
+  const { serverName, url, token, enabled, auth, oauth, offByDefault } = value;
   if (
     typeof serverName !== "string" ||
     typeof url !== "string" ||
@@ -415,10 +381,8 @@ function parseEntry(value: unknown): StoredServer {
     url,
     auth: mode,
     enabled: enabled ?? true,
+    ...(offByDefault === true ? { offByDefault: true } : {}),
   };
-  if (offByDefault === true) {
-    entry.offByDefault = true;
-  }
   if (mode === "bearer" && savedToken !== undefined) {
     entry.token = savedToken;
   }
@@ -429,21 +393,16 @@ function parseEntry(value: unknown): StoredServer {
 }
 
 function parseOAuth(value: unknown): McpOAuthCredential {
-  if (typeof value !== "object" || value === null) {
+  if (!isRecord(value)) {
     throw unsupported();
   }
-  const { redirectUri, client, tokens, expiresAt } = value as Record<
-    string,
-    unknown
-  >;
+  const { redirectUri, client, tokens, expiresAt } = value;
   if (
     typeof redirectUri !== "string" ||
-    typeof client !== "object" ||
-    client === null ||
-    typeof (client as Record<string, unknown>).client_id !== "string" ||
-    typeof tokens !== "object" ||
-    tokens === null ||
-    typeof (tokens as Record<string, unknown>).access_token !== "string" ||
+    !isRecord(client) ||
+    typeof client.client_id !== "string" ||
+    !isRecord(tokens) ||
+    typeof tokens.access_token !== "string" ||
     (expiresAt !== undefined && typeof expiresAt !== "number")
   ) {
     throw unsupported();
@@ -458,8 +417,4 @@ function parseOAuth(value: unknown): McpOAuthCredential {
 
 function unsupported(): Error {
   return new Error("MCP server file has an unsupported format");
-}
-
-function isNotFound(error: unknown): error is NodeJS.ErrnoException {
-  return error instanceof Error && "code" in error && error.code === "ENOENT";
 }

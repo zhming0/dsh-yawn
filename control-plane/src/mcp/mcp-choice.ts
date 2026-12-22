@@ -2,6 +2,7 @@ import type { McpServerEntry } from "./mcp-store.js";
 import type { McpServerView } from "./mcp-remote.js";
 import type { SessionHiddenServers } from "./mcp-tool-exclusion.js";
 import type { SessionMcpView } from "./session-mcp-remote.js";
+import { errorMessage } from "../core/errors.js";
 import type { SessionStore } from "../core/state-store.js";
 
 /** The part of the session view the choice decides; the manager adds the rest. */
@@ -155,7 +156,7 @@ export class McpChoice {
     this.options.changed();
     void written.catch((reason: unknown) => {
       this.options.warn(
-        `could not freeze the MCP server choice of session ${sessionId}: ${describe(reason)}`,
+        `could not freeze the MCP server choice of session ${sessionId}: ${errorMessage(reason)}`,
       );
     });
   }
@@ -172,10 +173,6 @@ export class McpChoice {
       .filter((server) => server.enabled && server.offByDefault)
       .map((server) => server.serverName);
   }
-}
-
-function describe(error: unknown): string {
-  return error instanceof Error ? error.message : String(error);
 }
 
 /** Whether two choices name the same servers, order aside. */

@@ -1,8 +1,7 @@
-import { mkdtemp, mkdir, readFile, rm, writeFile } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 
-import { afterEach, describe, expect, it } from "vitest";
+import { describe, expect, it } from "vitest";
 
 import {
   contentHash,
@@ -22,20 +21,9 @@ import {
   type PackageSnapshot,
 } from "../../src/creator/store.js";
 import { installedVersions } from "../../src/creator/profile.js";
+import { tempDirectoryFactory } from "../support/fakes.js";
 
-const temporaryDirectories: string[] = [];
-
-async function temporary(): Promise<string> {
-  const directory = await mkdtemp(join(tmpdir(), "dsh-yawn-store-"));
-  temporaryDirectories.push(directory);
-  return directory;
-}
-
-afterEach(async () => {
-  for (const directory of temporaryDirectories.splice(0)) {
-    await rm(directory, { recursive: true, force: true });
-  }
-});
+const temporary = tempDirectoryFactory("dsh-yawn-store-");
 
 function snapshot(files: Record<string, string>): PackageSnapshot {
   return {

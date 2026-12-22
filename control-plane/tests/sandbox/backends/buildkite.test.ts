@@ -18,6 +18,10 @@ const PIPELINE_URL = `${API_ROOT}/pipelines/dsh-yawn`;
 const SECRET_URL = `${API_ROOT}/clusters/cluster-uuid/secrets`;
 const PIPELINE = { id: "pipeline-uuid", cluster_id: "cluster-uuid" };
 const SECRET = { id: "secret-uuid", key: "DSH_YAWN_REGISTRATION_TOKEN" };
+const PROVISION_SPEC = {
+  sessionId: "session-one",
+  repositoryUrl: "https://github.com/example/repo.git",
+};
 
 interface Call {
   method: string;
@@ -56,7 +60,7 @@ function fakeApi(responses: Array<{ status?: number; body?: unknown }>): {
 
 function backendWith(
   api: { fetch: typeof fetch },
-  secretKey?: string,
+  options: { secretKey?: string; readyTimeoutMs?: number } = {},
 ): BuildkiteBackend {
   return new BuildkiteBackend(
     {
@@ -64,10 +68,12 @@ function backendWith(
       pipeline: "dsh-yawn",
       image: "ghcr.io/zhming0/dsh-yawn-runner:test",
       controlPlaneUrl: "wss://dsh.example.com/tunnel",
-      readyTimeoutMs: 60_000,
+      readyTimeoutMs: options.readyTimeoutMs ?? 60_000,
       token: async () => "bkua_test",
       registrationToken: "registration-token",
-      ...(secretKey === undefined ? {} : { secretKey }),
+      ...(options.secretKey === undefined
+        ? {}
+        : { secretKey: options.secretKey }),
     },
     api.fetch,
   );
@@ -91,10 +97,7 @@ describe("Buildkite backend", () => {
     ]);
     const backend = backendWith(api);
 
-    const pending = backend.provision({
-      sessionId: "session-one",
-      repositoryUrl: "https://github.com/example/repo.git",
-    });
+    const pending = backend.provision(PROVISION_SPEC);
     await vi.advanceTimersByTimeAsync(4_000);
     const handle = await pending;
 
@@ -177,7 +180,9 @@ describe("Buildkite backend", () => {
       { body: { id: "secret-uuid", key: "DSH_YAWN_HOSTED_TOKEN" } },
     ]);
 
-    await backendWith(api, "DSH_YAWN_HOSTED_TOKEN").storeRegistrationToken();
+    await backendWith(api, {
+      secretKey: "DSH_YAWN_HOSTED_TOKEN",
+    }).storeRegistrationToken();
 
     expect(api.calls[2]?.body).toMatchObject({
       key: "DSH_YAWN_HOSTED_TOKEN",
@@ -230,10 +235,7 @@ describe("Buildkite backend", () => {
       },
     ]);
 
-    const handle = await backendWith(api).provision({
-      sessionId: "session-one",
-      repositoryUrl: "https://github.com/example/repo.git",
-    });
+    const handle = await backendWith(api).provision(PROVISION_SPEC);
 
     expect(handle).toEqual({
       sandboxId: "dsh-existing",
@@ -253,23 +255,9 @@ describe("Buildkite backend", () => {
       { body: { number: 9, state: "scheduled", web_url: "https://bk/9" } },
       { status: 200, body: { number: 9, state: "canceling" } },
     ]);
-    const backend = new BuildkiteBackend(
-      {
-        organization: "acme",
-        pipeline: "dsh-yawn",
-        image: "ghcr.io/zhming0/dsh-yawn-runner:test",
-        controlPlaneUrl: "wss://dsh.example.com/tunnel",
-        readyTimeoutMs: 2_000,
-        token: async () => "bkua_test",
-        registrationToken: "registration-token",
-      },
-      api.fetch,
-    );
+    const backend = backendWith(api, { readyTimeoutMs: 2_000 });
 
-    const pending = backend.provision({
-      sessionId: "session-one",
-      repositoryUrl: "https://github.com/example/repo.git",
-    });
+    const pending = backend.provision(PROVISION_SPEC);
     // Attach the handler before advancing so the rejection is never unhandled.
     const outcome = pending.then(
       () => "resolved",

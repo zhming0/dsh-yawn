@@ -5,6 +5,7 @@ import {
   type FileIndexOptions,
 } from "./file-index.js";
 import type { RunnerClient } from "../core/runner-client.js";
+import { errorMessage } from "../core/errors.js";
 import type { SessionStore } from "../core/state-store.js";
 import type { LifecycleHooks } from "../sandbox/manager/sandbox-lifecycle.js";
 
@@ -89,7 +90,7 @@ export class FileIndexHooks implements LifecycleHooks {
     } catch (error) {
       await this.deps.fileIndexes.remove(sessionId).catch(() => {});
       this.deps.warn(
-        `could not index files for ${sessionId} before the sandbox stops: ${error instanceof Error ? error.message : String(error)}`,
+        `could not index files for ${sessionId} before the sandbox stops: ${errorMessage(error)}`,
       );
     }
   }

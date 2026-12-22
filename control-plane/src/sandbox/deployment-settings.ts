@@ -5,6 +5,8 @@ import { join } from "node:path";
 import { parse as parseYaml } from "yaml";
 
 import { parseDeploymentSettings, type RuntimeConfig } from "./config.js";
+import { isNotFound } from "../core/errors.js";
+import { isObject } from "../core/validation.js";
 
 /**
  * Where a deployment mounts its sandbox settings: one ordinary file, never a
@@ -29,7 +31,7 @@ export function readDeploymentSettings(
   try {
     raw = readFileSync(path, "utf8");
   } catch (error) {
-    if ((error as NodeJS.ErrnoException).code === "ENOENT") {
+    if (isNotFound(error)) {
       return {};
     }
     throw error;
@@ -73,15 +75,15 @@ export function missingImportedProfiles(
   } catch {
     return [];
   }
-  if (typeof document !== "object" || document === null) {
+  if (!isObject(document)) {
     return [];
   }
-  const section = Reflect.get(document, "sandbox-manager") as unknown;
-  if (typeof section !== "object" || section === null) {
+  const section = document["sandbox-manager"];
+  if (!isObject(section)) {
     return [];
   }
-  const profiles = Reflect.get(section, "profiles") as unknown;
-  if (typeof profiles !== "object" || profiles === null) {
+  const profiles = section.profiles;
+  if (!isObject(profiles)) {
     return [];
   }
   const known = new Set(configured);

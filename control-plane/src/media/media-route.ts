@@ -126,14 +126,10 @@ function keepSessionOnRedirect(
             (name) => name.toLowerCase() === "location",
           );
           const location = key === undefined ? undefined : record[key];
-          if (
-            key !== undefined &&
-            typeof location === "string" &&
-            location.startsWith("?")
-          ) {
+          if (typeof location === "string" && location.startsWith("?")) {
             const params = new URLSearchParams(location.slice(1));
             params.set(MEDIA_SESSION_PARAM, sessionId);
-            record[key] = `?${params.toString()}`;
+            record[key!] = `?${params.toString()}`;
           }
         }
       }

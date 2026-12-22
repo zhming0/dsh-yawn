@@ -16,7 +16,9 @@ import type { Context } from "@deepseek-ai/cordis";
 
 import { PtcPipe } from "../ptc/pipe.js";
 import type { ExecRequest } from "../gen/dsh/yawn/v1/runner_pb.js";
+import { followAbort } from "../core/async.js";
 import type { RunnerClient } from "../core/runner-client.js";
+import { definedEnv, exitOutcome } from "../core/types.js";
 import {
   isInsideSandboxWorkspace,
   pathInSandbox,
@@ -185,17 +187,7 @@ class RemoteProcess implements SubprocessHandle {
       typeof spec.stdio.stderr === "object"
         ? new CollectedBuffer(spec.stdio.stderr.maxBytes)
         : undefined;
-    if (spec.signal !== undefined) {
-      if (spec.signal.aborted) {
-        this.controller.abort(spec.signal.reason);
-      } else {
-        spec.signal.addEventListener(
-          "abort",
-          () => this.controller.abort(spec.signal!.reason),
-          { once: true },
-        );
-      }
-    }
+    followAbort(spec.signal, this.controller);
     this.done = this.run(client).finally(() => this.ptc?.finish());
   }
 
@@ -254,11 +246,7 @@ class RemoteProcess implements SubprocessHandle {
       // wait forever for output that will never come.
       const client = await pendingClient;
       const frame = this.frame();
-      const environment = Object.fromEntries(
-        Object.entries(this.spec.env ?? {}).filter(
-          (entry): entry is [string, string] => entry[1] !== undefined,
-        ),
-      );
+      const environment = definedEnv(this.spec.env);
       const stdin =
         typeof this.spec.stdio.stdin === "object"
           ? new TextEncoder().encode(this.spec.stdio.stdin.data)
@@ -293,16 +281,7 @@ class RemoteProcess implements SubprocessHandle {
         } else if (response.event.case === "control") {
           this.ptc?.deliver(response.event.value);
         } else if (response.event.case === "exited") {
-          return {
-            exitCode:
-              response.event.value.signal === ""
-                ? response.event.value.exitCode
-                : null,
-            signal:
-              response.event.value.signal === ""
-                ? null
-                : (response.event.value.signal as NodeJS.Signals),
-          };
+          return exitOutcome(response.event.value);
         }
       }
       throw new Error("runner exec stream ended without an exit status");
@@ -383,12 +362,12 @@ class RemoteProcess implements SubprocessHandle {
     if (mode === "inherit") {
       (stream === "stdout" ? process.stdout : process.stderr).write(chunk);
     } else if (mode === "pipe") {
-      (stream === "stdout" ? this.stdoutPipe : this.stderrPipe)?.write(chunk);
+      const pipe = stream === "stdout" ? this.stdoutPipe : this.stderrPipe;
+      pipe?.write(chunk);
     } else {
-      (stream === "stdout"
-        ? this.stdoutCollection
-        : this.stderrCollection
-      )?.append(chunk);
+      const collection =
+        stream === "stdout" ? this.stdoutCollection : this.stderrCollection;
+      collection?.append(chunk);
     }
   }
 }

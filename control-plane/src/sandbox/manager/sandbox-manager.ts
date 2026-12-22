@@ -64,6 +64,7 @@ import {
 } from "../../previews/preview.js";
 import { PreviewServer } from "../../previews/preview-server.js";
 import { loadRegistrationToken } from "../../credentials/registration-token.js";
+import { errorMessage } from "../../core/errors.js";
 import type { RunnerClient } from "../../core/runner-client.js";
 import type { SandboxSettingsView } from "../sandbox-settings-remote.js";
 import type { SecretSettingsView } from "../../credentials/secrets-remote.js";
@@ -74,6 +75,7 @@ import { scratchWorkspacePath } from "../../workspaces/scratch-workspace.js";
 import { SessionStore } from "../../core/state-store.js";
 import { TunnelServer, type RunnerGateway } from "../../core/tunnel.js";
 import {
+  type AgentPresetsLike,
   hasRepository,
   SandboxNotStartedError,
   type BackendCapabilities,
@@ -148,12 +150,6 @@ interface WorkspaceRegistryLike {
   readonly archivedSessionIds: readonly string[];
 }
 
-/** The agentPresets fields this module reads; dsh owns the service surface. */
-interface AgentPresetsLike {
-  /** The preset a live agent runs, or undefined when it runs none. */
-  composedPreset(ctx: Context): string | undefined;
-}
-
 declare module "@deepseek-ai/cordis" {
   interface Context {
     sandboxManager: SandboxManager;
@@ -207,7 +203,6 @@ export class SandboxManager extends TypertRemoteService {
   private readonly mcpChoice: McpChoice;
   private readonly fileIndexHooks: FileIndexHooks;
   private readonly notices: SandboxNotices;
-  private readonly attachment: RunnerAttachment;
   private readonly status: SandboxStatus;
   private readonly ready: Promise<void>;
   private readonly gateway: RunnerGateway;
@@ -240,20 +235,24 @@ export class SandboxManager extends TypertRemoteService {
     this.rawConfig = config;
     this.deployment =
       dependencies.deploymentSettings ?? readDeploymentSettings();
+    const warn = (message: string): void => {
+      this.ctx.logger("sandbox").warn(message);
+    };
+    const log = (message: string): void => {
+      this.ctx.logger("sandbox").info(message);
+    };
     // Settings-form writes land in the profile patch the Loader reads, so a
     // schema-valid but unusable value must not take the whole row down on the
     // next restart: degrade the editable slice, log why, keep booting.
     const boot = resolveBootConfig(config, this.deployment);
     for (const warning of boot.warnings) {
-      ctx.logger("sandbox").warn(warning);
+      warn(warning);
     }
     this.config = boot.config;
     if (Object.keys(this.config.profiles).length === 0) {
-      ctx
-        .logger("sandbox")
-        .warn(
-          "no sandbox profiles configured; add one to the sandbox-manager settings or no session can start a sandbox",
-        );
+      warn(
+        "no sandbox profiles configured; add one to the sandbox-manager settings or no session can start a sandbox",
+      );
     }
     this.warnAboutUnimportedProfiles();
     const store =
@@ -272,7 +271,7 @@ export class SandboxManager extends TypertRemoteService {
       new McpPool({
         ctx,
         store: this.mcpStore,
-        warn: (message) => this.ctx.logger("sandbox").warn(message),
+        warn,
       });
     this.mcpOAuth = new McpOAuth({
       store: this.mcpStore,
@@ -280,13 +279,11 @@ export class SandboxManager extends TypertRemoteService {
       // card, so it must not turn the callback page into "Sign-in failed".
       authorized: (serverName) =>
         this.mcpPool.sync().catch((reason: unknown) => {
-          this.ctx
-            .logger("sandbox")
-            .warn(
-              `MCP server ${serverName} signed in but could not be remounted: ${String(reason)}`,
-            );
+          warn(
+            `MCP server ${serverName} signed in but could not be remounted: ${String(reason)}`,
+          );
         }),
-      warn: (message) => this.ctx.logger("sandbox").warn(message),
+      warn,
     });
     const fileIndexes = new FileIndexStore(
       join(this.config.stateDir, "file-index"),
@@ -299,7 +296,7 @@ export class SandboxManager extends TypertRemoteService {
         port: this.config.tunnel.port,
         bind: this.config.tunnel.bind,
         tokens: [this.registrationToken],
-        log: (message) => this.ctx.logger("sandbox").info(message),
+        log,
       });
       this.gateway = this.ownedTunnel;
     } else {
@@ -314,7 +311,7 @@ export class SandboxManager extends TypertRemoteService {
         port: this.config.preview.port,
         bind: this.config.preview.bind,
         gateway: this.gateway,
-        log: (message) => this.ctx.logger("sandbox").info(message),
+        log,
         onPreviewHit: (sandboxId) => this.markPreviewed(sandboxId),
       });
     }
@@ -336,7 +333,7 @@ export class SandboxManager extends TypertRemoteService {
       this.config.tunnel.port,
       (warnings) => {
         for (const warning of warnings) {
-          this.ctx.logger("sandbox").warn(warning);
+          warn(warning);
         }
       },
       this.deployment,
@@ -349,7 +346,7 @@ export class SandboxManager extends TypertRemoteService {
       views: () => this.mcpPool.views(),
       turnLive: (sessionId) => this.idle.isTurnLive(sessionId),
       changed: () => this.ctx.emit("sandbox-manager/session-mcp-change"),
-      warn: (message) => this.ctx.logger("sandbox").warn(message),
+      warn,
     });
     const runtime = this.runtime;
     const attachment = new RunnerAttachment({
@@ -358,7 +355,6 @@ export class SandboxManager extends TypertRemoteService {
       revision: this.config.revision,
       workspaceFor: (record) => this.workspaceForRecord(record),
     });
-    this.attachment = attachment;
     // The status read gets the store, the profile map, and a runner lookup —
     // deliberately not the engine, so it cannot provision or wake.
     const previewDomain = this.config.preview.domain;
@@ -397,13 +393,13 @@ export class SandboxManager extends TypertRemoteService {
       get expiresAfterMs() {
         return runtime.expiresAfterMs;
       },
-      warn: (message) => ctx.logger("sandbox").warn(message),
+      warn,
     });
     this.fileIndexHooks = new FileIndexHooks({
       fileIndexes,
       store,
       workspaceFor: (sessionId) => this.workspaceForSession(sessionId),
-      warn: (message) => this.ctx.logger("sandbox").warn(message),
+      warn,
     });
     // Hooks run in registration order; file-index capture is the only
     // beforeHibernate/beforeCheckpoint step today. Add new features that run
@@ -431,11 +427,7 @@ export class SandboxManager extends TypertRemoteService {
           ? record.repositoryUrl
           : undefined;
       },
-      workspaceRegistry: () =>
-        this.workspaceRegistry ??
-        (this.ctx.get("workspaceRegistry") as
-          | WorkspaceRegistryLike
-          | undefined),
+      workspaceRegistry: () => this.hostWorkspaceRegistry(),
     });
     this.idle = new IdleSchedule({
       // Read through the runtime holder: a settings change applies to every
@@ -449,14 +441,14 @@ export class SandboxManager extends TypertRemoteService {
       },
       ready: () => this.ready,
       hibernate: (sessionId, guard) => this.engine.hibernate(sessionId, guard),
-      warn: (message) => this.ctx.logger("sandbox").warn(message),
+      warn,
     });
     this.archiveRelease = new ArchiveRelease({
       ready: () => this.ready,
       lifecycle: this.engine,
       archivedSessionIds: () => this.archivedSessionIds(),
       isTurnLive: (sessionId) => this.idle.isTurnLive(sessionId),
-      warn: (message) => this.ctx.logger("sandbox").warn(message),
+      warn,
     });
     this.agentLookup =
       dependencies.agentLookup ??
@@ -582,9 +574,7 @@ export class SandboxManager extends TypertRemoteService {
         try {
           await this.mcpPool.sync();
         } catch (reason) {
-          this.ctx
-            .logger("sandbox")
-            .warn(`MCP servers could not be reconciled: ${String(reason)}`);
+          this.warn(`MCP servers could not be reconciled: ${String(reason)}`);
         }
       };
       this.ready.then(
@@ -662,11 +652,9 @@ export class SandboxManager extends TypertRemoteService {
       try {
         await this.buildkiteToken(profile);
       } catch (error) {
-        this.ctx
-          .logger("sandbox")
-          .warn(
-            `${errorMessage(error)}; sessions on this profile fail until it is set`,
-          );
+        this.warn(
+          `${errorMessage(error)}; sessions on this profile fail until it is set`,
+        );
       }
     }
   }
@@ -688,18 +676,14 @@ export class SandboxManager extends TypertRemoteService {
     try {
       this.registry.update(profiles);
     } catch (error) {
-      this.ctx
-        .logger("sandbox")
-        .warn(
-          `keeping the previous sandbox profiles; one of the new profiles cannot start: ${errorMessage(error)}`,
-        );
+      this.warn(
+        `keeping the previous sandbox profiles; one of the new profiles cannot start: ${errorMessage(error)}`,
+      );
       return;
     }
     this.appliedProfilesJson = json;
     const names = Object.keys(profiles).sort().join(", ");
-    this.ctx
-      .logger("sandbox")
-      .info(`sandbox profiles are now: ${names === "" ? "(none)" : names}`);
+    this.info(`sandbox profiles are now: ${names === "" ? "(none)" : names}`);
     void this.prepareBackends();
   }
 
@@ -796,10 +780,7 @@ export class SandboxManager extends TypertRemoteService {
     if (record !== undefined && !recordExpired(record)) {
       return this.retentionRootForRecord(record);
     }
-    const profile =
-      record === undefined
-        ? this.profileChoice.current(sessionId)
-        : this.freshProfile(sessionId);
+    const profile = this.candidateProfile(sessionId, record);
     return profile === undefined
       ? dirname(this.config.workspace)
       : this.retentionRootForProfile(profile);
@@ -819,10 +800,7 @@ export class SandboxManager extends TypertRemoteService {
     if (record !== undefined && !recordExpired(record)) {
       return this.workspaceForRecord(record);
     }
-    const profile =
-      record === undefined
-        ? this.profileChoice.current(sessionId)
-        : this.freshProfile(sessionId);
+    const profile = this.candidateProfile(sessionId, record);
     return profile === undefined
       ? this.config.workspace
       : this.workspaceForProfile(profile);
@@ -835,6 +813,15 @@ export class SandboxManager extends TypertRemoteService {
     } catch {
       return undefined;
     }
+  }
+
+  private candidateProfile(
+    sessionId: string,
+    record: SessionRecord | undefined,
+  ): SandboxProfile | undefined {
+    return record === undefined
+      ? this.profileChoice.current(sessionId)
+      : this.freshProfile(sessionId);
   }
 
   /**
@@ -876,10 +863,7 @@ export class SandboxManager extends TypertRemoteService {
       }
       return this.registry.profile(record.profile)?.platform ?? "linux";
     }
-    const profile =
-      record === undefined
-        ? this.profileChoice.current(sessionId)
-        : this.freshProfile(sessionId);
+    const profile = this.candidateProfile(sessionId, record);
     return profile?.platform ?? "linux";
   }
 
@@ -909,10 +893,7 @@ export class SandboxManager extends TypertRemoteService {
       // names; only advertise capabilities when the record's backend matches.
       return this.registry.findBackend(record)?.capabilities;
     }
-    const profile =
-      record === undefined
-        ? this.profileChoice.current(sessionId)
-        : this.freshProfile(sessionId);
+    const profile = this.candidateProfile(sessionId, record);
     return profile === undefined
       ? undefined
       : this.registry.backendOf(profile.name)?.capabilities;
@@ -943,9 +924,7 @@ export class SandboxManager extends TypertRemoteService {
 
   /** Create and register the host Workspace selected by repository URL in Web. */
   async createRepositoryWorkspace(repositoryUrl: string): Promise<string> {
-    const registry =
-      this.workspaceRegistry ??
-      (this.ctx.get("workspaceRegistry") as WorkspaceRegistryLike | undefined);
+    const registry = this.hostWorkspaceRegistry();
     if (registry === undefined) {
       throw new Error("repository workspaces require the dsh Web profile");
     }
@@ -977,9 +956,7 @@ export class SandboxManager extends TypertRemoteService {
    * included. Refresh first so edits made outside the host appear.
    */
   async getSecrets(): Promise<SecretSettingsView> {
-    await this.ready;
-    await this.broker.refresh();
-    return this.secretSettings();
+    return this.afterSecrets(() => this.broker.refresh());
   }
 
   /**
@@ -991,9 +968,10 @@ export class SandboxManager extends TypertRemoteService {
     host: string,
     repositoryUrl?: string,
   ): Promise<GitCredential | undefined> {
-    await this.ready;
-    await this.broker.refresh();
-    return this.broker.gitCredential(host, repositoryUrl);
+    return this.afterReady(async () => {
+      await this.broker.refresh();
+      return this.broker.gitCredential(host, repositoryUrl);
+    });
   }
 
   /** Store one global secret; values never flow back. */
@@ -1001,9 +979,9 @@ export class SandboxManager extends TypertRemoteService {
     name: string,
     value: string,
   ): Promise<SecretSettingsView> {
-    await this.ready;
-    await this.broker.setSecret(GLOBAL_SECRET_SCOPE, name, value);
-    return this.secretSettings();
+    return this.afterSecrets(() =>
+      this.broker.setSecret(GLOBAL_SECRET_SCOPE, name, value),
+    );
   }
 
   /** Store one workspace secret, overriding a global secret of the same name. */
@@ -1012,35 +990,35 @@ export class SandboxManager extends TypertRemoteService {
     name: string,
     value: string,
   ): Promise<SecretSettingsView> {
-    await this.ready;
-    await this.setRegisteredWorkspaceSecret(repositoryUrl, (normalized) =>
-      this.broker.setSecret(
-        { kind: "workspace", repositoryUrl: normalized },
-        name,
-        value,
+    return this.afterSecrets(() =>
+      this.setRegisteredWorkspaceSecret(repositoryUrl, (normalized) =>
+        this.broker.setSecret(
+          { kind: "workspace", repositoryUrl: normalized },
+          name,
+          value,
+        ),
       ),
     );
-    return this.secretSettings();
   }
 
   async deleteGlobalSecret(name: string): Promise<SecretSettingsView> {
-    await this.ready;
-    await this.broker.deleteSecret(GLOBAL_SECRET_SCOPE, name);
-    return this.secretSettings();
+    return this.afterSecrets(() =>
+      this.broker.deleteSecret(GLOBAL_SECRET_SCOPE, name),
+    );
   }
 
   async deleteWorkspaceSecret(
     repositoryUrl: string,
     name: string,
   ): Promise<SecretSettingsView> {
-    await this.ready;
-    await this.setRegisteredWorkspaceSecret(repositoryUrl, (normalized) =>
-      this.broker.deleteSecret(
-        { kind: "workspace", repositoryUrl: normalized },
-        name,
+    return this.afterSecrets(() =>
+      this.setRegisteredWorkspaceSecret(repositoryUrl, (normalized) =>
+        this.broker.deleteSecret(
+          { kind: "workspace", repositoryUrl: normalized },
+          name,
+        ),
       ),
     );
-    return this.secretSettings();
   }
 
   /** Add or replace one Git host's credential mapping. */
@@ -1049,42 +1027,43 @@ export class SandboxManager extends TypertRemoteService {
     username: string,
     secret: string,
   ): Promise<SecretSettingsView> {
-    await this.ready;
-    await this.broker.setGitHost(host, username, secret);
-    return this.secretSettings();
+    return this.afterSecrets(() =>
+      this.broker.setGitHost(host, username, secret),
+    );
   }
 
   async deleteGitHost(host: string): Promise<SecretSettingsView> {
-    await this.ready;
-    await this.broker.deleteGitHost(host);
-    return this.secretSettings();
+    return this.afterSecrets(() => this.broker.deleteGitHost(host));
   }
 
   /** Configured MCP servers with their live connection status. */
   async listMcpServers(): Promise<McpServerView[]> {
-    await this.ready;
-    await this.mcpPool.sync();
-    return this.mcpPool.views();
+    return this.afterReady(async () => {
+      await this.mcpPool.sync();
+      return this.mcpPool.views();
+    });
   }
 
   /** Add or update one MCP server, then reconcile its live mount. */
   async setMcpServer(entry: McpServerEntry): Promise<McpServerView[]> {
-    await this.ready;
-    await this.mcpStore.upsert(entry);
-    await this.mcpPool.sync();
-    // Adding, enabling, or turning a server off by default changes which
-    // servers a session without its own choice hides. An edit that leaves the
-    // mount alone raises no `tools/change`, so this notice is the only signal.
-    this.ctx.emit("sandbox-manager/session-mcp-change");
-    return this.mcpPool.views();
+    return this.afterReady(async () => {
+      await this.mcpStore.upsert(entry);
+      await this.mcpPool.sync();
+      // Adding, enabling, or turning a server off by default changes which
+      // servers a session without its own choice hides. An edit that leaves the
+      // mount alone raises no `tools/change`, so this notice is the only signal.
+      this.ctx.emit("sandbox-manager/session-mcp-change");
+      return this.mcpPool.views();
+    });
   }
 
   async deleteMcpServer(serverName: string): Promise<McpServerView[]> {
-    await this.ready;
-    await this.mcpStore.remove(serverName);
-    await this.mcpPool.sync();
-    this.ctx.emit("sandbox-manager/session-mcp-change");
-    return this.mcpPool.views();
+    return this.afterReady(async () => {
+      await this.mcpStore.remove(serverName);
+      await this.mcpPool.sync();
+      this.ctx.emit("sandbox-manager/session-mcp-change");
+      return this.mcpPool.views();
+    });
   }
 
   /**
@@ -1092,15 +1071,15 @@ export class SandboxManager extends TypertRemoteService {
    * attempt budget runs out, so this is the only way back short of a restart.
    */
   async retryMcpServer(serverName: string): Promise<McpServerView[]> {
-    await this.ready;
-    await this.mcpPool.retry(serverName);
-    return this.mcpPool.views();
+    return this.afterReady(async () => {
+      await this.mcpPool.retry(serverName);
+      return this.mcpPool.views();
+    });
   }
 
   /** Try one configuration without saving it; the probe is always disposed. */
   async testMcpServer(entry: McpServerEntry): Promise<McpTestResult> {
-    await this.ready;
-    return this.mcpPool.testConnection(entry);
+    return this.afterReady(() => this.mcpPool.testConnection(entry));
   }
 
   /** Begin an OAuth sign-in for one saved server; answers the URL to open. */
@@ -1108,28 +1087,26 @@ export class SandboxManager extends TypertRemoteService {
     serverName: string,
     origin: string,
   ): Promise<string> {
-    await this.ready;
-    return this.mcpOAuth.start(serverName, origin);
+    return this.afterReady(() => this.mcpOAuth.start(serverName, origin));
   }
 
   async getInstructions(): Promise<InstructionSettingsView> {
-    await this.ready;
-    return this.instructions.getSettings();
+    return this.afterReady(() => this.instructions.getSettings());
   }
 
   async setGlobalInstructions(
     content: string,
   ): Promise<InstructionSettingsView> {
-    await this.ready;
-    return this.instructions.setGlobal(content);
+    return this.afterReady(() => this.instructions.setGlobal(content));
   }
 
   async setWorkspaceInstructions(
     repositoryUrl: string,
     content: string,
   ): Promise<InstructionSettingsView> {
-    await this.ready;
-    return this.instructions.setWorkspace(repositoryUrl, content);
+    return this.afterReady(() =>
+      this.instructions.setWorkspace(repositoryUrl, content),
+    );
   }
 
   /**
@@ -1139,12 +1116,11 @@ export class SandboxManager extends TypertRemoteService {
    * cannot matter.
    */
   async getSessionProfile(sessionId: string): Promise<SessionProfileView> {
-    await this.ready;
-    return {
+    return this.afterReady(() => ({
       ...this.profileChoice.view(sessionId),
       withoutSandbox: this.withoutSandbox(sessionId),
       noSandboxPresets: [...this.config.noSandboxPresets],
-    };
+    }));
   }
 
   /**
@@ -1153,38 +1129,38 @@ export class SandboxManager extends TypertRemoteService {
    * child session is created.
    */
   async listSandboxProfiles(): Promise<SessionProfileView> {
-    await this.ready;
-    return this.profileChoice.view("");
+    return this.afterReady(() => this.profileChoice.view(""));
   }
 
   async setSessionProfile(
     sessionId: string,
     profile: string,
   ): Promise<SessionProfileView> {
-    await this.ready;
-    return {
+    return this.afterReady(async () => ({
       ...(await this.profileChoice.set(sessionId, profile)),
       withoutSandbox: this.withoutSandbox(sessionId),
-    };
+    }));
   }
 
   /** MCP server choices for this session, and whether its preset overrides them. */
   async getSessionMcp(sessionId: string): Promise<SessionMcpView> {
-    await this.ready;
-    const view = this.mcpChoice.view(this.choiceSessionId(sessionId));
-    return { ...view, presetHidesMcp: this.presetHidesMcp(sessionId) };
+    return this.afterReady(() => {
+      const view = this.mcpChoice.view(this.choiceSessionId(sessionId));
+      return { ...view, presetHidesMcp: this.presetHidesMcp(sessionId) };
+    });
   }
 
   async setSessionMcp(
     sessionId: string,
     disabled: string[],
   ): Promise<SessionMcpView> {
-    await this.ready;
-    const view = await this.mcpChoice.set(
-      this.choiceSessionId(sessionId),
-      disabled,
-    );
-    return { ...view, presetHidesMcp: this.presetHidesMcp(sessionId) };
+    return this.afterReady(async () => {
+      const view = await this.mcpChoice.set(
+        this.choiceSessionId(sessionId),
+        disabled,
+      );
+      return { ...view, presetHidesMcp: this.presetHidesMcp(sessionId) };
+    });
   }
 
   /**
@@ -1317,8 +1293,7 @@ export class SandboxManager extends TypertRemoteService {
    * which holds no lifecycle engine and so cannot provision or wake.
    */
   async getSandboxStatus(sessionId: string): Promise<SandboxStatusView> {
-    await this.ready;
-    return this.status.view(sessionId);
+    return this.afterReady(() => this.status.view(sessionId));
   }
 
   /**
@@ -1335,9 +1310,7 @@ export class SandboxManager extends TypertRemoteService {
         try {
           await backend.prepare?.();
         } catch (error) {
-          this.ctx
-            .logger("sandbox")
-            .warn(`${backend.name} backend: ${errorMessage(error)}`);
+          this.warn(`${backend.name} backend: ${errorMessage(error)}`);
         }
       }),
     );
@@ -1404,8 +1377,7 @@ export class SandboxManager extends TypertRemoteService {
 
   /** Suspend the session's sandbox: hibernate, or checkpoint and destroy. */
   async hibernate(sessionId: string): Promise<void> {
-    await this.ready;
-    await this.engine.hibernate(sessionId);
+    await this.afterReady(() => this.engine.hibernate(sessionId));
   }
 
   /**
@@ -1415,26 +1387,48 @@ export class SandboxManager extends TypertRemoteService {
    * archived session, an operator command) release through this verb.
    */
   async release(sessionId: string): Promise<void> {
-    await this.ready;
-    await this.engine.release(
-      sessionId,
-      () => !this.idle.isTurnLive(sessionId),
+    return this.afterReady(() =>
+      this.engine.release(sessionId, () => !this.idle.isTurnLive(sessionId)),
     );
+  }
+
+  /** The Web workspace registry, from the dependency override or the host. */
+  private hostWorkspaceRegistry(): WorkspaceRegistryLike | undefined {
+    return (
+      this.workspaceRegistry ??
+      (this.ctx.get("workspaceRegistry") as WorkspaceRegistryLike | undefined)
+    );
+  }
+
+  private async afterReady<T>(run: () => T | Promise<T>): Promise<T> {
+    await this.ready;
+    return run();
+  }
+
+  private async afterSecrets(
+    change: () => Promise<void>,
+  ): Promise<SecretSettingsView> {
+    await this.ready;
+    await change();
+    return this.secretSettings();
+  }
+
+  private warn(message: string): void {
+    this.ctx.logger("sandbox").warn(message);
+  }
+
+  private info(message: string): void {
+    this.ctx.logger("sandbox").info(message);
   }
 
   /** The host's archive set, read through the workspace registry. */
   private archivedSessionIds(): readonly string[] {
-    const registry =
-      this.workspaceRegistry ??
-      (this.ctx.get("workspaceRegistry") as WorkspaceRegistryLike | undefined);
-    return registry?.archivedSessionIds ?? [];
+    return this.hostWorkspaceRegistry()?.archivedSessionIds ?? [];
   }
 
   /** Every scope the settings pages offer, from the live workspace registry. */
   private async scopes(): Promise<WorkspaceScope[]> {
-    const registry =
-      this.workspaceRegistry ??
-      (this.ctx.get("workspaceRegistry") as WorkspaceRegistryLike | undefined);
+    const registry = this.hostWorkspaceRegistry();
     return registry === undefined
       ? []
       : workspaceScopes(this.config.stateDir, registry.list());
@@ -1485,8 +1479,9 @@ export class SandboxManager extends TypertRemoteService {
    * sandbox is running (ask the runner instead), or when no index was saved.
    */
   async hibernatedFileIndex(agent: Agent): Promise<FileIndex | undefined> {
-    await this.ready;
-    return this.fileIndexHooks.hibernatedFileIndex(this.rootSessionId(agent));
+    return this.afterReady(() =>
+      this.fileIndexHooks.hibernatedFileIndex(this.rootSessionId(agent)),
+    );
   }
 
   /**
@@ -1496,8 +1491,9 @@ export class SandboxManager extends TypertRemoteService {
    * completion menu never creates a session's first sandbox.
    */
   async hasSandbox(agent: Agent): Promise<boolean> {
-    await this.ready;
-    return this.engine.record(this.rootSessionId(agent)) !== undefined;
+    return this.afterReady(
+      () => this.engine.record(this.rootSessionId(agent)) !== undefined,
+    );
   }
 
   /**
@@ -1548,11 +1544,9 @@ export class SandboxManager extends TypertRemoteService {
         agent.session.header.origin === "subagent" &&
         agent.session.header.parentSession !== undefined
       ) {
-        this.ctx
-          .logger("sandbox")
-          .warn(
-            `subagent session ${sessionId} cannot resolve its parent session ${String(agent.session.header.parentSession)} live; serving it from its own sandbox`,
-          );
+        this.warn(
+          `subagent session ${sessionId} cannot resolve its parent session ${String(agent.session.header.parentSession)} live; serving it from its own sandbox`,
+        );
       }
     }
     return root;
@@ -1619,19 +1613,13 @@ export class SandboxManager extends TypertRemoteService {
   }
 }
 
-function errorMessage(error: unknown): string {
-  return error instanceof Error ? error.message : String(error);
-}
-
 /** The scalar profile fields, `backend` aside, as the settings page edits them. */
 function stringFields(profile: ProfileConfig): Record<string, string> {
-  const fields: Record<string, string> = {};
-  for (const [key, value] of Object.entries(profile)) {
-    if (key !== "backend" && typeof value !== "object") {
-      fields[key] = String(value);
-    }
-  }
-  return fields;
+  return Object.fromEntries(
+    Object.entries(profile)
+      .filter(([key, value]) => key !== "backend" && typeof value !== "object")
+      .map(([key, value]) => [key, String(value)]),
+  );
 }
 
 export default SandboxManager;

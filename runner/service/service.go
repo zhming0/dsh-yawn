@@ -16,6 +16,7 @@ import (
 
 	"connectrpc.com/connect"
 	v1 "github.com/zhming0/dsh-yawn/runner/gen/dsh/yawn/v1"
+	"github.com/zhming0/dsh-yawn/runner/internal/env"
 	"github.com/zhming0/dsh-yawn/runner/process"
 	"go.opentelemetry.io/otel"
 	"go.opentelemetry.io/otel/metric"
@@ -70,20 +71,13 @@ func New(sandboxID string) *Service {
 	return &Service{
 		sandboxID:            sandboxID,
 		startedAt:            time.Now(),
-		stateDir:             envOr("DSH_YAWN_STATE_DIR", platformDefaultStateDir()),
+		stateDir:             env.Or("DSH_YAWN_STATE_DIR", platformDefaultStateDir()),
 		volumeRoot:           defaultVolumeRoot,
-		defaultWorkspacePath: envOr("DSH_YAWN_WORKSPACE", platformDefaultWorkspace()),
+		defaultWorkspacePath: env.Or("DSH_YAWN_WORKSPACE", platformDefaultWorkspace()),
 		secrets:              map[string]string{},
 		credentials:          map[string]Credential{},
 		locks:                map[string]*sync.Mutex{},
 	}
-}
-
-func envOr(name, fallback string) string {
-	if value := os.Getenv(name); value != "" {
-		return value
-	}
-	return fallback
 }
 
 func (s *Service) lock(path string) func() {
@@ -110,6 +104,9 @@ func fileType(info os.FileInfo) v1.FileType {
 		return v1.FileType_FILE_TYPE_SYMLINK
 	}
 	return v1.FileType_FILE_TYPE_OTHER
+}
+func executableFile(info os.FileInfo) bool {
+	return !info.IsDir() && info.Mode()&0111 != 0
 }
 func stat(path string, follow bool) (os.FileInfo, error) {
 	if follow {
@@ -152,42 +149,7 @@ func (s *Service) environment(extra map[string]string) []string {
 	sort.Strings(result)
 	return result
 }
-func envValue(env []string, key string) string {
-	for _, entry := range env {
-		if strings.HasPrefix(entry, key+"=") {
-			return strings.TrimPrefix(entry, key+"=")
-		}
-	}
-	return ""
-}
-
-// execChunk is one piece of a command's output, tagged with the stream it came
-// from.
-type execChunk struct {
-	data   []byte
-	stderr bool
-}
-
-// execChunkWriter publishes one of a command's output pipes as chunks on the
-// exec stream. os/exec starts a copying goroutine for a writer like this one
-// and Wait drains it before closing the pipe, so no output is dropped;
-// blocking here applies backpressure, and a canceled context unblocks the
-// writer so the command can be reaped.
-type execChunkWriter struct {
-	chunks chan<- execChunk
-	ctx    context.Context
-	stderr bool
-}
-
-func (w execChunkWriter) Write(data []byte) (int, error) {
-	// io.Copy reuses its buffer, so the chunk owns its bytes.
-	select {
-	case w.chunks <- execChunk{data: append([]byte(nil), data...), stderr: w.stderr}:
-		return len(data), nil
-	case <-w.ctx.Done():
-		return 0, w.ctx.Err()
-	}
-}
+func envValue(environment []string, key string) string { return env.Value(environment, key) }
 
 func (s *Service) Exec(ctx context.Context, request *connect.Request[v1.ExecRequest], stream *connect.ServerStream[v1.ExecResponse]) error {
 	if len(request.Msg.Argv) == 0 {
@@ -217,9 +179,9 @@ func (s *Service) Exec(ctx context.Context, request *connect.Request[v1.ExecRequ
 	// prints a few bytes and exits at once — `cat` of a small file — can lose
 	// its whole output that way. With writers, os/exec owns the pipes and Wait
 	// drains them before closing.
-	chunks := make(chan execChunk, 16)
-	cmd.Stdout = execChunkWriter{chunks: chunks, ctx: execCtx}
-	cmd.Stderr = execChunkWriter{chunks: chunks, ctx: execCtx, stderr: true}
+	chunks := make(chan process.Chunk, 16)
+	cmd.Stdout = process.ChunkWriter{Chunks: chunks, Context: execCtx}
+	cmd.Stderr = process.ChunkWriter{Chunks: chunks, Context: execCtx, Stderr: true}
 	cmd.WaitDelay = execPipeDrainGrace
 	if err := cmd.Start(); err != nil {
 		return cerr(connect.CodeInvalidArgument, err)
@@ -245,10 +207,10 @@ func (s *Service) Exec(ctx context.Context, request *connect.Request[v1.ExecRequ
 	}
 	for chunk := range chunks {
 		var sendError error
-		if chunk.stderr {
-			sendError = stream.Send(&v1.ExecResponse{Event: &v1.ExecResponse_Stderr{Stderr: chunk.data}})
+		if chunk.Stderr {
+			sendError = stream.Send(&v1.ExecResponse{Event: &v1.ExecResponse_Stderr{Stderr: chunk.Data}})
 		} else {
-			sendError = stream.Send(&v1.ExecResponse{Event: &v1.ExecResponse_Stdout{Stdout: chunk.data}})
+			sendError = stream.Send(&v1.ExecResponse{Event: &v1.ExecResponse_Stdout{Stdout: chunk.Data}})
 		}
 		if sendError != nil {
 			cancel()
@@ -290,7 +252,7 @@ func (s *Service) ResolveExecutable(_ context.Context, request *connect.Request[
 		}
 		return connect.NewResponse(&v1.ResolveExecutableResponse{Path: path}), nil
 	}
-	for _, directory := range filepath.SplitList(envValue(s.environment(request.Msg.Env), "PATH")) {
+	for _, directory := range filepath.SplitList(env.Value(s.environment(request.Msg.Env), "PATH")) {
 		path := filepath.Join(directory, command)
 		if info, err := os.Stat(path); err == nil && executableFile(info) {
 			path, _ = filepath.Abs(path)
@@ -572,26 +534,20 @@ func (s *Service) Tree(_ context.Context, request *connect.Request[v1.TreeReques
 			if _, skip := excluded[entry.Name()]; skip {
 				return fs.SkipDir
 			}
-			relative, err := filepath.Rel(root, path)
-			if err != nil {
-				return nil
-			}
-			response.Entries = append(response.Entries, &v1.TreeEntry{
-				RelativePath: filepath.ToSlash(relative),
-				Type:         v1.FileType_FILE_TYPE_DIRECTORY,
-			})
-			return nil
-		}
-		if !entry.Type().IsRegular() {
+		} else if !entry.Type().IsRegular() {
 			return nil
 		}
 		relative, err := filepath.Rel(root, path)
 		if err != nil {
 			return nil
 		}
+		kind := v1.FileType_FILE_TYPE_REGULAR
+		if entry.IsDir() {
+			kind = v1.FileType_FILE_TYPE_DIRECTORY
+		}
 		response.Entries = append(response.Entries, &v1.TreeEntry{
 			RelativePath: filepath.ToSlash(relative),
-			Type:         v1.FileType_FILE_TYPE_REGULAR,
+			Type:         kind,
 		})
 		return nil
 	})
@@ -630,10 +586,10 @@ func (s *Service) SetGitCredentials(_ context.Context, request *connect.Request[
 }
 func normalizeHost(host string) string {
 	host = strings.TrimSpace(host)
-	if protocolEnd := strings.Index(host, "://"); protocolEnd >= 0 {
-		host = host[protocolEnd+3:]
+	if _, rest, found := strings.Cut(host, "://"); found {
+		host = rest
 	}
-	host = strings.Split(host, "/")[0]
+	host, _, _ = strings.Cut(host, "/")
 	return strings.ToLower(host)
 }
 func (s *Service) Credential(host string) (Credential, bool) {

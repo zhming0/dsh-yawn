@@ -33,20 +33,24 @@
  * @module @zhming0/dsh-yawn/terminal-controller
  */
 
-import { symbols, type Context } from "@deepseek-ai/cordis";
+import type { Context } from "@deepseek-ai/cordis";
 import type { Agent } from "@deepseek-ai/dsh-agent";
 import type {
-  AgentTerminal,
-  AgentTerminalRequest,
   TerminalController,
-  TerminalCreateRequest,
   TerminalFrame,
-  TerminalScreenPage,
-  TerminalScreenRequest,
   WebTerminalId,
 } from "@deepseek-ai/dsh-api-terminal-controller";
 
+import { originalService, replaceProperty } from "../core/property.js";
+
 type SessionAgents = Pick<Context["agents"], "withInitiator">;
+const STOCK_METHODS = [
+  "shells",
+  "create",
+  "openForAgent",
+  "readScreen",
+  "inspectActivity",
+] as const;
 
 /**
  * Wrap the live `terminalController` service so the calls that reach the
@@ -61,89 +65,10 @@ export function scopeToSession(
   agents: SessionAgents,
   noteActivity: (agent: Agent) => void,
 ): () => void {
-  const undo: (() => void)[] = [];
-  const replace = (method: string, value: unknown): void => {
-    Object.defineProperty(controller, method, {
-      configurable: true,
-      writable: true,
-      value,
-    });
-    undo.push(() => {
-      Reflect.deleteProperty(controller, method);
-    });
-  };
-
-  // Shell discovery resolves executables through the runner; creation
-  // allocates the terminal and wakes a hibernated sandbox on the way.
-  const stockShells = Reflect.get(controller, "shells");
-  replace(
-    "shells",
-    function (this: TerminalController, agent: Agent, signal: AbortSignal) {
-      return agents.withInitiator(agent, () =>
-        stockShells.call(this, agent, signal),
-      );
-    },
-  );
-
-  const stockCreate = Reflect.get(controller, "create");
-  replace(
-    "create",
-    function (
-      this: TerminalController,
-      agent: Agent,
-      request: TerminalCreateRequest,
-      signal: AbortSignal,
-    ) {
-      return agents.withInitiator(agent, () =>
-        stockCreate.call(this, agent, request, signal),
-      );
-    },
-  );
-
-  // Agent-controlled terminals are opened, read, and inspected on behalf of
-  // the model, so they reach the sandbox through the same boundary.
-  const stockOpenForAgent = Reflect.get(controller, "openForAgent");
-  replace(
-    "openForAgent",
-    function (
-      this: TerminalController,
-      agent: Agent,
-      request: AgentTerminalRequest,
-      signal: AbortSignal,
-    ): Promise<AgentTerminal> {
-      return agents.withInitiator(agent, () =>
-        stockOpenForAgent.call(this, agent, request, signal),
-      );
-    },
-  );
-
-  const stockReadScreen = Reflect.get(controller, "readScreen");
-  replace(
-    "readScreen",
-    function (
-      this: TerminalController,
-      agent: Agent,
-      id: WebTerminalId,
-      request: TerminalScreenRequest,
-    ): Promise<TerminalScreenPage> {
-      return agents.withInitiator(agent, () =>
-        stockReadScreen.call(this, agent, id, request),
-      );
-    },
-  );
-
-  const stockInspectActivity = Reflect.get(controller, "inspectActivity");
-  replace(
-    "inspectActivity",
-    function (
-      this: TerminalController,
-      agent: Agent,
-      id: WebTerminalId,
-    ): Promise<"idle" | "busy" | "unknown"> {
-      return agents.withInitiator(agent, () =>
-        stockInspectActivity.call(this, agent, id),
-      );
-    },
+  // Shell discovery, terminal creation, and agent-controlled terminal calls
+  // resolve executables, wake the sandbox, and read it through the runner.
+  const undo = STOCK_METHODS.map((method) =>
+    wrapWithInitiator(controller, method, agents),
   );
 
   // Input and resize are how an open terminal shows use. They arrive on the
@@ -153,22 +78,25 @@ export function scopeToSession(
   // that reached the process. The stream is opened synchronously, so a bad id
   // still fails the call itself.
   const stockAttach = Reflect.get(controller, "attach");
-  replace(
-    "attach",
-    function (
-      this: TerminalController,
-      agent: Agent,
-      id: WebTerminalId,
-      signal: AbortSignal,
-    ) {
-      const frames: AsyncIterable<TerminalFrame> = stockAttach.call(
-        this,
-        agent,
-        id,
-        signal,
-      );
-      return noteInput(frames, () => noteActivity(agent));
-    },
+  undo.push(
+    replaceProperty(
+      controller,
+      "attach",
+      function (
+        this: TerminalController,
+        agent: Agent,
+        id: WebTerminalId,
+        signal: AbortSignal,
+      ) {
+        const frames: AsyncIterable<TerminalFrame> = stockAttach.call(
+          this,
+          agent,
+          id,
+          signal,
+        );
+        return noteInput(frames, () => noteActivity(agent));
+      },
+    ),
   );
 
   return () => {
@@ -176,6 +104,27 @@ export function scopeToSession(
       restore();
     }
   };
+}
+
+function wrapWithInitiator(
+  controller: TerminalController,
+  method: (typeof STOCK_METHODS)[number],
+  agents: SessionAgents,
+): () => void {
+  const stock = Reflect.get(controller, method) as (
+    this: TerminalController,
+    agent: Agent,
+    ...args: unknown[]
+  ) => unknown;
+  return replaceProperty(
+    controller,
+    method,
+    function (this: TerminalController, agent: Agent, ...args: unknown[]) {
+      return agents.withInitiator(agent, () =>
+        stock.call(this, agent, ...args),
+      );
+    },
+  );
 }
 
 /** Pass frames through, calling `onInput` for each accepted input command. */
@@ -202,10 +151,7 @@ export function apply(ctx: Context): void {
   ctx.inject(["terminalController", "agents", "sandboxManager"], (scope) => {
     // `scope.terminalController` is a cordis proxy that rebinds `this.ctx`
     // per caller; define the wrappers on the instance behind it.
-    const controller =
-      (Reflect.get(scope.terminalController, symbols.original) as
-        | TerminalController
-        | undefined) ?? scope.terminalController;
+    const controller = originalService(scope.terminalController);
     scope.effect(() =>
       scopeToSession(controller, scope.agents, (agent) =>
         scope.sandboxManager.noteActivity(agent),

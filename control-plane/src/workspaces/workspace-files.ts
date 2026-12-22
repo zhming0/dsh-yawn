@@ -33,7 +33,7 @@
  * @module @zhming0/dsh-yawn/workspace-files
  */
 
-import { symbols, type Context } from "@deepseek-ai/cordis";
+import type { Context } from "@deepseek-ai/cordis";
 import type { Agent } from "@deepseek-ai/dsh-agent";
 import type {} from "@deepseek-ai/dsh-api-session-controller";
 import type {
@@ -41,6 +41,8 @@ import type {
   WorkspaceFileWatchFrame,
   WorkspaceFiles,
 } from "@deepseek-ai/dsh-api-workspace-files";
+
+import { originalService, replaceProperty } from "../core/property.js";
 
 /** The stock request methods. Each takes the session scope first. */
 const REQUEST_METHODS = [
@@ -95,14 +97,7 @@ export function scopeToSession(
 
   const undo: (() => void)[] = [];
   const replace = (method: RequestMethod | "changes", value: unknown): void => {
-    Object.defineProperty(files, method, {
-      configurable: true,
-      writable: true,
-      value,
-    });
-    undo.push(() => {
-      Reflect.deleteProperty(files, method);
-    });
+    undo.push(replaceProperty(files, method, value));
   };
 
   for (const method of REQUEST_METHODS) {
@@ -162,15 +157,9 @@ export function apply(ctx: Context): void {
   ctx.inject(["workspaceFiles", "agents", "sessionController"], (scope) => {
     // `scope.workspaceFiles` is a cordis proxy that rebinds `this.ctx` per
     // caller; define the wrappers on the instance behind it.
-    const files = Reflect.get(scope.workspaceFiles, symbols.original) as
-      | WorkspaceFiles
-      | undefined;
+    const files = originalService(scope.workspaceFiles);
     scope.effect(() =>
-      scopeToSession(
-        files ?? scope.workspaceFiles,
-        scope.agents,
-        scope.sessionController,
-      ),
+      scopeToSession(files, scope.agents, scope.sessionController),
     );
   });
 }

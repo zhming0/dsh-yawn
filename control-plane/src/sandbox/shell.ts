@@ -15,7 +15,9 @@ import type {
 import z from "@deepseek-ai/schemastery";
 import { metrics } from "@opentelemetry/api";
 
+import { toError } from "../core/errors.js";
 import type { RunnerClient } from "../core/runner-client.js";
+import { exitOutcome } from "../core/types.js";
 import { pathInSandbox } from "./sandbox-path.js";
 
 const execDuration = metrics
@@ -190,16 +192,7 @@ async function runShell(
     } else if (response.event.case === "stderr") {
       stderr.append(response.event.value);
     } else if (response.event.case === "exited") {
-      outcome = {
-        exitCode:
-          response.event.value.signal === ""
-            ? response.event.value.exitCode
-            : null,
-        signal:
-          response.event.value.signal === ""
-            ? null
-            : (response.event.value.signal as NodeJS.Signals),
-      };
+      outcome = exitOutcome(response.event.value);
     }
   }
   if (outcome === undefined) {
@@ -271,13 +264,6 @@ class TailBuffer {
   }
 }
 
-class TailReader implements SubprocessOutputReader {
-  constructor(private readonly buffer: TailBuffer) {}
-  readFrom(fromByte: number): SubprocessOutputRead {
-    return this.buffer.readFrom(fromByte);
-  }
-}
-
 interface RemoteShellDeps {
   /** Whether the executor's own timer fired first; the first-cause fact. */
   timedOut: () => boolean;
@@ -307,15 +293,15 @@ class RemoteShellProcess implements ShellExecution {
     private readonly spec: ShellExecSpec,
     stdoutMaxBytes: number,
     stderrMaxBytes: number,
-    private readonly deps: RemoteShellDeps | undefined,
-    private readonly client: RunnerClient | undefined,
-    private readonly controller: AbortController | undefined,
+    private readonly deps?: RemoteShellDeps,
+    private readonly client?: RunnerClient,
+    private readonly controller?: AbortController,
   ) {
     this.stdout = new TailBuffer(stdoutMaxBytes);
     this.stderr = new TailBuffer(stderrMaxBytes);
     this.observed = {
-      stdout: new TailReader(this.stdout),
-      stderr: new TailReader(this.stderr),
+      stdout: { readFrom: (fromByte) => this.stdout.readFrom(fromByte) },
+      stderr: { readFrom: (fromByte) => this.stderr.readFrom(fromByte) },
     };
     this.done = new Promise((resolve) => {
       this.finish = resolve;
@@ -325,26 +311,19 @@ class RemoteShellProcess implements ShellExecution {
   /** The settled handle an expiry during preparation returns: timed out,
    * empty output, and no process was ever spawned. */
   static expired(spec: ShellExecSpec): RemoteShellProcess {
-    const process = new RemoteShellProcess(
-      spec,
-      0,
-      0,
-      undefined,
-      undefined,
-      undefined,
-    );
+    const process = new RemoteShellProcess(spec, 0, 0);
     process.status = "completed";
-    process.resultPromise = Promise.resolve(process.depsResult(true));
+    process.resultPromise = Promise.resolve(process.resultFor(true, false));
     process.finish();
     return process;
   }
 
-  private depsResult(timedOut: boolean): ShellRunResult {
+  private resultFor(timedOut: boolean, aborted: boolean): ShellRunResult {
     return {
-      exitCode: null,
-      signal: null,
+      exitCode: this.exitCode,
+      signal: this.signal,
       timedOut,
-      aborted: false,
+      aborted,
       timeoutMs: this.spec.timeoutMs,
       stdout: this.stdout.collected(),
       stderr: this.stderr.collected(),
@@ -387,23 +366,16 @@ class RemoteShellProcess implements ShellExecution {
     this.resultPromise ??= new Promise((resolve, reject) => {
       void this.done.then(() => {
         if (this.failure !== undefined) {
-          reject(
-            this.failure.error instanceof Error
-              ? this.failure.error
-              : new Error(String(this.failure.error)),
-          );
+          reject(toError(this.failure.error));
           return;
         }
         const timedOut = this.deps?.timedOut() ?? false;
-        resolve({
-          exitCode: this.exitCode,
-          signal: this.signal,
-          timedOut,
-          aborted: !timedOut && this.spec.signal?.aborted === true,
-          timeoutMs: this.spec.timeoutMs,
-          stdout: this.stdout.collected(),
-          stderr: this.stderr.collected(),
-        });
+        resolve(
+          this.resultFor(
+            timedOut,
+            !timedOut && this.spec.signal?.aborted === true,
+          ),
+        );
       });
     });
     return this.resultPromise;
@@ -433,12 +405,11 @@ function combineSignals(
   first?: AbortSignal,
   second?: AbortSignal,
 ): AbortSignal {
-  const signals = [first, second].filter(
-    (value): value is AbortSignal => value !== undefined,
+  return AbortSignal.any(
+    [first, second].filter(
+      (value): value is AbortSignal => value !== undefined,
+    ),
   );
-  return signals.length === 0
-    ? new AbortController().signal
-    : AbortSignal.any(signals);
 }
 
 export const testing = { TailBuffer };

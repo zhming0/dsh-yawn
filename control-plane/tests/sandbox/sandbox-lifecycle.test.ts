@@ -1,9 +1,8 @@
 import { existsSync } from "node:fs";
-import { mkdtemp, readFile, rm } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { readFile, rm } from "node:fs/promises";
 import { join } from "node:path";
 
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { beforeEach, describe, expect, it } from "vitest";
 
 import { CredentialBroker } from "../../src/credentials/broker.js";
 import {
@@ -16,11 +15,17 @@ import { RunnerAttachment } from "../../src/sandbox/manager/runner-attachment.js
 import { SessionStore } from "../../src/core/state-store.js";
 import {
   SandboxNotFoundError,
+  type CheckpointedRecord,
+  type HibernatedRecord,
   type SandboxProfile,
+  type SessionRecord,
 } from "../../src/core/types.js";
 import {
+  DelayedDestroyBackend,
   FakeBackend,
+  deferred,
   gatewayFor,
+  useTempDirectory,
   type FakeRunnerClient,
 } from "../support/fakes.js";
 
@@ -33,31 +38,80 @@ const PROFILE: SandboxProfile = {
 
 const REPOSITORY = "https://github.com/example/repo.git";
 const COMMIT = "0123456789abcdef0123456789abcdef01234567";
+const KAS_PROFILE: SandboxProfile = {
+  name: "standard",
+  backend: "kas",
+  namespace: "dsh-yawn",
+  warmPool: "dsh-yawn-universal",
+  workspace: "/workspace/repository",
+  readyTimeoutMs: 3000,
+};
+
+function hibernatedRecord(
+  overrides: Partial<HibernatedRecord> = {},
+): HibernatedRecord {
+  const now = new Date().toISOString();
+  return {
+    sessionId: "session-one",
+    backend: "fake",
+    profile: "standard",
+    sandboxId: "sandbox-one",
+    reference: { id: "one" },
+    repositoryUrl: REPOSITORY,
+    state: "hibernated",
+    expiresAt: new Date(Date.now() + 60_000).toISOString(),
+    createdAt: now,
+    updatedAt: now,
+    ...overrides,
+  };
+}
+
+function expectCheckpointed(
+  record: SessionRecord | undefined,
+): CheckpointedRecord {
+  if (record?.state !== "checkpointed") {
+    throw new Error("expected a checkpointed record");
+  }
+  return record;
+}
+
+const repository = async () => REPOSITORY;
+
+function ensure(engine: SandboxLifecycle, sessionId = "session-one") {
+  return engine.ensureRunning(sessionId, repository);
+}
 
 describe("sandbox lifecycle engine", () => {
-  let directory: string;
+  let directory = "";
   let store: SessionStore;
   let backend: FakeBackend;
   let engine: SandboxLifecycle;
   let warnings: string[];
+  useTempDirectory("dsh-lifecycle-", (value) => {
+    directory = value;
+  });
 
-  /** A new engine over the same store and backend: what a host restart sees. */
-  async function engineFor(
-    store: SessionStore,
+  interface EngineOptions {
+    warn?: (message: string) => void;
+    profile?: SandboxProfile;
+    replacements?: Record<string, FakeBackend>;
+    pendingProfile?: () => SandboxProfile;
+    checkpoints?: CheckpointStore;
+  }
+
+  /** Build an engine and the parts a test may need to drive it. */
+  async function engineParts(
     backend: FakeBackend,
-    warn: (message: string) => void = () => {},
-    profile: SandboxProfile = PROFILE,
-    replacements: Record<string, FakeBackend> | undefined = {
-      standard: backend,
-    },
-  ): Promise<SandboxLifecycle> {
+    options: EngineOptions = {},
+  ) {
+    const profile = options.profile ?? PROFILE;
     const broker = new CredentialBroker({
       path: join(directory, "broker.json"),
     });
     await broker.initialize();
     const registry = new ProfileRegistry(
       { standard: profile },
-      replacements,
+      options.replacements ?? { standard: backend },
       "unused-token",
     );
     const attachment = new RunnerAttachment({
@@ -66,32 +120,39 @@ describe("sandbox lifecycle engine", () => {
       revision: "v1",
       workspaceFor: (record) => record.workspace ?? "/workspace/repository",
     });
-    return new SandboxLifecycle({
+    const checkpoints =
+      options.checkpoints ??
+      new CheckpointStore(join(directory, "checkpoints"));
+    const engine = new SandboxLifecycle({
       store,
       registry,
-      pendingProfile: () => profile,
+      pendingProfile: options.pendingProfile ?? (() => profile),
       workspaceForProfile: (configured) =>
         configured.workspace ?? "/workspace/repository",
       defaultWorkspace: "/workspace/repository",
       attachment,
-      checkpoints: new CheckpointStore(join(directory, "checkpoints")),
+      checkpoints,
       expiresAfterMs: 60_000,
-      warn,
+      warn: options.warn ?? (() => {}),
     });
+    return { engine, registry, checkpoints };
+  }
+
+  /** A new engine over the same store and backend: what a host restart sees. */
+  async function engineFor(
+    backend: FakeBackend,
+    options: EngineOptions = {},
+  ): Promise<SandboxLifecycle> {
+    return (await engineParts(backend, options)).engine;
   }
 
   beforeEach(async () => {
-    directory = await mkdtemp(join(tmpdir(), "dsh-lifecycle-"));
     store = new SessionStore(join(directory, "sessions.json"));
     backend = new FakeBackend();
     warnings = [];
-    engine = await engineFor(store, backend, (message) =>
-      warnings.push(message),
-    );
-  });
-
-  afterEach(async () => {
-    await rm(directory, { recursive: true, force: true });
+    engine = await engineFor(backend, {
+      warn: (message) => warnings.push(message),
+    });
   });
 
   it("provisions, serves from the cache, then wakes after hibernation", async () => {
@@ -106,17 +167,14 @@ describe("sandbox lifecycle engine", () => {
         wakes.push({ sessionId, keepsFilesystem });
       },
     });
-    const first = await engine.ensureRunning(
-      "session-one",
-      async () => REPOSITORY,
-    );
+    const first = await ensure(engine);
     expect(first).toBe(backend.client);
     expect(restores).toEqual([]);
     expect(wakes).toEqual([]);
     expect(backend.provisions).toBe(1);
     expect(store.get("session-one")?.state).toBe("running");
 
-    await engine.ensureRunning("session-one", async () => REPOSITORY);
+    await ensure(engine);
     expect(backend.provisions).toBe(1);
     expect(backend.client.setups).toBe(1);
 
@@ -126,10 +184,7 @@ describe("sandbox lifecycle engine", () => {
 
     // A wake is not a checkpoint restore: the bundle seam stays quiet while
     // the wake seam names the machine the backend handed back.
-    const woken = await engine.ensureRunning(
-      "session-one",
-      async () => REPOSITORY,
-    );
+    const woken = await ensure(engine);
     expect(woken).toBe(backend.client);
     expect(restores).toEqual([]);
     expect(wakes).toEqual([
@@ -140,77 +195,20 @@ describe("sandbox lifecycle engine", () => {
   });
 
   it("rejects a backend-type edit during delayed expiry cleanup", async () => {
-    class DelayedDestroyBackend extends FakeBackend {
-      private destroyStartedResolve!: () => void;
-      readonly destroyStarted = new Promise<void>((resolve) => {
-        this.destroyStartedResolve = resolve;
-      });
-      private releaseDestroyResolve!: () => void;
-      readonly destroyGate = new Promise<void>((resolve) => {
-        this.releaseDestroyResolve = resolve;
-      });
-      override async destroy() {
-        this.destroyStartedResolve();
-        await this.destroyGate;
-        return super.destroy();
-      }
-      releaseDestroy(): void {
-        this.releaseDestroyResolve();
-      }
-    }
-    const kasProfile: SandboxProfile = {
-      name: "standard",
-      backend: "kas",
-      namespace: "dsh-yawn",
-      warmPool: "dsh-yawn-universal",
-      workspace: "/workspace/repository",
-      readyTimeoutMs: 3000,
-    };
-    let current: SandboxProfile = kasProfile;
+    let current: SandboxProfile = KAS_PROFILE;
     const oldBackend = new DelayedDestroyBackend();
-    const registry = new ProfileRegistry(
-      { standard: kasProfile },
-      { standard: oldBackend },
-      "unused-token",
-    );
-    const broker = new CredentialBroker({
-      path: join(directory, "broker.json"),
-    });
-    await broker.initialize();
-    const attachment = new RunnerAttachment({
-      gateway: gatewayFor(oldBackend),
-      broker,
-      revision: "v1",
-      workspaceFor: (record) => record.workspace ?? "/workspace/repository",
-    });
-    const engine = new SandboxLifecycle({
-      store,
-      registry,
+    const engine = await engineFor(oldBackend, {
+      profile: KAS_PROFILE,
       pendingProfile: () => current,
-      workspaceForProfile: (profile) =>
-        profile.workspace ?? "/workspace/repository",
-      defaultWorkspace: "/workspace/repository",
-      attachment,
-      checkpoints: new CheckpointStore(join(directory, "checkpoints")),
-      expiresAfterMs: 60_000,
-      warn: () => {},
     });
     await engine.initialize();
-    const now = new Date().toISOString();
-    await store.set({
-      sessionId: "session-one",
-      backend: "fake",
-      profile: "standard",
-      workspace: "/workspace/repository",
-      sandboxId: "sandbox-one",
-      reference: { id: "one" },
-      repositoryUrl: REPOSITORY,
-      state: "hibernated",
-      expiresAt: new Date(Date.now() - 1000).toISOString(),
-      createdAt: now,
-      updatedAt: now,
-    });
-    const pending = engine.ensureRunning("session-one", async () => REPOSITORY);
+    await store.set(
+      hibernatedRecord({
+        workspace: "/workspace/repository",
+        expiresAt: new Date(Date.now() - 1000).toISOString(),
+      }),
+    );
+    const pending = ensure(engine);
     await oldBackend.destroyStarted;
     current = {
       name: "standard",
@@ -226,92 +224,22 @@ describe("sandbox lifecycle engine", () => {
   });
 
   it("rejects a backend swap during a lost sandbox's delayed cleanup", async () => {
-    class LostBackend extends FakeBackend {
-      private destroyStartedResolve!: () => void;
-      readonly destroyStarted = new Promise<void>((resolve) => {
-        this.destroyStartedResolve = resolve;
-      });
-      private releaseDestroyResolve!: () => void;
-      readonly destroyGate = new Promise<void>((resolve) => {
-        this.releaseDestroyResolve = resolve;
-      });
-      override async wake(
-        _reference: Parameters<FakeBackend["wake"]>[0],
-      ): Promise<never> {
-        throw new SandboxNotFoundError("sandbox is gone");
-      }
-      override async destroy() {
-        this.destroyStartedResolve();
-        await this.destroyGate;
-        return super.destroy();
-      }
-      releaseDestroy(): void {
-        this.releaseDestroyResolve();
-      }
-    }
-    const lost = new LostBackend();
+    const lost = new DelayedDestroyBackend();
+    lost.wakeFailure = new SandboxNotFoundError("sandbox is gone");
     const replacementBackend = new FakeBackend();
     const replacements: Record<string, FakeBackend> = { standard: lost };
     const profile = { ...PROFILE, workspace: "/tmp/project/repository" };
-    const registry = new ProfileRegistry(
-      { standard: profile },
+    const { engine: configured, registry } = await engineParts(lost, {
+      profile,
       replacements,
-      "unused-token",
-    );
-    const broker = new CredentialBroker({
-      path: join(directory, "broker.json"),
     });
-    await broker.initialize();
-    const attachment = new RunnerAttachment({
-      gateway: gatewayFor(lost),
-      broker,
-      revision: "v1",
-      workspaceFor: (record) => record.workspace ?? "/workspace/repository",
-    });
-    const configured = new SandboxLifecycle({
-      store,
-      registry,
-      pendingProfile: () => profile,
-      workspaceForProfile: (configured) =>
-        configured.workspace ?? "/workspace/repository",
-      defaultWorkspace: "/workspace/repository",
-      attachment,
-      checkpoints: new CheckpointStore(join(directory, "checkpoints")),
-      expiresAfterMs: 60_000,
-      warn: () => {},
-    });
-    const now = new Date().toISOString();
     await store.initialize();
-    await store.set({
-      sessionId: "session-one",
-      backend: "fake",
-      profile: "standard",
-      workspace: "/tmp/project/repository",
-      sandboxId: "sandbox-one",
-      reference: { id: "one" },
-      repositoryUrl: REPOSITORY,
-      state: "hibernated",
-      expiresAt: new Date(Date.now() + 60_000).toISOString(),
-      createdAt: now,
-      updatedAt: now,
-    });
+    await store.set(hibernatedRecord({ workspace: "/tmp/project/repository" }));
     await configured.initialize();
-    const pending = configured.ensureRunning(
-      "session-one",
-      async () => REPOSITORY,
-    );
+    const pending = ensure(configured);
     await lost.destroyStarted;
     replacements.standard = replacementBackend;
-    registry.update({
-      standard: {
-        name: "standard",
-        backend: "kas",
-        namespace: "dsh-yawn",
-        warmPool: "dsh-yawn-universal",
-        workspace: "/workspace/repository",
-        readyTimeoutMs: 3000,
-      },
-    });
+    registry.update({ standard: KAS_PROFILE });
     expect(registry.backendOf("standard")).toBe(replacementBackend);
     lost.releaseDestroy();
     await expect(pending).rejects.toThrow(/changed while replacing/);
@@ -320,57 +248,27 @@ describe("sandbox lifecycle engine", () => {
   });
 
   it("keeps the lost sandbox workspace visible while replacing its record", async () => {
-    class LostBackend extends FakeBackend {
-      override async wake(
-        _reference: Parameters<FakeBackend["wake"]>[0],
-      ): Promise<never> {
-        throw new SandboxNotFoundError("sandbox is gone");
-      }
-    }
-    const lost = new LostBackend();
+    const lost = new FakeBackend();
+    lost.wakeFailure = new SandboxNotFoundError("sandbox is gone");
     const profile = { ...PROFILE, workspace: "/workspace/repository" };
-    const configured = await engineFor(store, lost, () => {}, profile, {
-      standard: lost,
-    });
+    const configured = await engineFor(lost, { profile });
     await configured.initialize();
-    let markReleaseStarted!: () => void;
-    const releaseStarted = new Promise<void>((resolve) => {
-      markReleaseStarted = resolve;
-    });
-    let release!: () => void;
-    const releaseGate = new Promise<void>((resolve) => {
-      release = resolve;
-    });
+    const releaseStarted = deferred();
+    const releaseGate = deferred();
     configured.addHooks({
       afterRelease: async (sessionId) => {
         expect(sessionId).toBe("session-one");
-        markReleaseStarted();
-        await releaseGate;
+        releaseStarted.resolve();
+        await releaseGate.promise;
       },
     });
-    const now = new Date().toISOString();
-    await store.set({
-      sessionId: "session-one",
-      backend: "fake",
-      profile: "standard",
-      workspace: "/tmp/project/repository",
-      sandboxId: "sandbox-one",
-      reference: { id: "one" },
-      repositoryUrl: REPOSITORY,
-      state: "hibernated",
-      expiresAt: new Date(Date.now() + 60_000).toISOString(),
-      createdAt: now,
-      updatedAt: now,
-    });
-    const pending = configured.ensureRunning(
-      "session-one",
-      async () => REPOSITORY,
-    );
-    await releaseStarted;
+    await store.set(hibernatedRecord({ workspace: "/tmp/project/repository" }));
+    const pending = ensure(configured);
+    await releaseStarted.promise;
     expect(configured.pendingProvision("session-one")?.workspace).toBe(
       "/tmp/project/repository",
     );
-    release();
+    releaseGate.resolve();
     await pending;
     expect(lost.client.setupRequests.at(-1)?.workspace).toBe(
       "/tmp/project/repository",
@@ -379,62 +277,23 @@ describe("sandbox lifecycle engine", () => {
   });
 
   it("rejects a profile backend change while repository resolution is pending", async () => {
-    const registry = new ProfileRegistry(
-      { standard: PROFILE },
-      undefined,
-      "unused-token",
-    );
-    const broker = new CredentialBroker({
-      path: join(directory, "broker.json"),
-    });
-    await broker.initialize();
-    const attachment = new RunnerAttachment({
-      gateway: gatewayFor(backend),
-      broker,
-      revision: "v1",
-      workspaceFor: (record) => record.workspace ?? "/workspace/repository",
-    });
-    const engine = new SandboxLifecycle({
-      store,
-      registry,
-      pendingProfile: () => PROFILE,
-      workspaceForProfile: (profile) =>
-        profile.workspace ?? "/workspace/repository",
-      defaultWorkspace: "/workspace/repository",
-      attachment,
-      checkpoints: new CheckpointStore(join(directory, "checkpoints")),
-      expiresAfterMs: 60_000,
-      warn: () => {},
+    const { engine, registry } = await engineParts(backend, {
+      replacements: {},
     });
     await engine.initialize();
-    let markStarted!: () => void;
-    const started = new Promise<void>((resolve) => {
-      markStarted = resolve;
-    });
-    let release!: () => void;
-    const gate = new Promise<void>((resolve) => {
-      release = resolve;
-    });
+    const started = deferred();
+    const gate = deferred();
     const pending = engine.ensureRunning("session-one", async () => {
-      markStarted();
-      await gate;
+      started.resolve();
+      await gate.promise;
       return REPOSITORY;
     });
-    await started;
+    await started.promise;
     expect(engine.pendingProvision("session-one")?.workspace).toBe(
       "/workspace/repository",
     );
-    registry.update({
-      standard: {
-        name: "standard",
-        backend: "kas",
-        namespace: "dsh-yawn",
-        warmPool: "dsh-yawn-universal",
-        workspace: "/workspace/repository",
-        readyTimeoutMs: 3000,
-      },
-    });
-    release();
+    registry.update({ standard: KAS_PROFILE });
+    gate.resolve();
     await expect(pending).rejects.toThrow(/changed while provisioning/);
     expect(engine.pendingProvision("session-one")).toBeUndefined();
     expect(store.get("session-one")).toBeUndefined();
@@ -442,24 +301,12 @@ describe("sandbox lifecycle engine", () => {
 
   it("backfills legacy records from the top-level workspace and keeps them", async () => {
     await store.initialize();
-    const now = new Date().toISOString();
-    await store.set({
-      sessionId: "legacy",
-      backend: "fake",
-      profile: "standard",
-      sandboxId: "sandbox-one",
-      reference: { id: "one" },
-      repositoryUrl: REPOSITORY,
-      state: "hibernated",
-      expiresAt: new Date(Date.now() + 60_000).toISOString(),
-      createdAt: now,
-      updatedAt: now,
-    });
+    await store.set(hibernatedRecord({ sessionId: "legacy" }));
     const profile = { ...PROFILE, workspace: "/tmp/dsh-yawn/repository" };
-    const configured = await engineFor(store, backend, () => {}, profile);
+    const configured = await engineFor(backend, { profile });
     await configured.initialize();
     expect(store.get("legacy")?.workspace).toBe("/workspace/repository");
-    await configured.ensureRunning("legacy", async () => REPOSITORY);
+    await ensure(configured, "legacy");
     expect(backend.client.setupRequests[0]?.workspace).toBe(
       "/workspace/repository",
     );
@@ -474,9 +321,9 @@ describe("sandbox lifecycle engine", () => {
       },
     });
     await engine.initialize();
-    await engine.ensureRunning("session-one", async () => REPOSITORY);
+    await ensure(engine);
     await engine.hibernate("session-one");
-    await engine.ensureRunning("session-one", async () => REPOSITORY);
+    await ensure(engine);
     expect(wakes).toEqual([
       { sessionId: "session-one", keepsFilesystem: false },
     ]);
@@ -491,22 +338,22 @@ describe("sandbox lifecycle engine", () => {
       },
     });
     await engine.initialize();
-    await engine.ensureRunning("session-one", async () => REPOSITORY);
+    await ensure(engine);
     // The record says running and the runner is gone; the backend hands back
     // the same machine, which was never put away.
     backend.running = false;
     backend.client.healthy = false;
-    await engine.ensureRunning("session-one", async () => REPOSITORY);
+    await ensure(engine);
     expect(backend.wakes).toBe(1);
     expect(announced).toEqual([]);
   });
 
   it("recovers a dead runner by waking its sandbox", async () => {
     await engine.initialize();
-    await engine.ensureRunning("session-one", async () => REPOSITORY);
+    await ensure(engine);
     backend.running = false;
     backend.client.healthy = false;
-    await engine.ensureRunning("session-one", async () => REPOSITORY);
+    await ensure(engine);
     expect(backend.wakes).toBe(1);
     expect(backend.provisions).toBe(1);
   });
@@ -519,18 +366,12 @@ describe("sandbox lifecycle engine", () => {
       },
     });
     await store.initialize();
-    await store.set({
-      sessionId: "stale",
-      backend: "fake",
-      profile: "standard",
-      sandboxId: "sandbox-one",
-      reference: { id: "one" },
-      repositoryUrl: REPOSITORY,
-      state: "hibernated",
-      expiresAt: new Date(Date.now() - 1_000).toISOString(),
-      createdAt: new Date().toISOString(),
-      updatedAt: new Date().toISOString(),
-    });
+    await store.set(
+      hibernatedRecord({
+        sessionId: "stale",
+        expiresAt: new Date(Date.now() - 1_000).toISOString(),
+      }),
+    );
 
     await engine.initialize();
     expect(store.get("stale")).toBeUndefined();
@@ -556,7 +397,7 @@ describe("sandbox lifecycle engine", () => {
       },
     });
     await engine.initialize();
-    await engine.ensureRunning("session-one", async () => REPOSITORY);
+    await ensure(engine);
 
     // A hibernating backend fires beforeHibernate only.
     expect(await engine.hibernate("session-one")).toBe(true);
@@ -572,7 +413,7 @@ describe("sandbox lifecycle engine", () => {
 
   it("leaves the session untouched when a guard refuses", async () => {
     await engine.initialize();
-    await engine.ensureRunning("session-one", async () => REPOSITORY);
+    await ensure(engine);
 
     expect(await engine.hibernate("session-one", () => false)).toBe(false);
     expect(store.get("session-one")?.state).toBe("running");
@@ -626,9 +467,9 @@ describe("sandbox lifecycle engine", () => {
         ...PROFILE,
         workspace: "/tmp/dsh-yawn/repository",
       };
-      const configured = await engineFor(store, backend, () => {}, profile);
+      const configured = await engineFor(backend, { profile });
       await configured.initialize();
-      await configured.ensureRunning("session-one", async () => REPOSITORY);
+      await ensure(configured);
       expect(backend.client.setupRequests).toEqual([
         { revision: "v1", workspace: "/tmp/dsh-yawn/repository" },
       ]);
@@ -642,7 +483,7 @@ describe("sandbox lifecycle engine", () => {
       expect(backend.client.execs[1]?.env.DSH_YAWN_ARTIFACTS_DIR).toBe(
         "/tmp/dsh-yawn/artifacts",
       );
-      await configured.ensureRunning("session-one", async () => REPOSITORY);
+      await ensure(configured);
       expect(backend.client.setupRequests[1]).toEqual({
         revision: "v1",
         workspace: "/tmp/dsh-yawn/repository",
@@ -659,7 +500,7 @@ describe("sandbox lifecycle engine", () => {
         },
       });
       await engine.initialize();
-      await engine.ensureRunning("session-one", async () => REPOSITORY);
+      await ensure(engine);
       expect(client.setupRequests).toEqual([
         { revision: "v1", workspace: "/workspace/repository" },
       ]);
@@ -677,10 +518,7 @@ describe("sandbox lifecycle engine", () => {
       expect(backend.hibernations).toBe(0);
       expect(backend.destroys).toBe(1);
       expect(backend.expiries).toBe(0);
-      const saved = store.get("session-one");
-      if (saved?.state !== "checkpointed") {
-        throw new Error("expected a checkpointed record");
-      }
+      const saved = expectCheckpointed(store.get("session-one"));
       expect(saved.checkpoint).toEqual(checkpoint);
       expect(saved.expiresAt).toBeDefined();
       expect(saved).not.toHaveProperty("sandboxId");
@@ -688,10 +526,7 @@ describe("sandbox lifecycle engine", () => {
       expect(existsSync(artifactsPath())).toBe(false);
 
       // The restore turn is the one that fires the seam, once.
-      const restored = await engine.ensureRunning(
-        "session-one",
-        async () => REPOSITORY,
-      );
+      const restored = await ensure(engine);
       expect(restored).toBe(backend.client);
       expect(restores).toEqual(["session-one"]);
       expect(backend.wakes).toBe(0);
@@ -713,10 +548,7 @@ describe("sandbox lifecycle engine", () => {
       expect(existsSync(bundlePath())).toBe(false);
 
       // The next turn serves the restored sandbox and fires nothing.
-      const again = await engine.ensureRunning(
-        "session-one",
-        async () => REPOSITORY,
-      );
+      const again = await ensure(engine);
       expect(again).toBe(backend.client);
       expect(restores).toEqual(["session-one"]);
       expect(backend.provisions).toBe(2);
@@ -725,7 +557,7 @@ describe("sandbox lifecycle engine", () => {
     it("leaves the artifacts folder behind without failing the checkpoint", async () => {
       const client = backend.client;
       await engine.initialize();
-      await engine.ensureRunning("session-one", async () => REPOSITORY);
+      await ensure(engine);
       // The artifacts script fails after the Git bundle is already out; the
       // Git work must still checkpoint.
       client.execReplies.push({ stdout: SAVE_OUTPUT });
@@ -735,10 +567,7 @@ describe("sandbox lifecycle engine", () => {
       expect(backend.destroys).toBe(1);
       expect(existsSync(bundlePath())).toBe(true);
       expect(existsSync(artifactsPath())).toBe(false);
-      const saved = store.get("session-one");
-      if (saved?.state !== "checkpointed") {
-        throw new Error("expected a checkpointed record");
-      }
+      const saved = expectCheckpointed(store.get("session-one"));
       expect(saved.checkpoint.artifactsDropped).toBe(true);
       // The warning names the failure, so a save that broke can be told from
       // a folder that was simply over the cap.
@@ -750,7 +579,7 @@ describe("sandbox lifecycle engine", () => {
       expect(warnings[0]).toContain("failed with exit code 1");
 
       // The replacement still gets the Git work.
-      await engine.ensureRunning("session-one", async () => REPOSITORY);
+      await ensure(engine);
       expect(client.execs).toHaveLength(3);
       expect(new Uint8Array(client.execs[2]?.stdin ?? [])).toEqual(BUNDLE);
       expect(store.get("session-one")?.state).toBe("running");
@@ -759,18 +588,15 @@ describe("sandbox lifecycle engine", () => {
     it("carries the artifacts folder into the replacement sandbox", async () => {
       const client = backend.client;
       await engine.initialize();
-      await engine.ensureRunning("session-one", async () => REPOSITORY);
+      await ensure(engine);
       queueSave(client, SAVE_OUTPUT, ARTIFACTS_OUTPUT);
       await engine.hibernate("session-one");
 
-      const saved = store.get("session-one");
-      if (saved?.state !== "checkpointed") {
-        throw new Error("expected a checkpointed record");
-      }
+      const saved = expectCheckpointed(store.get("session-one"));
       expect(saved.checkpoint.artifactsDropped).toBeUndefined();
       expect(new Uint8Array(await readFile(artifactsPath()))).toEqual(TAR);
 
-      await engine.ensureRunning("session-one", async () => REPOSITORY);
+      await ensure(engine);
       expect(client.execs).toHaveLength(4);
       expect(client.execs[3]?.env.DSH_YAWN_ARTIFACTS_DIR).toBe(
         "/workspace/artifacts",
@@ -781,7 +607,7 @@ describe("sandbox lifecycle engine", () => {
 
     it("keeps the sandbox when the save fails", async () => {
       await engine.initialize();
-      await engine.ensureRunning("session-one", async () => REPOSITORY);
+      await ensure(engine);
       backend.client.execReplies.push({ exitCode: 1 });
       await expect(engine.hibernate("session-one")).rejects.toThrow(
         /checkpoint script failed with exit code 1/,
@@ -795,7 +621,7 @@ describe("sandbox lifecycle engine", () => {
     it("records the checkpoint before the destroy, so a lost destroy cannot lose the work", async () => {
       const client = backend.client;
       await engine.initialize();
-      await engine.ensureRunning("session-one", async () => REPOSITORY);
+      await ensure(engine);
       queueSave(client);
       // The same durable state a host crash between the two steps leaves.
       backend.destroyFailure = new Error("backend unreachable");
@@ -807,7 +633,7 @@ describe("sandbox lifecycle engine", () => {
       expect(existsSync(bundlePath())).toBe(true);
 
       // The next turn restores from the bundle instead of cloning fresh.
-      await engine.ensureRunning("session-one", async () => REPOSITORY);
+      await ensure(engine);
       expect(backend.provisions).toBe(2);
       expect(client.execs).toHaveLength(3);
       expect(client.execs[2]?.env.DSH_YAWN_CHECKPOINT_COMMIT).toBe(COMMIT);
@@ -817,19 +643,14 @@ describe("sandbox lifecycle engine", () => {
     it("pins the saved workspace while a restore crosses expiry", async () => {
       class DelayedProvisionBackend extends FakeBackend {
         gate: Promise<void> | undefined;
-        private startedResolve!: () => void;
-        provisionStarted = new Promise<void>((resolve) => {
-          this.startedResolve = resolve;
-        });
+        provisionStarted = deferred();
         resetStarted(): void {
-          this.provisionStarted = new Promise<void>((resolve) => {
-            this.startedResolve = resolve;
-          });
+          this.provisionStarted = deferred();
         }
         override async provision(
           spec: Parameters<FakeBackend["provision"]>[0],
         ) {
-          this.startedResolve();
+          this.provisionStarted.resolve();
           if (this.gate !== undefined) {
             await this.gate;
           }
@@ -842,35 +663,29 @@ describe("sandbox lifecycle engine", () => {
         ...PROFILE,
         workspace: "/tmp/dsh-yawn/old/repository",
       };
-      const configured = await engineFor(store, delayed, () => {}, oldProfile);
+      const configured = await engineFor(delayed, { profile: oldProfile });
       await configured.initialize();
-      await configured.ensureRunning("session-one", async () => REPOSITORY);
+      await ensure(configured);
       delayed.client.execReplies.push({ stdout: SAVE_OUTPUT });
       delayed.client.execReplies.push({ stdout: NO_ARTIFACTS_OUTPUT });
       await configured.hibernate("session-one");
-      const saved = store.get("session-one");
-      if (saved?.state !== "checkpointed") {
-        throw new Error("expected a checkpointed record");
-      }
+      const saved = expectCheckpointed(store.get("session-one"));
       await store.set({
         ...saved,
         expiresAt: new Date(Date.now() + 60_000).toISOString(),
       });
-      let release!: () => void;
-      delayed.gate = new Promise<void>((resolve) => {
-        release = resolve;
-      });
+      const gate = deferred();
+      delayed.gate = gate.promise;
       delayed.resetStarted();
-      const restarted = await engineFor(store, delayed, () => {}, {
-        ...PROFILE,
-        workspace: "/tmp/dsh-yawn/new/repository",
+      const restarted = await engineFor(delayed, {
+        profile: {
+          ...PROFILE,
+          workspace: "/tmp/dsh-yawn/new/repository",
+        },
       });
       await restarted.initialize();
-      const pending = restarted.ensureRunning(
-        "session-one",
-        async () => REPOSITORY,
-      );
-      await delayed.provisionStarted;
+      const pending = ensure(restarted);
+      await delayed.provisionStarted.promise;
       await store.set({
         ...saved,
         expiresAt: new Date(Date.now() - 1000).toISOString(),
@@ -878,7 +693,7 @@ describe("sandbox lifecycle engine", () => {
       expect(restarted.pendingProvision("session-one")?.workspace).toBe(
         "/tmp/dsh-yawn/old/repository",
       );
-      release();
+      gate.resolve();
       await pending;
       expect(delayed.client.setupRequests[1]?.workspace).toBe(
         "/tmp/dsh-yawn/old/repository",
@@ -890,48 +705,27 @@ describe("sandbox lifecycle engine", () => {
 
     it("pins the saved workspace while a wake crosses expiry", async () => {
       class DelayedWakeBackend extends FakeBackend {
-        private startedResolve!: () => void;
-        readonly wakeStarted = new Promise<void>((resolve) => {
-          this.startedResolve = resolve;
-        });
-        private releaseWakeResolve!: () => void;
-        readonly wakeGate = new Promise<void>((resolve) => {
-          this.releaseWakeResolve = resolve;
-        });
-        releaseWake(): void {
-          this.releaseWakeResolve();
-        }
+        readonly wakeStarted = deferred();
+        readonly wakeGate = deferred();
         override async wake(reference: Parameters<FakeBackend["wake"]>[0]) {
-          this.startedResolve();
-          await this.wakeGate;
+          this.wakeStarted.resolve();
+          await this.wakeGate.promise;
           return super.wake(reference);
         }
       }
       const delayed = new DelayedWakeBackend();
-      const configured = await engineFor(store, delayed, () => {}, {
-        ...PROFILE,
-        workspace: "/tmp/dsh-yawn/new/repository",
+      const configured = await engineFor(delayed, {
+        profile: {
+          ...PROFILE,
+          workspace: "/tmp/dsh-yawn/new/repository",
+        },
       });
       await configured.initialize();
-      const now = new Date().toISOString();
-      await store.set({
-        sessionId: "session-one",
-        backend: "fake",
-        profile: "standard",
-        workspace: "/tmp/dsh-yawn/old/repository",
-        sandboxId: "sandbox-one",
-        reference: { id: "one" },
-        repositoryUrl: REPOSITORY,
-        state: "hibernated",
-        expiresAt: new Date(Date.now() + 60_000).toISOString(),
-        createdAt: now,
-        updatedAt: now,
-      });
-      const pending = configured.ensureRunning(
-        "session-one",
-        async () => REPOSITORY,
+      await store.set(
+        hibernatedRecord({ workspace: "/tmp/dsh-yawn/old/repository" }),
       );
-      await delayed.wakeStarted;
+      const pending = ensure(configured);
+      await delayed.wakeStarted.promise;
       const record = store.get("session-one");
       if (record?.state !== "hibernated") {
         throw new Error("expected a hibernated record");
@@ -943,7 +737,7 @@ describe("sandbox lifecycle engine", () => {
       expect(configured.pendingProvision("session-one")?.workspace).toBe(
         "/tmp/dsh-yawn/old/repository",
       );
-      delayed.releaseWake();
+      delayed.wakeGate.resolve();
       await pending;
       expect(delayed.client.setupRequests[0]?.workspace).toBe(
         "/tmp/dsh-yawn/old/repository",
@@ -958,9 +752,9 @@ describe("sandbox lifecycle engine", () => {
         ...PROFILE,
         workspace: "/tmp/dsh-yawn/old/repository",
       };
-      const configured = await engineFor(store, backend, () => {}, oldProfile);
+      const configured = await engineFor(backend, { profile: oldProfile });
       await configured.initialize();
-      await configured.ensureRunning("session-one", async () => REPOSITORY);
+      await ensure(configured);
       queueSave(backend.client);
       await configured.hibernate("session-one");
       const saved = store.get("session-one");
@@ -970,9 +764,9 @@ describe("sandbox lifecycle engine", () => {
         ...PROFILE,
         workspace: "/tmp/dsh-yawn/new/repository",
       };
-      const restarted = await engineFor(store, backend, () => {}, newProfile);
+      const restarted = await engineFor(backend, { profile: newProfile });
       await restarted.initialize();
-      await restarted.ensureRunning("session-one", async () => REPOSITORY);
+      await ensure(restarted);
       expect(backend.client.setupRequests[1]?.workspace).toBe(
         "/tmp/dsh-yawn/old/repository",
       );
@@ -983,29 +777,22 @@ describe("sandbox lifecycle engine", () => {
     });
 
     it("keeps the checkpoint intact when the profile changed backend", async () => {
-      const configured = await engineFor(store, backend, () => {}, {
-        ...PROFILE,
-        workspace: "/tmp/dsh-yawn/repository",
+      const configured = await engineFor(backend, {
+        profile: {
+          ...PROFILE,
+          workspace: "/tmp/dsh-yawn/repository",
+        },
       });
       await configured.initialize();
-      await configured.ensureRunning("session-one", async () => REPOSITORY);
+      await ensure(configured);
       queueSave(backend.client);
       await configured.hibernate("session-one");
       expect(store.get("session-one")?.state).toBe("checkpointed");
 
       const kas = Object.assign(new FakeBackend(), { name: "kas" });
-      const restarted = await engineFor(store, kas, () => {}, {
-        name: "standard",
-        backend: "kas",
-        namespace: "dsh-yawn",
-        warmPool: "dsh-yawn-universal",
-        workspace: "/workspace/repository",
-        readyTimeoutMs: 3000,
-      });
+      const restarted = await engineFor(kas, { profile: KAS_PROFILE });
       await restarted.initialize();
-      await expect(
-        restarted.ensureRunning("session-one", async () => REPOSITORY),
-      ).rejects.toThrow(/no longer configured/);
+      await expect(ensure(restarted)).rejects.toThrow(/no longer configured/);
       expect(store.get("session-one")?.state).toBe("checkpointed");
       expect(existsSync(bundlePath())).toBe(true);
       expect(kas.provisions).toBe(0);
@@ -1016,77 +803,36 @@ describe("sandbox lifecycle engine", () => {
         ...PROFILE,
         workspace: "/tmp/project/repository",
       };
-      backend.capabilities.supportsHibernate = false;
       const replacements: Record<string, FakeBackend> = {
         standard: backend,
       };
-      const registry = new ProfileRegistry(
-        { standard: oldProfile },
-        replacements,
-        "unused-token",
-      );
-      const broker = new CredentialBroker({
-        path: join(directory, "broker.json"),
-      });
-      await broker.initialize();
-      const attachment = new RunnerAttachment({
-        gateway: gatewayFor(backend),
-        broker,
-        revision: "v1",
-        workspaceFor: (record) => record.workspace ?? "/workspace/repository",
-      });
       const checkpoints = new CheckpointStore(join(directory, "checkpoints"));
       const load = checkpoints.load.bind(checkpoints);
-      let markLoadStarted!: () => void;
-      const loadStarted = new Promise<void>((resolve) => {
-        markLoadStarted = resolve;
-      });
-      let releaseLoad!: () => void;
-      const loadGate = new Promise<void>((resolve) => {
-        releaseLoad = resolve;
-      });
+      const loadStarted = deferred();
+      const loadGate = deferred();
       checkpoints.load = async (sessionId) => {
-        markLoadStarted();
-        await loadGate;
+        loadStarted.resolve();
+        await loadGate.promise;
         return load(sessionId);
       };
-      const configured = new SandboxLifecycle({
-        store,
-        registry,
-        pendingProfile: () => oldProfile,
-        workspaceForProfile: (profile) =>
-          profile.workspace ?? "/workspace/repository",
-        defaultWorkspace: "/workspace/repository",
-        attachment,
+      const { engine: configured, registry } = await engineParts(backend, {
+        profile: oldProfile,
+        replacements,
         checkpoints,
-        expiresAfterMs: 60_000,
-        warn: () => {},
       });
       await configured.initialize();
-      await configured.ensureRunning("session-one", async () => REPOSITORY);
+      await ensure(configured);
       backend.client.execReplies.push({ stdout: SAVE_OUTPUT });
       backend.client.execReplies.push({ stdout: NO_ARTIFACTS_OUTPUT });
       await configured.hibernate("session-one");
       expect(store.get("session-one")?.state).toBe("checkpointed");
 
-      const pending = configured.ensureRunning(
-        "session-one",
-        async () => REPOSITORY,
-      );
-      await loadStarted;
+      const pending = ensure(configured);
+      await loadStarted.promise;
       const kasBackend = Object.assign(new FakeBackend(), { name: "kas" });
       replacements.standard = kasBackend;
-      registry.update({
-        standard: {
-          name: "standard",
-          backend: "kas",
-          namespace: "dsh-yawn",
-          warmPool: "dsh-yawn-universal",
-          workspace: "/workspace/repository",
-          readyTimeoutMs: 3000,
-        },
-      });
-      releaseLoad();
+      registry.update({ standard: KAS_PROFILE });
+      loadGate.resolve();
       await expect(pending).rejects.toThrow(/changed while provisioning/);
       expect(kasBackend.provisions).toBe(0);
       expect(store.get("session-one")?.state).toBe("checkpointed");
@@ -1096,7 +842,7 @@ describe("sandbox lifecycle engine", () => {
     it("writes the running record only once the restore has succeeded", async () => {
       const client = backend.client;
       await engine.initialize();
-      await engine.ensureRunning("session-one", async () => REPOSITORY);
+      await ensure(engine);
       queueSave(client);
       await engine.hibernate("session-one");
 
@@ -1109,7 +855,7 @@ describe("sandbox lifecycle engine", () => {
         writes.push({ state: record.state, execs: client.execs.length });
         await set(record);
       };
-      await engine.ensureRunning("session-one", async () => REPOSITORY);
+      await ensure(engine);
       expect(writes).toEqual([{ state: "running", execs: 3 }]);
       expect(existsSync(bundlePath())).toBe(false);
     });
@@ -1123,20 +869,15 @@ describe("sandbox lifecycle engine", () => {
         },
       });
       await engine.initialize();
-      await engine.ensureRunning("session-one", async () => REPOSITORY);
+      await ensure(engine);
       queueSave(client);
       await engine.hibernate("session-one");
-      const saved = store.get("session-one");
-      if (saved?.state !== "checkpointed") {
-        throw new Error("expected a checkpointed record");
-      }
+      const saved = expectCheckpointed(store.get("session-one"));
 
       // The restore script fails in the replacement sandbox; nothing is
       // announced, because there is nothing to tell the model yet.
       client.execReplies.push({ exitCode: 1 });
-      await expect(
-        engine.ensureRunning("session-one", async () => REPOSITORY),
-      ).rejects.toThrow(/checkpoint script failed/);
+      await expect(ensure(engine)).rejects.toThrow(/checkpoint script failed/);
       expect(restores).toEqual([]);
       expect(backend.provisions).toBe(2);
       expect(backend.destroys).toBe(2);
@@ -1147,7 +888,7 @@ describe("sandbox lifecycle engine", () => {
       expect(existsSync(bundlePath())).toBe(true);
 
       // The next turn provisions again and restores from the same bundle.
-      await engine.ensureRunning("session-one", async () => REPOSITORY);
+      await ensure(engine);
       expect(restores).toEqual(["session-one"]);
       expect(backend.provisions).toBe(3);
       expect(client.execs).toHaveLength(4);
@@ -1158,14 +899,14 @@ describe("sandbox lifecycle engine", () => {
 
     it("fails the turn without provisioning when the bundle is gone", async () => {
       await engine.initialize();
-      await engine.ensureRunning("session-one", async () => REPOSITORY);
+      await ensure(engine);
       queueSave(backend.client);
       await engine.hibernate("session-one");
       await rm(bundlePath());
 
-      await expect(
-        engine.ensureRunning("session-one", async () => REPOSITORY),
-      ).rejects.toThrow(/checkpoint of session session-one is missing/);
+      await expect(ensure(engine)).rejects.toThrow(
+        /checkpoint of session session-one is missing/,
+      );
       expect(backend.provisions).toBe(1);
       expect(store.get("session-one")?.state).toBe("checkpointed");
     });
@@ -1173,9 +914,9 @@ describe("sandbox lifecycle engine", () => {
     it("reconnects to the runner after a host restart so hooks and the save both see it", async () => {
       const seen: string[] = [];
       await engine.initialize();
-      await engine.ensureRunning("session-one", async () => REPOSITORY);
+      await ensure(engine);
 
-      const restarted = await engineFor(store, backend);
+      const restarted = await engineFor(backend);
       restarted.addHooks({
         beforeHibernate: async () => {
           seen.push("hibernate");
@@ -1202,10 +943,10 @@ describe("sandbox lifecycle engine", () => {
 
     it("drops the record when the sandbox vanished before the save", async () => {
       await engine.initialize();
-      await engine.ensureRunning("session-one", async () => REPOSITORY);
+      await ensure(engine);
       // A host restart forgets the runner client; the build has since ended.
       backend.running = false;
-      const restarted = await engineFor(store, backend);
+      const restarted = await engineFor(backend);
       await restarted.hibernate("session-one");
       expect(backend.client.execs).toHaveLength(0);
       expect(store.get("session-one")).toBeUndefined();
@@ -1213,24 +954,21 @@ describe("sandbox lifecycle engine", () => {
 
     it("never touches the backend again for a checkpointed record", async () => {
       await engine.initialize();
-      await engine.ensureRunning("session-one", async () => REPOSITORY);
+      await ensure(engine);
       queueSave(backend.client, `\n${COMMIT}\n`);
       await engine.hibernate("session-one");
       expect(backend.destroys).toBe(1);
 
       // Boot: no deadline to set on a sandbox that no longer exists.
-      const restarted = await engineFor(store, backend);
+      const restarted = await engineFor(backend);
       await restarted.initialize();
       expect(backend.expiries).toBe(0);
       expect(store.get("session-one")?.state).toBe("checkpointed");
 
       // Expiry: the record and its bundle go, without a second destroy.
-      const record = store.get("session-one");
-      if (record?.state !== "checkpointed") {
-        throw new Error("expected a checkpointed record");
-      }
+      const record = expectCheckpointed(store.get("session-one"));
       await store.set({ ...record, expiresAt: new Date(0).toISOString() });
-      const expired = await engineFor(store, backend);
+      const expired = await engineFor(backend);
       await expired.initialize();
       expect(store.get("session-one")).toBeUndefined();
       expect(backend.destroys).toBe(1);

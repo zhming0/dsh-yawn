@@ -22,6 +22,7 @@ import { posix } from "node:path";
 import { Code, ConnectError } from "@connectrpc/connect";
 import type { ContentBlock } from "@deepseek-ai/dsh-llm";
 
+import { errorMessage } from "../core/errors.js";
 import type { RunnerClient } from "../core/runner-client.js";
 import { isInsideSandboxWorkspace } from "./sandbox-path.js";
 
@@ -61,20 +62,13 @@ export function collectFileAttachments(
 ): FileAttachmentRef[] {
   const refs: FileAttachmentRef[] = [];
   for (const message of messages) {
-    collectBlocks(message.content, refs);
-  }
-  return refs;
-}
-
-function collectBlocks(
-  blocks: readonly ContentBlock[],
-  refs: FileAttachmentRef[],
-): void {
-  for (const block of blocks) {
-    if (block.type === "file") {
-      refs.push(block.attachment);
+    for (const block of message.content) {
+      if (block.type === "file") {
+        refs.push(block.attachment);
+      }
     }
   }
+  return refs;
 }
 
 /**
@@ -184,7 +178,7 @@ export class AttachmentCopies {
     } catch (error) {
       this.warnOnce(
         warningKey,
-        `cannot locate attachment "${ref.name}": ${describe(error)}`,
+        `cannot locate attachment "${ref.name}": ${errorMessage(error)}`,
       );
       return;
     }
@@ -215,7 +209,7 @@ export class AttachmentCopies {
       }
       this.warnOnce(
         warningKey,
-        `cannot copy attachment "${ref.name}" into the sandbox: ${describe(error)}`,
+        `cannot copy attachment "${ref.name}" into the sandbox: ${errorMessage(error)}`,
       );
     }
   }
@@ -264,8 +258,4 @@ export class AttachmentCopies {
     this.warned.add(key);
     this.deps.warn(message);
   }
-}
-
-function describe(error: unknown): string {
-  return error instanceof Error ? error.message : String(error);
 }

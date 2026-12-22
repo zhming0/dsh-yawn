@@ -85,6 +85,14 @@ func (c *terminalTestClient) input(data string) {
 	c.send(&v1.TerminalRequest{Control: &v1.TerminalRequest_Input{Input: []byte(data)}})
 }
 
+func (c *terminalTestClient) queryForeground() *v1.TerminalForeground {
+	c.t.Helper()
+	c.send(&v1.TerminalRequest{Control: &v1.TerminalRequest_Query{Query: &v1.TerminalQuery{Kind: v1.TerminalQueryKind_TERMINAL_QUERY_KIND_FOREGROUND}}})
+	return c.await(func(response *v1.TerminalResponse) bool {
+		return response.GetForeground() != nil
+	}).GetForeground()
+}
+
 // receive reads one response, accumulating output and the exit status.
 func (c *terminalTestClient) receive() *v1.TerminalResponse {
 	c.t.Helper()
@@ -216,10 +224,7 @@ func TestTerminalForegroundQueryAndSignal(t *testing.T) {
 	shellPgid := client.pid
 
 	// At the prompt the foreground group is the shell itself.
-	client.send(&v1.TerminalRequest{Control: &v1.TerminalRequest_Query{Query: &v1.TerminalQuery{Kind: v1.TerminalQueryKind_TERMINAL_QUERY_KIND_FOREGROUND}}})
-	foreground := client.await(func(response *v1.TerminalResponse) bool {
-		return response.GetForeground() != nil
-	}).GetForeground()
+	foreground := client.queryForeground()
 	if !foreground.GetPresent() || int(foreground.GetProcessGroupId()) != shellPgid {
 		t.Fatalf("prompt foreground = %+v, want the shell group %d", foreground, shellPgid)
 	}
@@ -233,10 +238,7 @@ func TestTerminalForegroundQueryAndSignal(t *testing.T) {
 	client.awaitOutput("job-ready-7")
 	jobPgid := 0
 	for deadline := time.Now().Add(5 * time.Second); time.Now().Before(deadline); {
-		client.send(&v1.TerminalRequest{Control: &v1.TerminalRequest_Query{Query: &v1.TerminalQuery{Kind: v1.TerminalQueryKind_TERMINAL_QUERY_KIND_FOREGROUND}}})
-		candidate := int(client.await(func(response *v1.TerminalResponse) bool {
-			return response.GetForeground() != nil
-		}).GetForeground().GetProcessGroupId())
+		candidate := int(client.queryForeground().GetProcessGroupId())
 		if candidate != shellPgid {
 			jobPgid = candidate
 			break
@@ -256,10 +258,7 @@ func TestTerminalForegroundQueryAndSignal(t *testing.T) {
 	// The signal reply only reports delivery. Wait for bash to reap the job and
 	// take the terminal back before typing the next command.
 	for deadline := time.Now().Add(5 * time.Second); ; {
-		client.send(&v1.TerminalRequest{Control: &v1.TerminalRequest_Query{Query: &v1.TerminalQuery{Kind: v1.TerminalQueryKind_TERMINAL_QUERY_KIND_FOREGROUND}}})
-		foreground := client.await(func(response *v1.TerminalResponse) bool {
-			return response.GetForeground() != nil
-		}).GetForeground()
+		foreground := client.queryForeground()
 		if foreground.GetPresent() && int(foreground.GetProcessGroupId()) == shellPgid {
 			break
 		}

@@ -15,20 +15,15 @@ import (
 
 	"github.com/zhming0/dsh-yawn/runner/credentials"
 	"github.com/zhming0/dsh-yawn/runner/gen/dsh/yawn/v1/yawnv1connect"
+	"github.com/zhming0/dsh-yawn/runner/internal/env"
 	"github.com/zhming0/dsh-yawn/runner/service"
 	"github.com/zhming0/dsh-yawn/runner/telemetry"
 	"github.com/zhming0/dsh-yawn/runner/tunnel"
 	"go.opentelemetry.io/contrib/instrumentation/net/http/otelhttp"
 )
 
-func getenv(key, fallback string) string {
-	if value := os.Getenv(key); value != "" {
-		return value
-	}
-	return fallback
-}
 func credentialSocket() (string, error) {
-	socket := getenv("CREDENTIAL_SOCKET", credentials.DefaultSocket())
+	socket := env.Or("CREDENTIAL_SOCKET", credentials.DefaultSocket())
 	absolute, err := filepath.Abs(socket)
 	if err != nil {
 		return "", err
@@ -138,7 +133,7 @@ func serve(socket string) error {
 		response.Header().Set("content-type", "text/plain; charset=utf-8")
 		_, _ = response.Write([]byte("ok\n"))
 	})
-	healthServer := &http.Server{Addr: getenv("ADDR", service.DefaultHealthAddress), Handler: health, ReadHeaderTimeout: 10 * time.Second}
+	healthServer := &http.Server{Addr: env.Or("ADDR", service.DefaultHealthAddress), Handler: health, ReadHeaderTimeout: 10 * time.Second}
 	go func() {
 		<-ctx.Done()
 		shutdown, cancel := context.WithTimeout(context.Background(), 10*time.Second)

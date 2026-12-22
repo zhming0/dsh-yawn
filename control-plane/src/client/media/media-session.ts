@@ -41,6 +41,23 @@ const SESSION_ATTRIBUTES = [
 ];
 const SESSION_SELECTOR = SESSION_ATTRIBUTES.map((a) => `[${a}]`).join(", ");
 
+/** The source parsed as a same-origin `/api/file` URL, if it is one. */
+function mediaUrl(src: string, documentUrl: string): URL | undefined {
+  let url: URL;
+  try {
+    url = new URL(src, documentUrl);
+  } catch {
+    return undefined;
+  }
+  if (
+    url.origin !== new URL(documentUrl).origin ||
+    !url.pathname.endsWith(MEDIA_ROUTE)
+  ) {
+    return undefined;
+  }
+  return url;
+}
+
 /**
  * The image source with its session added, or undefined when the source is
  * not a same-origin `/api/file` URL or already names a session.
@@ -50,17 +67,8 @@ export function mediaSrcWithSession(
   documentUrl: string,
   sessionId: string,
 ): string | undefined {
-  let url: URL;
-  try {
-    url = new URL(src, documentUrl);
-  } catch {
-    return undefined;
-  }
-  if (
-    url.origin !== new URL(documentUrl).origin ||
-    !url.pathname.endsWith(MEDIA_ROUTE) ||
-    url.searchParams.has(MEDIA_SESSION_PARAM)
-  ) {
+  const url = mediaUrl(src, documentUrl);
+  if (url === undefined || url.searchParams.has(MEDIA_SESSION_PARAM)) {
     return undefined;
   }
   url.searchParams.set(MEDIA_SESSION_PARAM, sessionId);
@@ -75,16 +83,8 @@ export function stockMediaSrc(
   src: string,
   documentUrl: string,
 ): string | undefined {
-  let url: URL;
-  try {
-    url = new URL(src, documentUrl);
-  } catch {
-    return undefined;
-  }
-  if (
-    url.origin !== new URL(documentUrl).origin ||
-    !url.pathname.endsWith(MEDIA_ROUTE)
-  ) {
+  const url = mediaUrl(src, documentUrl);
+  if (url === undefined) {
     return undefined;
   }
   url.searchParams.delete(MEDIA_SESSION_PARAM);

@@ -1,4 +1,4 @@
-import { createHash, randomUUID } from "node:crypto";
+import { randomUUID } from "node:crypto";
 import {
   chmod,
   mkdir,
@@ -9,6 +9,10 @@ import {
   writeFile,
 } from "node:fs/promises";
 import { isAbsolute, join, relative, resolve } from "node:path";
+import { isNotFound } from "../core/errors.js";
+import { readIfExists } from "../core/fs.js";
+import { shortHash } from "../core/text.js";
+import { isRecord } from "../core/validation.js";
 
 import { normalizeRepositoryUrl } from "../credentials/broker.js";
 
@@ -45,13 +49,8 @@ export async function createRepositoryAnchor(
 
   const metadata: AnchorMetadata = { version: 1, repositoryUrl };
   const metadataPath = join(path, METADATA_FILE);
-  let existing: AnchorMetadata;
-  try {
-    existing = await readAnchorMetadata(metadataPath);
-  } catch (error) {
-    if (!isNotFound(error)) {
-      throw error;
-    }
+  let existing = await readAnchorMetadataIfExists(metadataPath);
+  if (existing === undefined) {
     const temporary = `${metadataPath}.${process.pid}.${randomUUID()}.tmp`;
     try {
       await writeFile(temporary, `${JSON.stringify(metadata, null, 2)}\n`, {
@@ -98,14 +97,9 @@ export async function repositoryForAnchor(
     return undefined;
   }
 
-  let metadata: AnchorMetadata;
-  try {
-    metadata = await readAnchorMetadata(join(path, METADATA_FILE));
-  } catch (error) {
-    if (isNotFound(error)) {
-      return undefined;
-    }
-    throw error;
+  const metadata = await readAnchorMetadataIfExists(join(path, METADATA_FILE));
+  if (metadata === undefined) {
+    return undefined;
   }
 
   const expected = await realpath(
@@ -176,10 +170,7 @@ export function normalizeWorkspaceRepositoryUrl(input: string): string {
     if (scp.path.includes("?") || scp.path.includes("#")) {
       throw new Error("Repository URL must not contain a query or fragment");
     }
-    const path = normalizeRepositoryPath(scp.path);
-    if (path.length === 0) {
-      throw new Error("Repository URL has no path");
-    }
+    const path = checkedRepositoryPath(scp.path);
     return `${scp.user}@${scp.host.toLowerCase()}:${path}`;
   }
 
@@ -206,10 +197,7 @@ export function normalizeWorkspaceRepositoryUrl(input: string): string {
   if (parsed.search.length > 0 || parsed.hash.length > 0) {
     throw new Error("Repository URL must not contain a query or fragment");
   }
-  const path = normalizeRepositoryPath(parsed.pathname);
-  if (path.length === 0) {
-    throw new Error("Repository URL has no path");
-  }
+  const path = checkedRepositoryPath(parsed.pathname);
   parsed.pathname = `/${path}`;
   repositoryUrl = parsed.toString();
   return repositoryUrl.endsWith("/")
@@ -288,10 +276,7 @@ function anchorPath(
     .replace(/[^a-z0-9]+/g, "-")
     .replace(/^-|-$/g, "")
     .slice(0, 64);
-  const hash = createHash("sha256")
-    .update(repositoryUrl)
-    .digest("hex")
-    .slice(0, 32);
+  const hash = shortHash(repositoryUrl, 32);
   return join(anchorRoot(stateDir), `${slug || "repository"}-${hash}`);
 }
 
@@ -299,22 +284,33 @@ function normalizeRepositoryPath(path: string): string {
   return path.replace(/^\/+|\/+$/g, "").replace(/\.git$/i, "");
 }
 
+function checkedRepositoryPath(path: string): string {
+  const normalized = normalizeRepositoryPath(path);
+  if (normalized.length === 0) {
+    throw new Error("Repository URL has no path");
+  }
+  return normalized;
+}
+
 async function readAnchorMetadata(path: string): Promise<AnchorMetadata> {
-  const value = JSON.parse(await readFile(path, "utf8")) as unknown;
+  return parseAnchorMetadata(JSON.parse(await readFile(path, "utf8")));
+}
+
+async function readAnchorMetadataIfExists(
+  path: string,
+): Promise<AnchorMetadata | undefined> {
+  const text = await readIfExists(path, "utf8");
+  return text === undefined ? undefined : parseAnchorMetadata(JSON.parse(text));
+}
+
+function parseAnchorMetadata(value: unknown): AnchorMetadata {
   if (
-    typeof value !== "object" ||
-    value === null ||
-    !("version" in value) ||
+    !isRecord(value) ||
     value.version !== 1 ||
-    !("repositoryUrl" in value) ||
     typeof value.repositoryUrl !== "string" ||
     normalizeWorkspaceRepositoryUrl(value.repositoryUrl) !== value.repositoryUrl
   ) {
     throw new Error("repository anchor metadata has an unsupported format");
   }
-  return value as AnchorMetadata;
-}
-
-function isNotFound(error: unknown): error is NodeJS.ErrnoException {
-  return error instanceof Error && "code" in error && error.code === "ENOENT";
+  return value as unknown as AnchorMetadata;
 }

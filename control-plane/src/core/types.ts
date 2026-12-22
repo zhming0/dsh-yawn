@@ -1,7 +1,26 @@
+import type { Context } from "@deepseek-ai/cordis";
+
 import type { Checkpoint } from "../sandbox/checkpoint.js";
 
 export type BackendReference = Record<string, unknown>;
 export type SandboxPlatform = "linux" | "macos";
+
+/** The agentPresets fields this package reads; dsh owns the service surface. */
+export interface AgentPresetsLike {
+  /** The preset a live agent runs, or undefined when it runs none. */
+  composedPreset(ctx: Context): string | undefined;
+}
+
+/** The defined string entries of a subprocess environment. */
+export function definedEnv(
+  env: Readonly<Record<string, string | undefined>> | undefined,
+): Record<string, string> {
+  return Object.fromEntries(
+    Object.entries(env ?? {}).filter(
+      (entry): entry is [string, string] => entry[1] !== undefined,
+    ),
+  );
+}
 
 /**
  * One operator-defined way to run a sandbox: a backend and everything that
@@ -216,4 +235,14 @@ export type SessionRecord =
 /** Whether the session's sandbox holds a clone; false in the Scratch Workspace. */
 export function hasRepository(record: { repositoryUrl: string }): boolean {
   return record.repositoryUrl !== "";
+}
+
+/** Normalize a runner exit event's signal string into a Node-style outcome. */
+export function exitOutcome(exit: { exitCode: number; signal: string }): {
+  exitCode: number | null;
+  signal: NodeJS.Signals | null;
+} {
+  return exit.signal === ""
+    ? { exitCode: exit.exitCode, signal: null }
+    : { exitCode: null, signal: exit.signal as NodeJS.Signals };
 }

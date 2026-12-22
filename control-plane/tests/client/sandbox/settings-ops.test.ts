@@ -127,14 +127,16 @@ describe("effectiveTokenCredential", () => {
 });
 
 describe("profileWithStableTokenCredential", () => {
+  const stableCredential = (
+    profile: Parameters<typeof profileWithStableTokenCredential>[0],
+    name: string,
+    previous: string,
+    backend = "buildkite",
+  ) => profileWithStableTokenCredential(profile, name, previous, backend);
+
   it("pins the old credential name when a Buildkite profile is renamed", () => {
     expect(
-      profileWithStableTokenCredential(
-        { backend: "buildkite" },
-        "large",
-        "standard",
-        "buildkite",
-      ),
+      stableCredential({ backend: "buildkite" }, "large", "standard"),
     ).toEqual({
       backend: "buildkite",
       tokenCredential: "DSH_YAWN_BUILDKITE_STANDARD_TOKEN",
@@ -143,14 +145,13 @@ describe("profileWithStableTokenCredential", () => {
 
   it("keeps an explicit credential reference", () => {
     expect(
-      profileWithStableTokenCredential(
+      stableCredential(
         {
           backend: "buildkite",
           tokenCredential: "DSH_YAWN_BUILDKITE_SHARED_TOKEN",
         },
         "large",
         "standard",
-        "buildkite",
       ),
     ).toEqual({
       backend: "buildkite",
@@ -160,34 +161,19 @@ describe("profileWithStableTokenCredential", () => {
 
   it("does not pin a renamed profile of another backend", () => {
     expect(
-      profileWithStableTokenCredential(
-        { backend: "docker" },
-        "large",
-        "standard",
-        "docker",
-      ),
+      stableCredential({ backend: "docker" }, "large", "standard", "docker"),
     ).toEqual({ backend: "docker" });
   });
 
   it("leaves an unchanged legacy Buildkite profile on its derived name", () => {
     expect(
-      profileWithStableTokenCredential(
-        { backend: "buildkite" },
-        "hosted",
-        "hosted",
-        "buildkite",
-      ),
+      stableCredential({ backend: "buildkite" }, "hosted", "hosted"),
     ).toEqual({ backend: "buildkite" });
   });
 
   it("pins the old name when a legacy profile switches backend", () => {
     expect(
-      profileWithStableTokenCredential(
-        { backend: "docker" },
-        "hosted",
-        "hosted",
-        "buildkite",
-      ),
+      stableCredential({ backend: "docker" }, "hosted", "hosted", "buildkite"),
     ).toEqual({
       backend: "docker",
       tokenCredential: "DSH_YAWN_BUILDKITE_HOSTED_TOKEN",
@@ -196,22 +182,24 @@ describe("profileWithStableTokenCredential", () => {
 });
 
 describe("formTokenCredential", () => {
+  const formCredential = (
+    previous: string | undefined,
+    name: string,
+    backend: string,
+  ) => formTokenCredential(previous, name, backend, undefined);
+
   it("shows no reference for a new profile", () => {
-    expect(
-      formTokenCredential(undefined, "hosted", "buildkite", undefined),
-    ).toBe("");
+    expect(formCredential(undefined, "hosted", "buildkite")).toBe("");
   });
 
   it("resolves an existing profile's reference", () => {
-    expect(
-      formTokenCredential("hosted", "hosted", "buildkite", undefined),
-    ).toBe("DSH_YAWN_BUILDKITE_HOSTED_TOKEN");
+    expect(formCredential("hosted", "hosted", "buildkite")).toBe(
+      "DSH_YAWN_BUILDKITE_HOSTED_TOKEN",
+    );
   });
 
   it("shows no reference for a non-Buildkite profile", () => {
-    expect(
-      formTokenCredential("standard", "standard", "docker", undefined),
-    ).toBe("");
+    expect(formCredential("standard", "standard", "docker")).toBe("");
   });
 });
 
@@ -228,13 +216,14 @@ describe("newTokenCredential", () => {
 });
 
 describe("profileWithTokenCredential", () => {
+  const saveCredential = (
+    profile: Parameters<typeof profileWithTokenCredential>[0],
+    name: string,
+    previous: string | undefined,
+  ) => profileWithTokenCredential(profile, name, previous, undefined);
+
   it("gives a new Buildkite profile an opaque reference", () => {
-    const saved = profileWithTokenCredential(
-      { backend: "buildkite" },
-      "hosted",
-      undefined,
-      undefined,
-    );
+    const saved = saveCredential({ backend: "buildkite" }, "hosted", undefined);
     expect(saved.tokenCredential).toMatch(
       /^DSH_YAWN_BUILDKITE_[0-9A-F]{32}_TOKEN$/,
     );
@@ -242,12 +231,7 @@ describe("profileWithTokenCredential", () => {
 
   it("leaves a new non-Buildkite profile without one", () => {
     expect(
-      profileWithTokenCredential(
-        { backend: "docker" },
-        "standard",
-        undefined,
-        undefined,
-      ),
+      saveCredential({ backend: "docker" }, "standard", undefined),
     ).toEqual({ backend: "docker" });
   });
 });

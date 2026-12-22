@@ -18,27 +18,20 @@ import type { PreviewGateway } from "../../src/previews/preview-relay.js";
 import { PreviewServer } from "../../src/previews/preview-server.js";
 import type { RunnerClient } from "../../src/core/runner-client.js";
 import { SANDBOX_ID_HEADER, TunnelServer } from "../../src/core/tunnel.js";
+import { requestWithHost } from "../support/http.js";
 
 /** The runner's registration token; previews carry none of their own. */
 const REGISTRATION_TOKEN = "registration-token";
 const DOMAIN = "sandbox.example.com";
 const HOST = previewHost(DOMAIN, "sandbox-one", 3000);
+const PARSED_HOST = { sandboxId: "sandbox-one", port: 3000 };
 
 describe("preview hosts", () => {
   it("round-trips its own hosts, port suffix included", () => {
-    expect(parsePreviewHost(DOMAIN, HOST)).toEqual({
-      sandboxId: "sandbox-one",
-      port: 3000,
-    });
-    expect(parsePreviewHost(DOMAIN, `${HOST}:8443`)).toEqual({
-      sandboxId: "sandbox-one",
-      port: 3000,
-    });
+    expect(parsePreviewHost(DOMAIN, HOST)).toEqual(PARSED_HOST);
+    expect(parsePreviewHost(DOMAIN, `${HOST}:8443`)).toEqual(PARSED_HOST);
     // Case-insensitive on the wire.
-    expect(parsePreviewHost(DOMAIN, HOST.toUpperCase())).toEqual({
-      sandboxId: "sandbox-one",
-      port: 3000,
-    });
+    expect(parsePreviewHost(DOMAIN, HOST.toUpperCase())).toEqual(PARSED_HOST);
     // A sandbox id may itself contain the marker; only the last one is the port.
     expect(
       parsePreviewHost(DOMAIN, previewHost(DOMAIN, "dsh-a-p1-b", 5173)),
@@ -69,63 +62,53 @@ describe("preview server", () => {
       headers?: HttpProxyHeader[];
       body?: string;
     }> = [];
-    const h2 = fakeRunner({
-      health: () => ({ sandboxId: "sandbox-one", setupComplete: true }),
-      httpProxy: async function* (requests: AsyncIterable<HttpProxyRequest>) {
-        let head: HttpProxyRequestHead | undefined;
-        const chunks: Uint8Array[] = [];
-        for await (const message of requests) {
-          if (message.part.case === "head") {
-            head = message.part.value;
-          } else if (message.part.case === "body") {
-            chunks.push(message.part.value);
-          }
-        }
-        if (head !== undefined) {
-          seen.push({
-            method: head.method,
-            target: head.target,
-            port: head.port,
-            headers: head.headers,
-            body: Buffer.concat(chunks).toString(),
-          });
-        }
-        yield {
-          part: {
-            case: "head",
-            value: {
-              status: 201,
-              headers: [
-                { name: "content-type", value: "text/plain" },
-                // The sandbox server's cookies and policy are its own on this
-                // origin; both must arrive untouched.
-                { name: "set-cookie", value: "a=1" },
-                { name: "set-cookie", value: "b=2" },
-                {
-                  name: "content-security-policy",
-                  value: "default-src 'none'",
-                },
-              ],
-            },
-          },
-        };
-        yield { part: { case: "body", value: new Uint8Array([104, 105]) } };
-      },
-    });
     const hits: string[] = [];
-    const tunnel = new TunnelServer({
-      port: 0,
-      tokens: [REGISTRATION_TOKEN],
-    });
-    await tunnel.listen();
-    const server = new PreviewServer({
-      domain: DOMAIN,
-      port: 0,
-      bind: "127.0.0.1",
-      gateway: tunnel,
-      onPreviewHit: (sandboxId) => hits.push(sandboxId),
-    });
-    await server.listen();
+    const { h2, tunnel, server } = await previewWithRunner(
+      {
+        health: () => ({ sandboxId: "sandbox-one", setupComplete: true }),
+        httpProxy: async function* (requests: AsyncIterable<HttpProxyRequest>) {
+          let head: HttpProxyRequestHead | undefined;
+          const chunks: Uint8Array[] = [];
+          for await (const message of requests) {
+            if (message.part.case === "head") {
+              head = message.part.value;
+            } else if (message.part.case === "body") {
+              chunks.push(message.part.value);
+            }
+          }
+          if (head !== undefined) {
+            seen.push({
+              method: head.method,
+              target: head.target,
+              port: head.port,
+              headers: head.headers,
+              body: Buffer.concat(chunks).toString(),
+            });
+          }
+          yield {
+            part: {
+              case: "head",
+              value: {
+                status: 201,
+                headers: [
+                  { name: "content-type", value: "text/plain" },
+                  // The sandbox server's cookies and policy are its own on this
+                  // origin; both must arrive untouched.
+                  { name: "set-cookie", value: "a=1" },
+                  { name: "set-cookie", value: "b=2" },
+                  {
+                    name: "content-security-policy",
+                    value: "default-src 'none'",
+                  },
+                ],
+              },
+            },
+          };
+          yield { part: { case: "body", value: new Uint8Array([104, 105]) } };
+        },
+      },
+      (sandboxId) => hits.push(sandboxId),
+    );
     try {
       const { stream } = await openTunnel(
         tunnel.port(),
@@ -135,15 +118,20 @@ describe("preview server", () => {
       h2.emit("connection", stream);
       await tunnel.waitFor("sandbox-one", 5_000);
 
-      const answer = await request(server.port(), HOST, "/echo?say=hi", {
-        method: "POST",
-        headers: {
-          "content-type": "text/plain",
-          // The preview's cookies are its own; they ride like any header.
-          cookie: "app=1",
+      const answer = await requestWithHost(
+        server.port(),
+        HOST,
+        "/echo?say=hi",
+        {
+          method: "POST",
+          headers: {
+            "content-type": "text/plain",
+            // The preview's cookies are its own; they ride like any header.
+            cookie: "app=1",
+          },
+          body: "ping",
         },
-        body: "ping",
-      });
+      );
       expect(answer.status).toBe(201);
       expect(answer.headers["content-type"]).toBe("text/plain");
       expect(answer.body).toBe("hi");
@@ -174,40 +162,33 @@ describe("preview server", () => {
       expect(hits).toEqual(["sandbox-one"]);
 
       // A host the domain does not own is an unknown host, not a dial.
-      const foreign = await request(server.port(), "other.example.com", "/");
+      const foreign = await requestWithHost(
+        server.port(),
+        "other.example.com",
+        "/",
+      );
       expect(foreign.status).toBe(404);
       expect(hits).toEqual(["sandbox-one"]);
 
       // A load balancer can health-check the port with a host that names no
       // sandbox; a preview host's own /healthz belongs to the sandbox.
-      const health = await request(server.port(), DOMAIN, "/healthz");
+      const health = await requestWithHost(server.port(), DOMAIN, "/healthz");
       expect(health.status).toBe(200);
     } finally {
-      await server.close();
-      await tunnel.close();
-      h2.close();
+      await closePreview({ h2, tunnel, server });
     }
   });
 
   it("answers 503 when the sandbox has no runner and 502 when it fails", async () => {
-    const h2 = fakeRunner({
+    const { h2, tunnel, server } = await previewWithRunner({
       health: () => ({ sandboxId: "sandbox-two", setupComplete: true }),
       httpProxy: async function* () {
         yield { part: { case: "body", value: new Uint8Array() } };
       },
     });
-    const tunnel = new TunnelServer({ port: 0, tokens: [REGISTRATION_TOKEN] });
-    await tunnel.listen();
-    const server = new PreviewServer({
-      domain: DOMAIN,
-      port: 0,
-      bind: "127.0.0.1",
-      gateway: tunnel,
-    });
-    await server.listen();
     try {
       // No runner registered for sandbox-one: the wake hint, not a hang.
-      const asleep = await request(server.port(), HOST, "/");
+      const asleep = await requestWithHost(server.port(), HOST, "/");
       expect(asleep.status).toBe(503);
       expect(asleep.body).toContain("wake");
 
@@ -219,13 +200,11 @@ describe("preview server", () => {
       );
       h2.emit("connection", stream);
       await tunnel.waitFor("sandbox-one", 5_000);
-      const broken = await request(server.port(), HOST, "/");
+      const broken = await requestWithHost(server.port(), HOST, "/");
       expect(broken.status).toBe(502);
       expect(broken.body).toContain("before the head");
     } finally {
-      await server.close();
-      await tunnel.close();
-      h2.close();
+      await closePreview({ h2, tunnel, server });
     }
   });
 
@@ -250,13 +229,7 @@ describe("preview server", () => {
             })(),
         }) as unknown as RunnerClient,
     };
-    const server = new PreviewServer({
-      domain: DOMAIN,
-      port: 0,
-      bind: "127.0.0.1",
-      gateway,
-    });
-    await server.listen();
+    const server = await listenPreview(gateway);
     const streaming = httpRequest(
       {
         host: "127.0.0.1",
@@ -290,54 +263,40 @@ describe("preview server", () => {
   });
 });
 
-interface Reply {
-  status: number;
-  headers: Record<string, string | string[]>;
-  body: string;
+async function listenPreview(
+  gateway: PreviewGateway,
+  onPreviewHit?: (sandboxId: string) => void,
+): Promise<PreviewServer> {
+  const server = new PreviewServer({
+    domain: DOMAIN,
+    port: 0,
+    bind: "127.0.0.1",
+    gateway,
+    ...(onPreviewHit === undefined ? {} : { onPreviewHit }),
+  });
+  await server.listen();
+  return server;
 }
 
-/**
- * One HTTP request naming a host the server never resolves. fetch refuses a
- * custom Host header (it is a forbidden header name), so this is plain http.
- */
-function request(
-  port: number,
-  host: string,
-  path: string,
-  init: {
-    method?: string;
-    headers?: Record<string, string>;
-    body?: string;
-  } = {},
-): Promise<Reply> {
-  return new Promise((resolve, reject) => {
-    const outgoing = httpRequest(
-      {
-        host: "127.0.0.1",
-        port,
-        method: init.method ?? "GET",
-        path,
-        headers: { host, ...(init.headers ?? {}) },
-      },
-      (response) => {
-        const chunks: Buffer[] = [];
-        response.on("data", (chunk: Buffer) => chunks.push(chunk));
-        response.on("end", () => {
-          resolve({
-            status: response.statusCode ?? 0,
-            headers: response.headers as Record<string, string | string[]>,
-            body: Buffer.concat(chunks).toString(),
-          });
-        });
-      },
-    );
-    outgoing.on("error", reject);
-    if (init.body !== undefined) {
-      outgoing.end(init.body);
-    } else {
-      outgoing.end();
-    }
-  });
+async function previewWithRunner(
+  routes: Partial<ServiceImpl<typeof RunnerService>>,
+  onPreviewHit?: (sandboxId: string) => void,
+) {
+  const h2 = fakeRunner(routes);
+  const tunnel = new TunnelServer({ port: 0, tokens: [REGISTRATION_TOKEN] });
+  await tunnel.listen();
+  const server = await listenPreview(tunnel, onPreviewHit);
+  return { h2, tunnel, server };
+}
+
+async function closePreview(preview: {
+  h2: http2.Http2Server;
+  tunnel: TunnelServer;
+  server: PreviewServer;
+}): Promise<void> {
+  await preview.server.close();
+  await preview.tunnel.close();
+  preview.h2.close();
 }
 
 /** The fake runner: an HTTP/2 connect server fed the WebSocket stream. */

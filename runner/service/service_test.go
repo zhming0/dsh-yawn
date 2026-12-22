@@ -16,7 +16,7 @@ import (
 )
 
 func TestExecEmptyStdinMeansIgnore(t *testing.T) {
-	client := newExecClient(t)
+	client := newRunnerClient(t)
 
 	exitCode := func(stdin []byte) int {
 		stream, err := client.Exec(context.Background(), connect.NewRequest(&v1.ExecRequest{
@@ -49,7 +49,7 @@ func TestExecEmptyStdinMeansIgnore(t *testing.T) {
 }
 
 func TestExecKeepsOutputWrittenAfterTheCommandExits(t *testing.T) {
-	client := newExecClient(t)
+	client := newRunnerClient(t)
 
 	// The command exits at once but leaves a process behind that writes to the
 	// stdout it inherited a moment later. Waiting for the command must not
@@ -84,12 +84,10 @@ func TestExecKeepsOutputWrittenAfterTheCommandExits(t *testing.T) {
 }
 
 func TestExecKeepsFastOutput(t *testing.T) {
-	client := newExecClient(t)
+	client := newRunnerClient(t)
 	directory := t.TempDir()
 	small := filepath.Join(directory, "sentinel")
-	if err := os.WriteFile(small, []byte("media"), 0644); err != nil {
-		t.Fatal(err)
-	}
+	writeFile(t, small, "media", 0644)
 
 	// A command that prints a few bytes and exits immediately leaves its
 	// output in the pipe. Losing that read looks like a successful command
@@ -105,9 +103,7 @@ func TestExecKeepsFastOutput(t *testing.T) {
 	// pipe holds 64KiB, so a fast large write can exit with that much unread.
 	large := strings.Repeat("abcdefghij", 20000)
 	big := filepath.Join(directory, "big")
-	if err := os.WriteFile(big, []byte(large), 0644); err != nil {
-		t.Fatal(err)
-	}
+	writeFile(t, big, large, 0644)
 	if got := execOutput(t, client, directory, []string{"cat", big}); got != large {
 		t.Fatalf("large output read %d bytes, want %d", len(got), len(large))
 	}
@@ -136,16 +132,24 @@ func execOutput(t *testing.T, client yawnv1connect.RunnerServiceClient, cwd stri
 	return stdout.String()
 }
 
-func newExecClient(t *testing.T) yawnv1connect.RunnerServiceClient {
+// newRunnerClient serves one RunnerService handler over a real HTTP/2
+// connection, the way the tunnel does, so tests exercise the RPC contract.
+func newRunnerClient(t *testing.T) yawnv1connect.RunnerServiceClient {
 	t.Helper()
-	s := New("box")
 	mux := http.NewServeMux()
-	mux.Handle(yawnv1connect.NewRunnerServiceHandler(s))
+	mux.Handle(yawnv1connect.NewRunnerServiceHandler(New("box")))
 	server := httptest.NewUnstartedServer(mux)
 	server.EnableHTTP2 = true
 	server.StartTLS()
 	t.Cleanup(server.Close)
 	return yawnv1connect.NewRunnerServiceClient(server.Client(), server.URL)
+}
+
+func writeFile(t *testing.T, path, content string, mode os.FileMode) {
+	t.Helper()
+	if err := os.WriteFile(path, []byte(content), mode); err != nil {
+		t.Fatal(err)
+	}
 }
 
 func TestWriteGuardsAndEditAmbiguity(t *testing.T) {
@@ -221,9 +225,7 @@ func TestDeleteFileGuardsAndMode(t *testing.T) {
 func TestReadFileRangeWindows(t *testing.T) {
 	s := New("box")
 	p := filepath.Join(t.TempDir(), "file")
-	if err := os.WriteFile(p, []byte("0123456789"), 0644); err != nil {
-		t.Fatal(err)
-	}
+	writeFile(t, p, "0123456789", 0644)
 	read := func(offset, length int64) string {
 		r, err := s.ReadFileRange(context.Background(), connect.NewRequest(&v1.ReadFileRangeRequest{Path: p, Offset: offset, Length: length}))
 		if err != nil {
@@ -356,9 +358,7 @@ func newSetupWorkspace(t *testing.T) (string, string) {
 	if err := os.MkdirAll(filepath.Dir(hook), 0755); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(hook, []byte("#!/bin/sh\nprintf 'x' >> .setup-count\n"), 0755); err != nil {
-		t.Fatal(err)
-	}
+	writeFile(t, hook, "#!/bin/sh\nprintf 'x' >> .setup-count\n", 0755)
 	if err := os.Mkdir(filepath.Join(workspace, ".git"), 0755); err != nil {
 		t.Fatal(err)
 	}
@@ -432,9 +432,7 @@ func TestSetupIgnoresTheOldGitMarker(t *testing.T) {
 	t.Setenv("HOME", t.TempDir())
 	workspace, countFile := newSetupWorkspace(t)
 	legacyMarker := filepath.Join(workspace, ".git", ".agents-setup-done")
-	if err := os.WriteFile(legacyMarker, []byte("complete\n"), 0644); err != nil {
-		t.Fatal(err)
-	}
+	writeFile(t, legacyMarker, "complete\n", 0644)
 	service := newSetupService(t)
 
 	response, err := service.Setup(context.Background(), repositorySetup(workspace))
@@ -455,13 +453,7 @@ func TestSetupIgnoresTheOldGitMarker(t *testing.T) {
 func TestSetupNeverRunsAResumeHook(t *testing.T) {
 	t.Setenv("HOME", t.TempDir())
 	workspace, _ := newSetupWorkspace(t)
-	if err := os.WriteFile(
-		filepath.Join(workspace, ".agents", "resume"),
-		[]byte("#!/bin/sh\nprintf resumed > .resumed\n"),
-		0755,
-	); err != nil {
-		t.Fatal(err)
-	}
+	writeFile(t, filepath.Join(workspace, ".agents", "resume"), "#!/bin/sh\nprintf resumed > .resumed\n", 0755)
 	service := newSetupService(t)
 
 	for range 2 {
@@ -483,13 +475,8 @@ func TestFailedSetupIsNotRemembered(t *testing.T) {
 	if err := os.Mkdir(filepath.Join(workspace, ".agents"), 0755); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(
-		filepath.Join(workspace, ".agents", "setup"),
-		[]byte("#!/bin/sh\nprintf 'x' >> .setup-count\necho 'ERR_PNPM_OUTDATED_LOCKFILE: fake'\necho 'install failed' >&2\nexit 1\n"),
-		0755,
-	); err != nil {
-		t.Fatal(err)
-	}
+	writeFile(t, filepath.Join(workspace, ".agents", "setup"),
+		"#!/bin/sh\nprintf 'x' >> .setup-count\necho 'ERR_PNPM_OUTDATED_LOCKFILE: fake'\necho 'install failed' >&2\nexit 1\n", 0755)
 	service := newSetupService(t)
 
 	_, err := service.Setup(context.Background(), repositorySetup(workspace))
@@ -523,13 +510,8 @@ func TestFailedSetupIsNotRemembered(t *testing.T) {
 func TestSetupDoesNotWaitForBackgroundChildren(t *testing.T) {
 	t.Setenv("HOME", t.TempDir())
 	workspace, countFile := newSetupWorkspace(t)
-	if err := os.WriteFile(
-		filepath.Join(workspace, ".agents", "setup"),
-		[]byte("#!/bin/sh\nsleep 10 &\nprintf 'x' >> .setup-count\n"),
-		0755,
-	); err != nil {
-		t.Fatal(err)
-	}
+	writeFile(t, filepath.Join(workspace, ".agents", "setup"),
+		"#!/bin/sh\nsleep 10 &\nprintf 'x' >> .setup-count\n", 0755)
 	service := newSetupService(t)
 
 	started := time.Now()
@@ -580,9 +562,7 @@ func TestSetupRestoresGitCredentialHelperOnAMachineThatAlreadyRanSetup(t *testin
 	home := t.TempDir()
 	t.Setenv("HOME", home)
 	service := newSetupService(t)
-	if err := os.WriteFile(service.markerPath(), []byte("complete\n"), 0644); err != nil {
-		t.Fatal(err)
-	}
+	writeFile(t, service.markerPath(), "complete\n", 0644)
 
 	response, err := service.Setup(context.Background(), connect.NewRequest(&v1.SetupRequest{Workspace: t.TempDir()}))
 	if err != nil {
@@ -604,9 +584,7 @@ func TestSetupReplacesMultipleGitCredentialHelpers(t *testing.T) {
 	home := t.TempDir()
 	t.Setenv("HOME", home)
 	configPath := filepath.Join(home, ".gitconfig")
-	if err := os.WriteFile(configPath, []byte("[credential]\n\thelper = store\n\thelper = cache\n"), 0644); err != nil {
-		t.Fatal(err)
-	}
+	writeFile(t, configPath, "[credential]\n\thelper = store\n\thelper = cache\n", 0644)
 	service := newSetupService(t)
 	if _, err := service.Setup(context.Background(), connect.NewRequest(&v1.SetupRequest{Workspace: t.TempDir()})); err != nil {
 		t.Fatal(err)
@@ -633,9 +611,7 @@ func TestSetupClonesBelowFilesystemRoot(t *testing.T) {
 		{"git", "add", "README.md"},
 		{"git", "-c", "user.name=Test", "-c", "user.email=test@example.com", "commit", "-m", "initial"},
 	}
-	if err := os.WriteFile(filepath.Join(source, "README.md"), []byte("cloned\n"), 0644); err != nil {
-		t.Fatal(err)
-	}
+	writeFile(t, filepath.Join(source, "README.md"), "cloned\n", 0644)
 	for _, command := range commands {
 		if err := service.run(context.Background(), source, command...); err != nil {
 			t.Fatal(err)
@@ -690,17 +666,13 @@ func TestSetupWithoutRepositoryKeepsTheWorkspace(t *testing.T) {
 		t.Fatalf("fresh workspace has %d entries, want none", len(entries))
 	}
 
-	if err := os.WriteFile(filepath.Join(workspace, "notes.md"), []byte("kept\n"), 0644); err != nil {
-		t.Fatal(err)
-	}
+	writeFile(t, filepath.Join(workspace, "notes.md"), "kept\n", 0644)
 	// A hook the session happened to write is not a repository's setup.
 	hook := filepath.Join(workspace, ".agents", "setup")
 	if err := os.MkdirAll(filepath.Dir(hook), 0755); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(hook, []byte("#!/bin/sh\nprintf ran > .hook-ran\n"), 0755); err != nil {
-		t.Fatal(err)
-	}
+	writeFile(t, hook, "#!/bin/sh\nprintf ran > .hook-ran\n", 0755)
 	rebuilt := newSetupService(t)
 	if _, err := rebuilt.Setup(context.Background(), connect.NewRequest(&v1.SetupRequest{Workspace: workspace})); err != nil {
 		t.Fatal(err)

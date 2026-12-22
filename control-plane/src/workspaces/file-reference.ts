@@ -20,6 +20,9 @@ import { SessionId } from "@deepseek-ai/dsh-session";
 import type {} from "@deepseek-ai/dsh-tools";
 import z from "@deepseek-ai/schemastery";
 
+import { AgentScopes } from "../tools/agent-scopes.js";
+import { toError } from "../core/errors.js";
+import { compareText } from "../core/text.js";
 import { rootSessionId } from "../sandbox/manager/root-session.js";
 import { captureFileIndex, type FileIndex } from "./file-index.js";
 
@@ -96,11 +99,6 @@ export class SandboxFileReferenceService extends FileReferenceService {
   private readonly refreshes = new Map<Agent, Promise<Snapshot>>();
   private readonly invalidations = new Map<Agent, number>();
   private readonly truncationWarned = new Set<Agent>();
-  private readonly promptFibers = new Map<
-    Agent,
-    ReturnType<Context["inject"]>
-  >();
-  private readonly promptDisposals = new Set<Promise<void>>();
   private disposed = false;
 
   constructor(ctx: Context, config: Config = {}) {
@@ -120,37 +118,22 @@ export class SandboxFileReferenceService extends FileReferenceService {
       maxEntries: this.maxEntries,
     });
 
+    const prompts = new AgentScopes("sandbox-file-reference", (message) =>
+      ctx.logger.warn(message),
+    );
     const installPrompt = (agent: Agent): void => {
-      if (this.promptFibers.has(agent)) {
-        return;
-      }
-      const fiber = agent.ctx.inject(["systemPrompt", "tools"], (scope) => {
-        scope.systemPrompt.section({
-          name: "context:file-reference",
-          order: scope.systemPrompt.getSectionOrder("FILE_REFERENCE"),
-          text: () =>
-            agent.ctx.tools.get("read", agent) === undefined
-              ? ""
-              : FILE_REFERENCE_PROMPT,
-        });
-      });
-      this.promptFibers.set(agent, fiber);
-    };
-    const disposePrompt = (agent: Agent): void => {
-      const fiber = this.promptFibers.get(agent);
-      if (fiber === undefined) {
-        return;
-      }
-      this.promptFibers.delete(agent);
-      const task = fiber.dispose().catch((error: unknown) => {
-        ctx.logger.warn(
-          `sandbox-file-reference: prompt cleanup failed: ${error instanceof Error ? error.message : String(error)}`,
-        );
-      });
-      this.promptDisposals.add(task);
-      void task.finally(() => {
-        this.promptDisposals.delete(task);
-      });
+      prompts.install(agent, () =>
+        agent.ctx.inject(["systemPrompt", "tools"], (scope) => {
+          scope.systemPrompt.section({
+            name: "context:file-reference",
+            order: scope.systemPrompt.getSectionOrder("FILE_REFERENCE"),
+            text: () =>
+              agent.ctx.tools.get("read", agent) === undefined
+                ? ""
+                : FILE_REFERENCE_PROMPT,
+          });
+        }),
+      );
     };
     for (const agent of ctx.agents.list()) {
       installPrompt(agent);
@@ -164,7 +147,7 @@ export class SandboxFileReferenceService extends FileReferenceService {
       this.refreshes.delete(agent);
       this.invalidations.delete(agent);
       this.truncationWarned.delete(agent);
-      disposePrompt(agent);
+      prompts.dispose(agent);
     });
     ctx.on("session/event", (session, event) => {
       if (event.type !== "tool/result") {
@@ -189,12 +172,7 @@ export class SandboxFileReferenceService extends FileReferenceService {
         this.refreshes.clear();
         this.invalidations.clear();
         this.truncationWarned.clear();
-        const promptFibers = [...this.promptFibers.values()];
-        this.promptFibers.clear();
-        await Promise.all([
-          ...promptFibers.map((fiber) => fiber.dispose()),
-          ...this.promptDisposals,
-        ]);
+        await prompts.disposeAll();
       },
       "sandbox-file-reference: disposal",
     );
@@ -471,10 +449,6 @@ function kindRank(kind: FileReferenceCandidate["kind"]): number {
   return kind === "directory" ? 0 : 1;
 }
 
-function compareText(left: string, right: string): number {
-  return left < right ? -1 : left > right ? 1 : 0;
-}
-
 function waitFor<T>(promise: Promise<T>, signal: AbortSignal): Promise<T> {
   if (signal.aborted) {
     return Promise.reject(abortError(signal));
@@ -491,9 +465,7 @@ function waitFor<T>(promise: Promise<T>, signal: AbortSignal): Promise<T> {
       },
       (error: unknown) => {
         signal.removeEventListener("abort", onAbort);
-        rejectPromise(
-          error instanceof Error ? error : new Error(String(error)),
-        );
+        rejectPromise(toError(error));
       },
     );
   });

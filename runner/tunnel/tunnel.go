@@ -65,8 +65,8 @@ func Run(ctx context.Context, config Config) error {
 		}
 		if registered {
 			backoff = backoffFloor
-		} else if backoff = backoff * 2; backoff > backoffCeiling {
-			backoff = backoffCeiling
+		} else {
+			backoff = min(backoff*2, backoffCeiling)
 		}
 		select {
 		case <-ctx.Done():

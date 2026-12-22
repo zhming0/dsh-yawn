@@ -1,6 +1,12 @@
-import { rm } from "node:fs/promises";
-import { posix } from "node:path";
+import { mkdtemp, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join, posix } from "node:path";
 
+import type { Agent } from "@deepseek-ai/dsh-agent";
+import type { ToolDefinition } from "@deepseek-ai/dsh-tools";
+import { afterEach, beforeEach } from "vitest";
+
+import { CredentialBroker } from "../../src/credentials/broker.js";
 import { FileType } from "../../src/gen/dsh/yawn/v1/runner_pb.js";
 import type { RunnerClient } from "../../src/core/runner-client.js";
 import type { RunnerGateway } from "../../src/core/tunnel.js";
@@ -10,7 +16,7 @@ import type {
   SandboxSpec,
 } from "../../src/core/types.js";
 
-/** Test doubles shared by the SandboxManager suites. */
+/** Test doubles shared by the test suites. */
 export class FakeWorkspaceRegistry {
   readonly creates: Array<{ path: string; title?: string }> = [];
   readonly archivedSessionIds: string[] = [];
@@ -196,6 +202,8 @@ export class FakeBackend implements SandboxBackend {
   destroys = 0;
   expiries = 0;
   running = false;
+  /** Thrown by the next wake, then cleared. */
+  wakeFailure: Error | undefined;
   /** Thrown by the next destroy, then cleared. */
   destroyFailure: Error | undefined;
   readonly repositoryUrls: string[] = [];
@@ -219,6 +227,11 @@ export class FakeBackend implements SandboxBackend {
   }
 
   async wake(reference: BackendReference) {
+    if (this.wakeFailure !== undefined) {
+      const failure = this.wakeFailure;
+      this.wakeFailure = undefined;
+      throw failure;
+    }
     this.wakes += 1;
     this.running = true;
     this.client.healthy = true;
@@ -242,6 +255,56 @@ export class FakeBackend implements SandboxBackend {
   async health() {
     return this.running;
   }
+}
+
+/**
+ * A fake backend whose destroy waits until the test releases it, so a test
+ * can act while cleanup is in flight.
+ */
+export class DelayedDestroyBackend extends FakeBackend {
+  private readonly started = deferred();
+  private readonly gate = deferred();
+  readonly destroyStarted = this.started.promise;
+  readonly destroyGate = this.gate.promise;
+  override async destroy() {
+    this.started.resolve();
+    await this.destroyGate;
+    return super.destroy();
+  }
+  releaseDestroy(): void {
+    this.gate.resolve();
+  }
+}
+
+/** A promise whose resolution is controlled by the test. */
+export function deferred(): {
+  promise: Promise<void>;
+  resolve(): void;
+} {
+  let resolve!: () => void;
+  const promise = new Promise<void>((done) => {
+    resolve = done;
+  });
+  return { promise, resolve };
+}
+
+/** A minimal live agent; `session` fields can be extended per test. */
+export function fakeAgent(
+  id = "session-one",
+  options: {
+    header?: Record<string, unknown>;
+    session?: Record<string, unknown>;
+    extra?: Record<string, unknown>;
+  } = {},
+): Agent {
+  return {
+    ...options.extra,
+    id,
+    session: {
+      header: options.header ?? {},
+      ...options.session,
+    },
+  } as unknown as Agent;
 }
 
 /** Stands in for the tunnel: every wait resolves to the fake runner. */
@@ -272,4 +335,93 @@ export async function removeDirectory(directory: string): Promise<void> {
 
 export function sleep(milliseconds: number): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, milliseconds));
+}
+
+/** Let queued microtasks and immediates run. */
+export function flush(): Promise<void> {
+  return new Promise((resolve) => setImmediate(resolve));
+}
+
+/** A broker over one file, already loaded. */
+export async function openBroker(path: string): Promise<CredentialBroker> {
+  const broker = new CredentialBroker({ path });
+  await broker.initialize();
+  return broker;
+}
+
+/** A fake agent whose injected tools scope records registrations. */
+export function toolsAgent(
+  options: {
+    id?: string;
+    header?: Record<string, unknown>;
+  } = {},
+): { agent: Agent; registered: string[] } {
+  const registered: string[] = [];
+  const agent = {
+    id: options.id ?? "session-1",
+    session: { header: options.header ?? {} },
+    ctx: {
+      inject: (_services: string[], callback: (scope: unknown) => void) => {
+        const effects: Array<() => void> = [];
+        const scopedTools = {
+          register: (definition: ToolDefinition) => {
+            registered.push(definition.name);
+            return () => {
+              const index = registered.indexOf(definition.name);
+              if (index >= 0) {
+                registered.splice(index, 1);
+              }
+            };
+          },
+        };
+        callback({
+          tools: scopedTools,
+          effect: (factory: () => () => void) => {
+            effects.push(factory());
+          },
+        });
+        return {
+          dispose: () => {
+            for (const dispose of effects.splice(0)) {
+              dispose();
+            }
+          },
+        };
+      },
+    },
+  } as unknown as Agent;
+  return { agent, registered };
+}
+
+/**
+ * Register beforeEach/afterEach hooks that give each test its own directory.
+ * Call it before any other hooks in the suite; `assign` stores the path.
+ */
+export function useTempDirectory(
+  prefix: string,
+  assign: (directory: string) => void,
+): void {
+  let directory = "";
+  beforeEach(async () => {
+    directory = await mkdtemp(join(tmpdir(), prefix));
+    assign(directory);
+  });
+  afterEach(async () => {
+    await removeDirectory(directory);
+  });
+}
+
+/** A factory for tests that create one or more temp directories per test. */
+export function tempDirectoryFactory(prefix: string): () => Promise<string> {
+  const directories: string[] = [];
+  afterEach(async () => {
+    for (const directory of directories.splice(0)) {
+      await rm(directory, { recursive: true, force: true });
+    }
+  });
+  return async () => {
+    const directory = await mkdtemp(join(tmpdir(), prefix));
+    directories.push(directory);
+    return directory;
+  };
 }

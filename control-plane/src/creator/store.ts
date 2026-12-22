@@ -29,6 +29,12 @@ import {
 } from "node:fs/promises";
 import { dirname, isAbsolute, join } from "node:path";
 
+import { isNotFound } from "../core/errors.js";
+import { SerialQueue } from "../core/async.js";
+import { readIfExists } from "../core/fs.js";
+import { compareText, shortHash } from "../core/text.js";
+import { isObject } from "../core/validation.js";
+
 /** Folder under `$DSH_HOME` holding every creator-installed plugin. */
 export const CREATOR_PLUGINS_DIRECTORY = "creator-plugins";
 
@@ -86,17 +92,9 @@ const HASH = /^[a-f0-9]{64}$/;
 const PACKAGE_NAME =
   /^(?:@[a-z0-9-~][a-z0-9-._~]*\/)?[a-z0-9-~][a-z0-9-._~]*$/i;
 
-function isNotFound(error: unknown): boolean {
-  return (error as NodeJS.ErrnoException | undefined)?.code === "ENOENT";
-}
-
 function isExistingDestination(error: unknown): boolean {
   const code = (error as NodeJS.ErrnoException | undefined)?.code;
   return code === "EEXIST" || code === "ENOTEMPTY";
-}
-
-function compare(left: string, right: string): number {
-  return left < right ? -1 : left > right ? 1 : 0;
 }
 
 /** Whether `hash` has the shape {@link contentHash} produces. */
@@ -128,7 +126,7 @@ export function slugForName(name: string): string {
       .replace(/[^a-zA-Z0-9._-]+/g, "-")
       .replace(/^-+|-+$/g, "")
       .slice(0, 40) || "plugin";
-  return `${readable}-${createHash("sha256").update(name).digest("hex").slice(0, 8)}`;
+  return `${readable}-${shortHash(name, 8)}`;
 }
 
 /** `$DSH_HOME/creator-plugins`. */
@@ -141,11 +139,11 @@ export function pluginDirectory(home: string, name: string): string {
   return join(creatorPluginsRoot(home), slugForName(name));
 }
 
-/** One immutable version directory. */
-export function versionDirectory(
+function versionPath(
   home: string,
   slug: string,
   hash: string,
+  leaf: string,
 ): string {
   if (!isContentHash(hash)) {
     throw new Error(`"${hash}" is not a stored version hash`);
@@ -154,8 +152,17 @@ export function versionDirectory(
     creatorPluginsRoot(home),
     ...safeSegments(slug),
     VERSIONS_DIRECTORY,
-    hash,
+    leaf,
   );
+}
+
+/** One immutable version directory. */
+export function versionDirectory(
+  home: string,
+  slug: string,
+  hash: string,
+): string {
+  return versionPath(home, slug, hash, hash);
 }
 
 /** The tarball the profile depends on, beside the immutable source directory. */
@@ -164,15 +171,7 @@ export function versionTarball(
   slug: string,
   hash: string,
 ): string {
-  if (!isContentHash(hash)) {
-    throw new Error(`"${hash}" is not a stored version hash`);
-  }
-  return join(
-    creatorPluginsRoot(home),
-    ...safeSegments(slug),
-    VERSIONS_DIRECTORY,
-    `${hash}.tgz`,
-  );
+  return versionPath(home, slug, hash, `${hash}.tgz`);
 }
 
 /** Split a relative package path, rejecting anything that can leave its root. */
@@ -195,44 +194,33 @@ export function safeSegments(path: string): string[] {
 }
 
 function parseMeta(value: unknown, directory: string): StoredPluginMeta {
-  if (typeof value !== "object" || value === null) {
-    throw new Error(`${join(directory, STORE_META_FILE)} is not a JSON object`);
+  const path = join(directory, STORE_META_FILE);
+  if (!isObject(value)) {
+    throw new Error(`${path} is not a JSON object`);
   }
-  const record = value as {
-    name?: unknown;
-    latest?: unknown;
-    versions?: unknown;
-  };
+  const record = value;
   if (typeof record.name !== "string") {
-    throw new Error(`${join(directory, STORE_META_FILE)} names no package`);
+    throw new Error(`${path} names no package`);
   }
   validatePackageName(record.name);
   const versions: Record<string, StoredVersion> = {};
   if (record.versions !== undefined) {
-    if (typeof record.versions !== "object" || record.versions === null) {
-      throw new Error(
-        `${join(directory, STORE_META_FILE)} has an invalid versions map`,
-      );
+    if (!isObject(record.versions)) {
+      throw new Error(`${path} has an invalid versions map`);
     }
     for (const [hash, raw] of Object.entries(record.versions)) {
-      if (!isContentHash(hash) || typeof raw !== "object" || raw === null) {
-        continue;
-      }
-      const entry = raw as {
-        version?: unknown;
-        basedOn?: unknown;
-        createdAt?: unknown;
-      };
-      if (typeof entry.createdAt !== "string") {
+      if (
+        !isContentHash(hash) ||
+        !isObject(raw) ||
+        typeof raw.createdAt !== "string"
+      ) {
         continue;
       }
       versions[hash] = {
-        createdAt: entry.createdAt,
-        ...(typeof entry.version === "string"
-          ? { version: entry.version }
-          : {}),
-        ...(typeof entry.basedOn === "string" && isContentHash(entry.basedOn)
-          ? { basedOn: entry.basedOn }
+        createdAt: raw.createdAt,
+        ...(typeof raw.version === "string" ? { version: raw.version } : {}),
+        ...(typeof raw.basedOn === "string" && isContentHash(raw.basedOn)
+          ? { basedOn: raw.basedOn }
           : {}),
       };
     }
@@ -252,24 +240,11 @@ export async function readMeta(
   directory: string,
 ): Promise<StoredPluginMeta | undefined> {
   const path = join(directory, STORE_META_FILE);
-  let text: string;
-  try {
-    text = await readFile(path, "utf8");
-  } catch (error) {
-    if (isNotFound(error)) {
-      return undefined;
-    }
-    throw error;
+  const text = await readIfExists(path, "utf8");
+  if (text === undefined) {
+    return undefined;
   }
-  let value: unknown;
-  try {
-    value = JSON.parse(text);
-  } catch (error) {
-    throw new Error(`${path} is not valid JSON: ${String(error)}`, {
-      cause: error,
-    });
-  }
-  return parseMeta(value, directory);
+  return parseMeta(parseJson(text, path), directory);
 }
 
 /** Replace one plugin's index atomically. */
@@ -322,17 +297,17 @@ export async function listStoredPlugins(home: string): Promise<StoredPlugin[]> {
     }
     plugins.push({ name: meta.name, slug: entry.name, directory, meta });
   }
-  return plugins.sort((left, right) => compare(left.name, right.name));
+  return plugins.sort((left, right) => compareText(left.name, right.name));
 }
 
 /** Hash one package snapshot; directory names contribute an empty-dir marker. */
 export function contentHash(snapshot: PackageSnapshot): string {
   const hash = createHash("sha256");
-  for (const directory of [...snapshot.directories].sort(compare)) {
+  for (const directory of [...snapshot.directories].sort(compareText)) {
     hash.update(`d\0${directory}\0`);
   }
   const files = [...snapshot.files].sort(([left], [right]) =>
-    compare(left, right),
+    compareText(left, right),
   );
   for (const [path, bytes] of files) {
     hash.update(`f\0${path}\0${bytes.byteLength}\0`);
@@ -347,19 +322,14 @@ export function manifestOf(snapshot: PackageSnapshot): PackageManifest {
   if (bytes === undefined) {
     throw new Error("the plugin package has no package.json at its root");
   }
-  let value: unknown;
-  try {
-    value = JSON.parse(new TextDecoder().decode(bytes));
-  } catch (error) {
-    throw new Error(
-      `the plugin package.json is not valid JSON: ${String(error)}`,
-      { cause: error },
-    );
-  }
-  if (typeof value !== "object" || value === null) {
+  const value = parseJson(
+    new TextDecoder().decode(bytes),
+    "the plugin package.json",
+  );
+  if (!isObject(value)) {
     throw new Error("the plugin package.json is not a JSON object");
   }
-  const record = value as { name?: unknown; version?: unknown };
+  const record = value;
   if (typeof record.name !== "string") {
     throw new Error("the plugin package.json names no package");
   }
@@ -378,25 +348,35 @@ export function sourceMarker(snapshot: PackageSnapshot): {
   readonly basedOn?: string;
 } {
   const bytes = snapshot.files.get(SOURCE_MARKER_FILE);
-  if (bytes === undefined) {
+  const record = bytes === undefined ? undefined : jsonObject(bytes);
+  if (record === undefined) {
     return {};
   }
-  let value: unknown;
-  try {
-    value = JSON.parse(new TextDecoder().decode(bytes));
-  } catch {
-    return {};
-  }
-  if (typeof value !== "object" || value === null) {
-    return {};
-  }
-  const record = value as { name?: unknown; version?: unknown };
   return {
     ...(typeof record.name === "string" ? { name: record.name } : {}),
     ...(typeof record.version === "string" && isContentHash(record.version)
       ? { basedOn: record.version }
       : {}),
   };
+}
+
+function jsonObject(bytes: Uint8Array): Record<string, unknown> | undefined {
+  try {
+    const value: unknown = JSON.parse(new TextDecoder().decode(bytes));
+    return isObject(value) ? value : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+function parseJson(text: string, label: string): unknown {
+  try {
+    return JSON.parse(text);
+  } catch (error) {
+    throw new Error(`${label} is not valid JSON: ${String(error)}`, {
+      cause: error,
+    });
+  }
 }
 
 /** A copy with the checkout marker removed; the marker is session metadata. */
@@ -417,14 +397,14 @@ export async function writeVersionSnapshot(
   await rm(temporary, { recursive: true, force: true });
   await mkdir(temporary, { recursive: true, mode: 0o700 });
   try {
-    for (const path of [...snapshot.directories].sort(compare)) {
+    for (const path of [...snapshot.directories].sort(compareText)) {
       await mkdir(join(temporary, ...safeSegments(path)), {
         recursive: true,
         mode: 0o700,
       });
     }
     const files = [...snapshot.files].sort(([left], [right]) =>
-      compare(left, right),
+      compareText(left, right),
     );
     for (const [path, bytes] of files) {
       const target = join(temporary, ...safeSegments(path));
@@ -453,7 +433,7 @@ export async function readVersionSnapshot(
     const absolute =
       prefix === "" ? directory : join(directory, ...safeSegments(prefix));
     const entries = (await readdir(absolute, { withFileTypes: true })).sort(
-      (left, right) => compare(left.name, right.name),
+      (left, right) => compareText(left.name, right.name),
     );
     for (const entry of entries) {
       const path = prefix === "" ? entry.name : `${prefix}/${entry.name}`;
@@ -518,7 +498,7 @@ export function resolveStoredVersion(
   }
   return hashes
     .sort((left, right) =>
-      compare(
+      compareText(
         meta.versions[left]?.createdAt ?? "",
         meta.versions[right]?.createdAt ?? "",
       ),
@@ -546,7 +526,7 @@ export async function directoryExists(path: string): Promise<boolean> {
   }
 }
 
-let storeTail: Promise<unknown> = Promise.resolve();
+const storeQueue = new SerialQueue();
 
 /**
  * Serialize store writes in this process. The profile's own write lock
@@ -554,10 +534,5 @@ let storeTail: Promise<unknown> = Promise.resolve();
  * consistent across a staging snapshot, its install, and the latest update.
  */
 export function withStoreLock<T>(task: () => Promise<T>): Promise<T> {
-  const run = storeTail.then(task, task);
-  storeTail = run.then(
-    () => undefined,
-    () => undefined,
-  );
-  return run;
+  return storeQueue.run(undefined, task);
 }

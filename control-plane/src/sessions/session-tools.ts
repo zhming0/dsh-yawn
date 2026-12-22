@@ -40,6 +40,9 @@ import type { ContentBlock } from "@deepseek-ai/dsh-llm";
 import type { SessionId } from "@deepseek-ai/dsh-session";
 import type { JsonValue } from "@deepseek-ai/dsh-util-values";
 
+import { errorMessage } from "../core/errors.js";
+import type { AgentPresetsLike } from "../core/types.js";
+import { isRecord } from "../core/validation.js";
 import type { SessionProfileView } from "../sandbox/session-profile-remote.js";
 import { registerPerAgentTools } from "../tools/per-agent.js";
 import {
@@ -110,61 +113,90 @@ export interface SessionToolDeps {
 /** A JSON object this module builds for a tool result. */
 type JsonRecord = { [key: string]: JsonValue };
 
+/** The output shape every session tool shares: pretty-printed JSON text. */
+function jsonOutput() {
+  return {
+    schema: { type: "json" as const },
+    render: (_args: unknown, value: unknown) => textValue(value),
+  };
+}
+
+function textParam(description: string): {
+  type: "string";
+  description: string;
+} {
+  return { type: "string", description };
+}
+
+function requiredTextParam(description: string): {
+  type: "string";
+  required: true;
+  description: string;
+} {
+  return { type: "string", required: true, description };
+}
+
+function modeParam(description: string): {
+  type: "string";
+  enum: ["queue", "steer"];
+  description: string;
+} {
+  return { type: "string", enum: ["queue", "steer"], description };
+}
+
+function integerParam(description: string): {
+  type: "integer";
+  description: string;
+} {
+  return { type: "integer", description };
+}
+
+function simpleTool(
+  name: string,
+  description: string,
+  run: () => unknown,
+): ToolDefinition {
+  return defineTool({
+    name,
+    host: "independent",
+    description,
+    parameters: {},
+    output: jsonOutput(),
+    async execute() {
+      return (await run()) as JsonValue;
+    },
+  });
+}
+
 /**
  * Build the tool definitions once; the same stateless definitions register in
  * every eligible agent's scope.
  */
 export function createSessionTools(deps: SessionToolDeps): ToolDefinition[] {
-  const listWorkspaces = defineTool({
-    name: "list_workspaces",
-    host: "independent",
-    description:
-      "List DSH workspaces with their ids, titles, paths, and session counts. Use a workspace_id with create_session.",
-    parameters: {},
-    output: {
-      schema: { type: "json" },
-      render: (_args, value) => textValue(value),
-    },
-    async execute() {
-      return deps.workspaces.list().map((workspace) => ({
+  const listWorkspaces = simpleTool(
+    "list_workspaces",
+    "List DSH workspaces with their ids, titles, paths, and session counts. Use a workspace_id with create_session.",
+    () =>
+      deps.workspaces.list().map((workspace) => ({
         workspace_id: String(workspace.id),
         title: workspace.title,
         path: workspace.path,
         session_count: workspace.sessionIds.length,
         scratch: workspace.path === deps.scratchWorkspace,
-      }));
-    },
-  });
+      })),
+  );
 
-  const listModels = defineTool({
-    name: "list_models",
-    host: "independent",
-    description:
-      "List routable provider/model routes and the deployment default. Use a provider and model id as the model argument of create_session.",
-    parameters: {},
-    output: {
-      schema: { type: "json" },
-      render: (_args, value) => textValue(value),
-    },
-    async execute() {
-      return (await deps.models.catalog()) as unknown as JsonValue;
-    },
-  });
+  const listModels = simpleTool(
+    "list_models",
+    "List routable provider/model routes and the deployment default. Use a provider and model id as the model argument of create_session.",
+    () => deps.models.catalog(),
+  );
 
-  const listSandboxProfiles = defineTool({
-    name: "list_sandbox_profiles",
-    host: "independent",
-    description:
-      "List sandbox profile names and backends, plus the deployment default. Use a name as the sandbox_profile argument of create_session.",
-    parameters: {},
-    output: {
-      schema: { type: "json" },
-      render: (_args, value) => textValue(value),
-    },
-    async execute() {
-      return (await deps.sandbox.listSandboxProfiles()) as unknown as JsonValue;
-    },
-  });
+  const listSandboxProfiles = simpleTool(
+    "list_sandbox_profiles",
+    "List sandbox profile names and backends, plus the deployment default. Use a name as the sandbox_profile argument of create_session.",
+    () => deps.sandbox.listSandboxProfiles(),
+  );
 
   const createSession = defineTool({
     name: "create_session",
@@ -172,110 +204,79 @@ export function createSessionTools(deps: SessionToolDeps): ToolDefinition[] {
     description:
       "Create a new top-level DSH session in a workspace (Scratch by default). The session runs in its own sandbox and appears in the Web UI. Optionally send a first message; without one the session stays idle until message_session. Returns the new session_id.",
     parameters: {
-      workspace_id: {
-        type: "string",
-        description:
-          "Workspace id from list_workspaces. Defaults to the Scratch workspace.",
-      },
-      workspace: {
-        type: "string",
-        description:
-          "Workspace id, title, or path, used only when workspace_id is omitted.",
-      },
-      cwd: {
-        type: "string",
-        description:
-          "Host directory for an ungrouped session. Prefer workspace_id; this is not a sandbox path.",
-      },
-      title: {
-        type: "string",
-        description: "Title shown in the Web UI. Optional.",
-      },
-      prompt: {
-        type: "string",
-        description:
-          "First message to send to the new session. Optional; the message carries the calling session id.",
-      },
-      mode: {
-        type: "string",
-        enum: ["queue", "steer"],
-        description:
-          "How the first prompt enters the session: queue for its next turn, or steer to interrupt. Defaults to queue.",
-      },
-      agent_preset: {
-        type: "string",
-        description:
-          "Agent preset id for the new session. Optional; uses the deployment default. Use a preset with these session tools if the child should report back.",
-      },
-      sandbox_profile: {
-        type: "string",
-        description:
-          "Sandbox profile name from list_sandbox_profiles. Optional; uses the deployment default.",
-      },
+      workspace_id: textParam(
+        "Workspace id from list_workspaces. Defaults to the Scratch workspace.",
+      ),
+      workspace: textParam(
+        "Workspace id, title, or path, used only when workspace_id is omitted.",
+      ),
+      cwd: textParam(
+        "Host directory for an ungrouped session. Prefer workspace_id; this is not a sandbox path.",
+      ),
+      title: textParam("Title shown in the Web UI. Optional."),
+      prompt: textParam(
+        "First message to send to the new session. Optional; the message carries the calling session id.",
+      ),
+      mode: modeParam(
+        "How the first prompt enters the session: queue for its next turn, or steer to interrupt. Defaults to queue.",
+      ),
+      agent_preset: textParam(
+        "Agent preset id for the new session. Optional; uses the deployment default. Use a preset with these session tools if the child should report back.",
+      ),
+      sandbox_profile: textParam(
+        "Sandbox profile name from list_sandbox_profiles. Optional; uses the deployment default.",
+      ),
       model: {
         type: "object",
         additionalProperties: false,
         properties: {
-          provider: {
-            type: "string",
-            required: true,
-            description: "Provider id from list_models.",
-          },
-          model: {
-            type: "string",
-            required: true,
-            description: "Model id from list_models.",
-          },
-          reasoning_effort: {
-            type: "string",
-            description: "Reasoning effort id from list_models. Optional.",
-          },
+          provider: requiredTextParam("Provider id from list_models."),
+          model: requiredTextParam("Model id from list_models."),
+          reasoning_effort: textParam(
+            "Reasoning effort id from list_models. Optional.",
+          ),
         },
         description:
           "Session model. Optional; uses the deployment default. Selecting a model also updates that default, as the Web UI model picker does.",
       },
     },
-    output: {
-      schema: { type: "json" },
-      render: (_args, value) => textValue(value),
-    },
+    output: jsonOutput(),
     async execute(args, exec) {
       const agent = callingAgent(exec);
       const placement = resolvePlacement(args, deps);
-      if (args.sandbox_profile !== undefined) {
-        const profiles = await deps.sandbox.listSandboxProfiles();
-        if (
-          !profiles.profiles.some(
-            (profile) => profile.name === args.sandbox_profile,
-          )
-        ) {
-          throw new Error(
-            `unknown sandbox profile "${args.sandbox_profile}"; call list_sandbox_profiles first`,
-          );
-        }
+      const { model, sandbox_profile: sandboxProfile, title, prompt } = args;
+      if (
+        sandboxProfile !== undefined &&
+        !(await deps.sandbox.listSandboxProfiles()).profiles.some(
+          (profile) => profile.name === sandboxProfile,
+        )
+      ) {
+        throw new Error(
+          `unknown sandbox profile "${sandboxProfile}"; call list_sandbox_profiles first`,
+        );
       }
-      if (args.model !== undefined) {
+      if (model !== undefined) {
         const catalog: ModelCatalog = await deps.models.catalog();
         const provider = catalog.groups.find(
-          (group) => group.id === args.model?.provider,
+          (group) => group.id === model.provider,
         );
         const route = provider?.models.find(
-          (candidate) => candidate.id === args.model?.model,
+          (candidate) => candidate.id === model.model,
         );
         if (route === undefined) {
           throw new Error(
-            `model "${args.model.provider}/${args.model.model}" is not available; call list_models first`,
+            `model "${model.provider}/${model.model}" is not available; call list_models first`,
           );
         }
         if (
-          args.model.reasoning_effort !== undefined &&
+          model.reasoning_effort !== undefined &&
           route.reasoning !== undefined &&
           !route.reasoning.efforts.some(
-            (effort) => effort.id === args.model?.reasoning_effort,
+            (effort) => effort.id === model.reasoning_effort,
           )
         ) {
           throw new Error(
-            `model "${args.model.provider}/${args.model.model}" has no reasoning effort "${args.model.reasoning_effort}"; call list_models first`,
+            `model "${model.provider}/${model.model}" has no reasoning effort "${model.reasoning_effort}"; call list_models first`,
           );
         }
       }
@@ -297,27 +298,27 @@ export function createSessionTools(deps: SessionToolDeps): ToolDefinition[] {
       };
 
       let settingsFailed = false;
-      if (args.sandbox_profile !== undefined) {
+      if (sandboxProfile !== undefined) {
         try {
           const profile = await deps.sandbox.setSessionProfile(
             String(sessionId),
-            args.sandbox_profile,
+            sandboxProfile,
           );
           result.sandbox_profile = profile.selected;
         } catch (error) {
-          result.sandbox_profile_error = describeError(error);
+          result.sandbox_profile_error = errorMessage(error);
           settingsFailed = true;
         }
       }
-      if (args.model !== undefined) {
+      if (model !== undefined) {
         try {
           const selected = await deps.sessions.selectModel({
             sessionId,
-            provider: args.model.provider,
-            model: args.model.model,
-            ...(args.model.reasoning_effort === undefined
+            provider: model.provider,
+            model: model.model,
+            ...(model.reasoning_effort === undefined
               ? {}
-              : { reasoningEffort: args.model.reasoning_effort }),
+              : { reasoningEffort: model.reasoning_effort }),
           });
           result.model = {
             provider: selected.selected.provider,
@@ -327,36 +328,32 @@ export function createSessionTools(deps: SessionToolDeps): ToolDefinition[] {
               : { reasoning_effort: selected.selected.reasoningEffort }),
           };
         } catch (error) {
-          result.model_error = describeError(error);
+          result.model_error = errorMessage(error);
           settingsFailed = true;
         }
       }
 
-      if (args.title !== undefined) {
+      if (title !== undefined) {
         try {
           result.title = (
-            await deps.sessions.rename({ sessionId, title: args.title })
+            await deps.sessions.rename({ sessionId, title })
           ).title;
         } catch (error) {
-          result.title_error = describeError(error);
+          result.title_error = errorMessage(error);
         }
       }
 
-      if (
-        !settingsFailed &&
-        args.prompt !== undefined &&
-        args.prompt.trim() !== ""
-      ) {
+      if (!settingsFailed && prompt !== undefined && prompt.trim() !== "") {
         try {
           await sendMessage(deps.sessions, {
             sessionId,
-            text: args.prompt,
+            text: prompt,
             mode: args.mode ?? "queue",
             callerId: String(agent.id),
             signal: withTimeout(exec.signal, 30_000),
           });
         } catch (error) {
-          result.prompt_error = describeError(error);
+          result.prompt_error = errorMessage(error);
         }
       }
       return result;
@@ -369,42 +366,25 @@ export function createSessionTools(deps: SessionToolDeps): ToolDefinition[] {
     description:
       "Send a message to another top-level session. mode=queue adds it to the target's inbox for its next turn; mode=steer interrupts its current turn. The message carries the calling session id so the target can reply.",
     parameters: {
-      session_id: {
-        type: "string",
-        required: true,
-        description: "Target session id.",
-      },
-      text: {
-        type: "string",
-        required: true,
-        description: "Message text.",
-      },
-      mode: {
-        type: "string",
-        enum: ["queue", "steer"],
-        description:
-          "queue adds the message to the target's inbox for its next turn; steer interrupts its current turn. Defaults to queue.",
-      },
+      session_id: requiredTextParam("Target session id."),
+      text: requiredTextParam("Message text."),
+      mode: modeParam(
+        "queue adds the message to the target's inbox for its next turn; steer interrupts its current turn. Defaults to queue.",
+      ),
     },
-    output: {
-      schema: { type: "json" },
-      render: (_args, value) => textValue(value),
-    },
+    output: jsonOutput(),
     async execute(args, exec) {
       const agent = callingAgent(exec);
-      const sessionId = targetSessionId(
-        args.session_id,
-        agent,
-        "send a message to",
-      );
+      const { mode, session_id: targetId, text } = args;
+      const sessionId = targetSessionId(targetId, agent, "send a message to");
       await sendMessage(deps.sessions, {
         sessionId,
-        text: args.text,
-        mode: args.mode ?? "queue",
+        text,
+        mode: mode ?? "queue",
         callerId: String(agent.id),
         signal: withTimeout(exec.signal, 30_000),
       });
-      return { accepted: true, session_id: args.session_id };
+      return { accepted: true, session_id: targetId };
     },
   });
 
@@ -414,25 +394,18 @@ export function createSessionTools(deps: SessionToolDeps): ToolDefinition[] {
     description:
       "Wait up to timeout_seconds for a session to become idle. It waits briefly after a prompt so a just-started turn is not mistaken for idle. When the session is idle, the result includes its last assistant message as untrusted text, so the caller can collect the child's answer without reading its transcript. If it reports running=true with timed_out=true, call wait_session again.",
     parameters: {
-      session_id: {
-        type: "string",
-        required: true,
-        description: "Session id to wait for.",
-      },
-      timeout_seconds: {
-        type: "integer",
-        description: "Maximum wait in seconds, 1-50. Defaults to 30.",
-      },
+      session_id: requiredTextParam("Session id to wait for."),
+      timeout_seconds: integerParam(
+        "Maximum wait in seconds, 1-50. Defaults to 30.",
+      ),
     },
-    output: {
-      schema: { type: "json" },
-      render: (_args, value) => textValue(value),
-    },
+    output: jsonOutput(),
     timeoutMs: 55_000,
     async execute(args, exec) {
       const agent = callingAgent(exec);
-      const sessionId = targetSessionId(args.session_id, agent, "wait for");
-      const timeout = clamp(args.timeout_seconds ?? 30, 1, 50);
+      const { session_id: targetId, timeout_seconds: timeoutSeconds } = args;
+      const sessionId = targetSessionId(targetId, agent, "wait for");
+      const timeout = clamp(timeoutSeconds ?? 30, 1, 50);
       const deadline = Date.now() + timeout * 1_000;
       let checks = 0;
       let observedRunning = false;
@@ -443,25 +416,20 @@ export function createSessionTools(deps: SessionToolDeps): ToolDefinition[] {
           withTimeout(exec.signal, 10_000),
         );
         if (row === undefined) {
-          throw new Error(`session "${args.session_id}" not found`);
+          throw new Error(`session "${targetId}" not found`);
         }
         if (row.origin === "subagent") {
           throw new Error(
-            `session "${args.session_id}" is a subagent; its parent session manages it`,
+            `session "${targetId}" is a subagent; its parent session manages it`,
           );
         }
         if (row.running) {
           observedRunning = true;
         } else if (observedRunning || checks > 0) {
-          return idleWaitResult(
-            deps.sessions,
-            args.session_id,
-            row,
-            exec.signal,
-          );
+          return idleWaitResult(deps.sessions, targetId, row, exec.signal);
         }
         if (Date.now() >= deadline) {
-          return waitResult(args.session_id, row, true);
+          return waitResult(targetId, row, true);
         }
         checks += 1;
         await sleep(500, exec.signal);
@@ -475,21 +443,17 @@ export function createSessionTools(deps: SessionToolDeps): ToolDefinition[] {
     description:
       "Interrupt the session's active turn: the current model response and any tool calls it is running. Queued and steering messages are kept, and the session stays alive and can run again. This does not delete or stop the session.",
     parameters: {
-      session_id: {
-        type: "string",
-        required: true,
-        description: "Session id whose active turn should be interrupted.",
-      },
+      session_id: requiredTextParam(
+        "Session id whose active turn should be interrupted.",
+      ),
     },
-    output: {
-      schema: { type: "json" },
-      render: (_args, value) => textValue(value),
-    },
+    output: jsonOutput(),
     async execute(args, exec) {
       const agent = callingAgent(exec);
-      const sessionId = targetSessionId(args.session_id, agent, "interrupt");
+      const { session_id: targetId } = args;
+      const sessionId = targetSessionId(targetId, agent, "interrupt");
       const result = deps.sessions.cancel({ sessionId });
-      return { accepted: result.accepted, session_id: args.session_id };
+      return { accepted: result.accepted, session_id: targetId };
     },
   });
 
@@ -505,11 +469,6 @@ export function createSessionTools(deps: SessionToolDeps): ToolDefinition[] {
 }
 
 export const name = "session-tools";
-
-interface AgentPresetsLike {
-  /** The preset a live agent runs, or undefined when it runs none. */
-  composedPreset(ctx: Context): string | undefined;
-}
 
 export function apply(ctx: Context, config: Config): void {
   ctx.inject(
@@ -589,7 +548,7 @@ async function idleWaitResult(
     if (callerSignal.aborted) {
       throw error;
     }
-    result.last_message_error = describeError(error);
+    result.last_message_error = errorMessage(error);
   }
   return result;
 }
@@ -778,9 +737,7 @@ function blocksText(value: unknown): string | undefined {
 }
 
 function asRecord(value: unknown): Record<string, unknown> | undefined {
-  return typeof value === "object" && value !== null && !Array.isArray(value)
-    ? (value as Record<string, unknown>)
-    : undefined;
+  return isRecord(value) ? value : undefined;
 }
 
 function truncate(text: string, max: number): string {
@@ -804,11 +761,10 @@ function withTimeout(signal: AbortSignal, ms: number): AbortSignal {
 }
 
 function sleep(ms: number, signal: AbortSignal): Promise<void> {
+  if (signal.aborted) {
+    return Promise.reject(abortReason(signal));
+  }
   return new Promise((resolve, reject) => {
-    if (signal.aborted) {
-      reject(abortReason(signal));
-      return;
-    }
     const timer = setTimeout(() => {
       signal.removeEventListener("abort", onAbort);
       resolve();
@@ -818,16 +774,9 @@ function sleep(ms: number, signal: AbortSignal): Promise<void> {
       reject(abortReason(signal));
     }
     signal.addEventListener("abort", onAbort, { once: true });
-    if (signal.aborted) {
-      onAbort();
-    }
   });
 }
 
 function abortReason(signal: AbortSignal): Error {
   return signal.reason instanceof Error ? signal.reason : new Error("aborted");
-}
-
-function describeError(error: unknown): string {
-  return error instanceof Error ? error.message : String(error);
 }

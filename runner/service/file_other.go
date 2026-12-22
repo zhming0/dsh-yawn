@@ -15,7 +15,3 @@ func version(info os.FileInfo) string {
 	_, _ = fmt.Fprintf(hash, "%d:%d:%d", info.Size(), info.ModTime().UnixNano(), info.Mode())
 	return hex.EncodeToString(hash.Sum(nil))
 }
-
-func executableFile(info os.FileInfo) bool {
-	return !info.IsDir() && info.Mode()&0111 != 0
-}

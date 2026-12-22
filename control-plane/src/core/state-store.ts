@@ -1,5 +1,5 @@
-import { chmod, mkdir, readFile, rename, writeFile } from "node:fs/promises";
-import { dirname } from "node:path";
+import { JsonStateFile } from "./atomic-file.js";
+import { isObject, isRecord } from "./validation.js";
 
 import type { SessionRecord } from "./types.js";
 
@@ -28,20 +28,19 @@ export class SessionStore {
     pendingProfiles: {},
     disabledMcpServers: {},
   };
-  private writeChain: Promise<void> = Promise.resolve();
+  private readonly file: JsonStateFile<StateFile>;
 
-  constructor(private readonly path: string) {}
+  constructor(path: string) {
+    this.file = new JsonStateFile(path, parseState, () => ({
+      version: 1,
+      sessions: {},
+      pendingProfiles: {},
+      disabledMcpServers: {},
+    }));
+  }
 
   async initialize(): Promise<void> {
-    await mkdir(dirname(this.path), { recursive: true, mode: 0o700 });
-    try {
-      const parsed = JSON.parse(await readFile(this.path, "utf8")) as unknown;
-      this.state = parseState(parsed);
-    } catch (error) {
-      if (!isNotFound(error)) {
-        throw error;
-      }
-    }
+    this.state = await this.file.initialize();
   }
 
   get(sessionId: string): SessionRecord | undefined {
@@ -108,45 +107,20 @@ export class SessionStore {
   }
 
   private persist(): Promise<void> {
-    const snapshot = `${JSON.stringify(this.state, null, 2)}\n`;
-    // Chain off a handled promise: a write that failed (a full or read-only
-    // state directory) must not reject every write that follows it.
-    this.writeChain = this.writeChain
-      .catch(() => undefined)
-      .then(async () => {
-        const temporary = `${this.path}.${process.pid}.tmp`;
-        await writeFile(temporary, snapshot, { mode: 0o600 });
-        await chmod(temporary, 0o600);
-        await rename(temporary, this.path);
-      });
-    return this.writeChain;
+    return this.file.write(this.state);
   }
 }
 
 function parseState(value: unknown): StateFile {
-  if (
-    typeof value !== "object" ||
-    value === null ||
-    !("version" in value) ||
-    value.version !== 1 ||
-    !("sessions" in value) ||
-    typeof value.sessions !== "object" ||
-    value.sessions === null
-  ) {
+  if (!isRecord(value) || value.version !== 1 || !isObject(value.sessions)) {
     throw new Error("sandbox session state has an unsupported format");
   }
-  const pendingProfiles =
-    "pendingProfiles" in value &&
-    typeof value.pendingProfiles === "object" &&
-    value.pendingProfiles !== null
-      ? (value.pendingProfiles as Record<string, string>)
-      : {};
-  const disabledMcpServers =
-    "disabledMcpServers" in value &&
-    typeof value.disabledMcpServers === "object" &&
-    value.disabledMcpServers !== null
-      ? (value.disabledMcpServers as Record<string, string[]>)
-      : {};
+  const pendingProfiles = isObject(value.pendingProfiles)
+    ? (value.pendingProfiles as Record<string, string>)
+    : {};
+  const disabledMcpServers = isObject(value.disabledMcpServers)
+    ? (value.disabledMcpServers as Record<string, string[]>)
+    : {};
   return {
     version: 1,
     sessions: backfillStartTimes(
@@ -174,8 +148,4 @@ function backfillStartTimes(
     }
   }
   return sessions;
-}
-
-function isNotFound(error: unknown): error is NodeJS.ErrnoException {
-  return error instanceof Error && "code" in error && error.code === "ENOENT";
 }

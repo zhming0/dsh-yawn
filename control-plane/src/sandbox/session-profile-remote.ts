@@ -4,6 +4,9 @@ import type {
   TypertSchema,
 } from "@deepseek-ai/dsh-typert-protocol";
 
+import { describeRemote } from "../core/typert.js";
+import { isRecord } from "../core/validation.js";
+
 export interface SessionProfileOption {
   name: string;
   backend: string;
@@ -39,34 +42,18 @@ export interface SessionProfileRemote {
   ): Promise<RemoteResult<SessionProfileView>>;
 }
 
-const stringSchema: TypertSchema<string> = {
-  parse(value: unknown): string {
-    if (typeof value !== "string") {
-      throw new TypeError("expected a string");
-    }
-    return value;
-  },
-};
-
 const viewSchema: TypertSchema<SessionProfileView> = {
   parse(value: unknown): SessionProfileView {
     if (
-      typeof value !== "object" ||
-      value === null ||
-      !("profiles" in value) ||
+      !isRecord(value) ||
       !Array.isArray(value.profiles) ||
       value.profiles.some(
-        (entry: unknown) =>
-          typeof entry !== "object" ||
-          entry === null ||
-          !("name" in entry) ||
+        (entry) =>
+          !isRecord(entry) ||
           typeof entry.name !== "string" ||
-          !("backend" in entry) ||
           typeof entry.backend !== "string",
       ) ||
-      !("selected" in value) ||
       typeof value.selected !== "string" ||
-      !("locked" in value) ||
       typeof value.locked !== "boolean" ||
       ("withoutSandbox" in value &&
         typeof value.withoutSandbox !== "boolean") ||
@@ -76,37 +63,11 @@ const viewSchema: TypertSchema<SessionProfileView> = {
     ) {
       throw new TypeError("expected a session profile view");
     }
-    return value as SessionProfileView;
+    return value as unknown as SessionProfileView;
   },
 };
 
-function describe(method: string, parameters: string[]): InvocationDescriptor {
-  const id = `@zhming0/dsh-yawn#sandboxManager/${method}`;
-  return {
-    id,
-    service: "sandboxManager",
-    namespace: "sandboxManager",
-    method,
-    invocation: { kind: "direct" },
-    parameters: parameters.map((name) => ({
-      name,
-      wire: name,
-      source: "json",
-      codec: {
-        mode: "strict",
-        typeSymbol: `${id}:${name}`,
-        create: () => stringSchema,
-      },
-    })),
-    result: {
-      mode: "strict",
-      typeSymbol: `${id}:result`,
-      create: () => viewSchema,
-    },
-  };
-}
-
 export const sessionProfileDescriptors: InvocationDescriptor[] = [
-  describe("getSessionProfile", ["sessionId"]),
-  describe("setSessionProfile", ["sessionId", "profile"]),
+  describeRemote("getSessionProfile", ["sessionId"], viewSchema),
+  describeRemote("setSessionProfile", ["sessionId", "profile"], viewSchema),
 ];

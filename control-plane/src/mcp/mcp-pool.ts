@@ -2,6 +2,8 @@ import type { Context } from "@deepseek-ai/cordis";
 import * as mcpClient from "@deepseek-ai/dsh-mcp-client";
 import type { ToolsService } from "@deepseek-ai/dsh-tools";
 
+import { SerialQueue } from "../core/async.js";
+import { toError } from "../core/errors.js";
 import type { McpServerView, McpTestResult } from "./mcp-remote.js";
 import type { McpServerEntry, McpServerStore } from "./mcp-store.js";
 import { isToolOfServer, validateMcpServerEntry } from "./mcp-store.js";
@@ -61,8 +63,8 @@ export class McpPool {
   private readonly mounts = new Map<string, LiveMount>();
   /** Probe names in flight; they are not store entries, so sync ignores them. */
   private readonly probes = new Set<string>();
-  /** Serializes mount changes; see {@link serialize}. */
-  private chain: Promise<unknown> = Promise.resolve();
+  /** Serializes mount changes. */
+  private readonly serial = new SerialQueue();
   private probeCount = 0;
 
   constructor(options: McpPoolOptions) {
@@ -75,21 +77,7 @@ export class McpPool {
 
   /** Reconcile every live mount with the stored configuration. */
   async sync(): Promise<void> {
-    await this.serialize(() => this.reconcile());
-  }
-
-  /**
-   * Run one mount-changing operation at a time. Callers reconcile on every
-   * list, and the Web page polls while a mount settles, so two runs could
-   * otherwise interleave a dispose with a mount for the same server.
-   */
-  private serialize<T>(work: () => Promise<T>): Promise<T> {
-    const run = this.chain.then(work, work);
-    this.chain = run.then(
-      () => undefined,
-      () => undefined,
-    );
-    return run;
+    await this.serial.run(undefined, () => this.reconcile());
   }
 
   private async reconcile(): Promise<void> {
@@ -191,7 +179,7 @@ export class McpPool {
 
   /** Remount one server, so a row can recover after its reconnect budget ran out. */
   async retry(serverName: string): Promise<void> {
-    await this.serialize(async () => {
+    await this.serial.run(undefined, async () => {
       await this.unmount(serverName);
       const entry = this.store.get(serverName);
       if (entry !== undefined && this.mountable(entry)) {
@@ -436,7 +424,7 @@ function withTimeout<T>(value: PromiseLike<T>, ms: number): Promise<T> {
       },
       (reason: unknown) => {
         clearTimeout(timer);
-        reject(reason instanceof Error ? reason : new Error(String(reason)));
+        reject(toError(reason));
       },
     );
   });

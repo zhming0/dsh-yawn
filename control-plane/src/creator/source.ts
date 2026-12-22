@@ -34,6 +34,8 @@ import z from "@deepseek-ai/schemastery";
 
 import { FileType } from "../gen/dsh/yawn/v1/runner_pb.js";
 import type { RunnerClient } from "../core/runner-client.js";
+import { compareText } from "../core/text.js";
+import type { AgentPresetsLike } from "../core/types.js";
 import type { SandboxManager } from "../sandbox/manager/sandbox-manager.js";
 import { registerPerAgentTools } from "../tools/per-agent.js";
 import { isInsideSandboxWorkspace } from "../sandbox/sandbox-path.js";
@@ -54,11 +56,6 @@ export interface PluginSourceDeps {
   readonly sandbox: SandboxManager;
 }
 
-interface AgentPresetsLike {
-  /** The preset a live agent runs, or undefined when it runs none. */
-  composedPreset(ctx: Context): string | undefined;
-}
-
 /** Presets that see the source tool unless the row config names another list. */
 export const DEFAULT_PRESETS = ["cordis"] as const;
 
@@ -73,10 +70,6 @@ export interface Config {
 export const Config = z.object({
   presets: z.array(z.string()).default([...DEFAULT_PRESETS]),
 }) as z<Partial<Config>, Config>;
-
-function json(value: unknown): string {
-  return JSON.stringify(value);
-}
 
 /** One sorted version list, newest first. */
 function versionsOf(
@@ -154,7 +147,7 @@ export function createPluginSourceTools(
     },
     output: {
       schema: { type: "json" },
-      render: (_args, value) => [{ type: "text", text: json(value) }],
+      render: (_args, value) => [{ type: "text", text: JSON.stringify(value) }],
     },
     async execute(args, exec: ToolRunContext) {
       if (exec.agent === undefined) {
@@ -266,7 +259,7 @@ export function createPluginSourceTools(
       }
 
       const files = [...snapshot.files].sort(([left], [right]) =>
-        left < right ? -1 : left > right ? 1 : 0,
+        compareText(left, right),
       );
       const written: string[] = [];
       try {

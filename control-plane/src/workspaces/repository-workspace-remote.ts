@@ -1,8 +1,9 @@
 import type {
   InvocationDescriptor,
   RemoteResult,
-  TypertSchema,
 } from "@deepseek-ai/dsh-typert-protocol";
+
+import { describeRemote, stringSchema } from "../core/typert.js";
 
 /** The namespace map declaration lives in remote-contributions.ts. */
 export interface RepositoryWorkspaceRemote {
@@ -11,42 +12,6 @@ export interface RepositoryWorkspaceRemote {
   ): Promise<RemoteResult<string>>;
 }
 
-const stringSchema: TypertSchema<string> = {
-  parse(value: unknown): string {
-    if (typeof value !== "string") {
-      throw new TypeError("expected a string");
-    }
-    return value;
-  },
-};
-
-const descriptor: InvocationDescriptor = {
-  id: "@zhming0/dsh-yawn#sandboxManager/createRepositoryWorkspace",
-  service: "sandboxManager",
-  namespace: "sandboxManager",
-  method: "createRepositoryWorkspace",
-  invocation: { kind: "direct" },
-  parameters: [
-    {
-      name: "repositoryUrl",
-      wire: "repositoryUrl",
-      source: "json",
-      codec: {
-        mode: "strict",
-        typeSymbol:
-          "@zhming0/dsh-yawn#sandboxManager/createRepositoryWorkspace:repositoryUrl",
-        create: () => stringSchema,
-      },
-    },
-  ],
-  result: {
-    mode: "strict",
-    typeSymbol:
-      "@zhming0/dsh-yawn#sandboxManager/createRepositoryWorkspace:result",
-    create: () => stringSchema,
-  },
-};
-
 export const repositoryWorkspaceDescriptors: InvocationDescriptor[] = [
-  descriptor,
+  describeRemote("createRepositoryWorkspace", ["repositoryUrl"], stringSchema),
 ];

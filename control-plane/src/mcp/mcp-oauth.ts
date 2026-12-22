@@ -10,6 +10,7 @@ import {
   type StoredOAuthTokens,
 } from "@modelcontextprotocol/client";
 
+import { errorMessage } from "../core/errors.js";
 import type { McpServerStore } from "./mcp-store.js";
 
 /**
@@ -232,7 +233,7 @@ export class McpOAuth {
         true,
       );
     } catch (reason) {
-      sendPage(response, 400, "Sign-in failed", describe(reason), false);
+      sendPage(response, 400, "Sign-in failed", errorMessage(reason), false);
     }
   }
 
@@ -284,7 +285,7 @@ export class McpOAuth {
       await this.store.refresh();
     } catch (reason) {
       this.warn(
-        `MCP OAuth renewal could not read the servers: ${describe(reason)}`,
+        `MCP OAuth renewal could not read the servers: ${errorMessage(reason)}`,
       );
       return;
     }
@@ -309,7 +310,7 @@ export class McpOAuth {
             Math.min(renewalRetryMs * 2 ** (attempts - 1), renewalRetryCapMs),
         });
         this.warn(
-          `MCP server ${entry.serverName} could not renew its OAuth access token: ${describe(reason)}`,
+          `MCP server ${entry.serverName} could not renew its OAuth access token: ${errorMessage(reason)}`,
         );
       }
     }
@@ -547,16 +548,15 @@ function originFromHost(host: string | undefined): string | undefined {
 
 /** The callback URL on the origin the browser used for Settings. */
 export function callbackUrl(origin: string): string {
-  let url: URL;
   try {
-    url = new URL(origin);
+    const url = new URL(origin);
+    if (url.protocol === "http:" || url.protocol === "https:") {
+      return new URL(MCP_OAUTH_CALLBACK_PATH, url.origin).href;
+    }
   } catch {
-    throw new Error(`invalid control-plane origin: ${origin}`);
+    // Fall through to the same invalid-origin error as a rejected protocol.
   }
-  if (url.protocol !== "http:" && url.protocol !== "https:") {
-    throw new Error(`invalid control-plane origin: ${origin}`);
-  }
-  return new URL(MCP_OAUTH_CALLBACK_PATH, url.origin).href;
+  throw new Error(`invalid control-plane origin: ${origin}`);
 }
 
 function sendPage(
@@ -589,8 +589,4 @@ function escapeHtml(value: string): string {
     .replaceAll(">", "&gt;")
     .replaceAll('"', "&quot;")
     .replaceAll("'", "&#39;");
-}
-
-function describe(reason: unknown): string {
-  return reason instanceof Error ? reason.message : String(reason);
 }

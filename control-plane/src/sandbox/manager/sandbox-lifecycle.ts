@@ -2,6 +2,7 @@ import { metrics, trace } from "@opentelemetry/api";
 
 import { normalizeRepositoryUrl } from "../../credentials/broker.js";
 import type { Checkpoint, CheckpointStore } from "../checkpoint.js";
+import { SerialQueue } from "../../core/async.js";
 import type { RunnerClient } from "../../core/runner-client.js";
 import type { SessionStore } from "../../core/state-store.js";
 import {
@@ -146,7 +147,8 @@ export class SandboxLifecycle {
     { profile: SandboxProfile; workspace: string }
   >();
 
-  private readonly operations = new Map<string, Promise<void>>();
+  /** Serializes events per session. */
+  private readonly operations = new SerialQueue<string>();
   private readonly hooks: LifecycleHooks[] = [];
 
   constructor(private readonly deps: SandboxLifecycleDependencies) {}
@@ -229,7 +231,7 @@ export class SandboxLifecycle {
     sessionId: string,
     repository: () => Promise<string>,
   ): Promise<RunnerClient> {
-    return this.serialize(sessionId, () =>
+    return this.operations.run(sessionId, () =>
       tracer.startActiveSpan("sandbox.ensure-running", async (span) => {
         try {
           return await this.react(sessionId, {
@@ -255,7 +257,7 @@ export class SandboxLifecycle {
    * the caller re-triggers after turn/end.
    */
   hibernate(sessionId: string, guard?: () => boolean): Promise<boolean> {
-    return this.serialize(sessionId, async () => {
+    return this.operations.run(sessionId, async () => {
       if (guard !== undefined && !guard()) {
         return false;
       }
@@ -271,7 +273,7 @@ export class SandboxLifecycle {
    * re-trigger after turn/end when the guard refuses.
    */
   release(sessionId: string, guard?: () => boolean): Promise<void> {
-    return this.serialize(sessionId, async () => {
+    return this.operations.run(sessionId, async () => {
       if (this.record(sessionId) === undefined) {
         return;
       }
@@ -312,80 +314,28 @@ export class SandboxLifecycle {
       return this.react(sessionId, event);
     }
     if (record === undefined) {
-      return this.whenAbsent(sessionId, event);
+      return event.type === "ensureRunning"
+        ? this.provisionFresh(sessionId, event.repository)
+        : undefined;
     }
-    switch (record.state) {
-      case "running":
-        return this.whenRunning(record, event);
-      case "hibernated":
-        return this.whenHibernated(record, event);
-      case "checkpointed":
-        return this.whenCheckpointed(record, event);
-    }
-  }
-
-  /** Row `absent`: no sandbox exists yet, so there is nothing to stop. */
-  private async whenAbsent(
-    sessionId: string,
-    event: LifecycleEvent,
-  ): Promise<unknown> {
-    switch (event.type) {
-      case "ensureRunning":
-        return this.provisionFresh(sessionId, event.repository);
-      case "hibernate":
-      case "release":
-        return undefined;
-    }
-  }
-
-  /** Row `running`: the sandbox lives; events steer it or stop it. */
-  private async whenRunning(
-    record: RunningRecord,
-    event: LifecycleEvent,
-  ): Promise<unknown> {
-    switch (event.type) {
-      case "ensureRunning":
+    if (record.state === "running") {
+      if (event.type === "ensureRunning") {
         return this.serveRunning(record);
-      case "hibernate":
-        return this.suspendRunning(record);
-      case "release":
-        return this.releaseSession(record);
+      }
+      return event.type === "hibernate"
+        ? this.suspendRunning(record)
+        : this.releaseSession(record);
     }
-  }
-
-  /** Row `hibernated`: the sandbox is parked; ensureRunning wakes it. */
-  private async whenHibernated(
-    record: HibernatedRecord,
-    event: LifecycleEvent,
-  ): Promise<unknown> {
-    switch (event.type) {
-      case "ensureRunning":
-        return this.wakeOrReplace(record, record.repositoryUrl);
-      case "hibernate":
-        // Already parked; a second request changes nothing.
-        return undefined;
-      case "release":
-        return this.releaseSession(record);
+    if (event.type === "hibernate") {
+      // Already parked or checkpointed; a second request changes nothing.
+      return undefined;
     }
-  }
-
-  /**
-   * Row `checkpointed`: no sandbox exists, the work is checkpoint files on
-   * the host; ensureRunning provisions a fresh sandbox and restores it there.
-   */
-  private async whenCheckpointed(
-    record: CheckpointedRecord,
-    event: LifecycleEvent,
-  ): Promise<unknown> {
-    switch (event.type) {
-      case "ensureRunning":
-        return this.restoreCheckpoint(record);
-      case "hibernate":
-        // Nothing is running; a second request changes nothing.
-        return undefined;
-      case "release":
-        return this.releaseSession(record);
+    if (event.type === "release") {
+      return this.releaseSession(record);
     }
+    return record.state === "hibernated"
+      ? this.wakeOrReplace(record, record.repositoryUrl)
+      : this.restoreCheckpoint(record);
   }
 
   /**
@@ -405,9 +355,7 @@ export class SandboxLifecycle {
       throw new Error(`sandbox profile ${selected.name} is not configured`);
     }
     if (profile.backend !== selected.backend) {
-      throw new Error(
-        `sandbox profile ${selected.name} changed while provisioning`,
-      );
+      throw changedWhileProvisioning(selected.name);
     }
     const backend = this.deps.registry.backendOf(profile.name);
     if (backend === undefined) {
@@ -418,9 +366,7 @@ export class SandboxLifecycle {
     try {
       const repositoryUrl = normalizeRepositoryUrl(await repository());
       if (this.deps.registry.backendOf(profile.name) !== backend) {
-        throw new Error(
-          `sandbox profile ${profile.name} changed while provisioning`,
-        );
+        throw changedWhileProvisioning(profile.name);
       }
       const record = await this.provision(
         sessionId,
@@ -620,17 +566,16 @@ export class SandboxLifecycle {
     sessionId: string,
     profile: SandboxProfile,
     repositoryUrl: string,
-    workspace?: string,
-    expectedBackend?: SandboxBackend,
+    workspace: string,
+    expectedBackend: SandboxBackend,
   ): Promise<RunningRecord> {
-    const resolved = workspace ?? this.deps.workspaceForProfile(profile);
-    this.provisioning.set(sessionId, { profile, workspace: resolved });
+    this.provisioning.set(sessionId, { profile, workspace });
     try {
       const record = await this.claimSandbox(
         sessionId,
         profile,
         repositoryUrl,
-        resolved,
+        workspace,
         expectedBackend,
       );
       await this.deps.store.set(record);
@@ -649,17 +594,15 @@ export class SandboxLifecycle {
     sessionId: string,
     profile: SandboxProfile,
     repositoryUrl: string,
-    workspace?: string,
-    expectedBackend?: SandboxBackend,
+    workspace: string,
+    expectedBackend: SandboxBackend,
   ): Promise<RunningRecord> {
     const backend = this.deps.registry.backendOf(profile.name);
     if (backend === undefined) {
       throw new Error(`unreachable: no backend for profile ${profile.name}`);
     }
-    if (expectedBackend !== undefined && backend !== expectedBackend) {
-      throw new Error(
-        `sandbox profile ${profile.name} changed while provisioning`,
-      );
+    if (backend !== expectedBackend) {
+      throw changedWhileProvisioning(profile.name);
     }
     const started = Date.now();
     const handle = await backend.provision({ sessionId, repositoryUrl });
@@ -669,7 +612,7 @@ export class SandboxLifecycle {
       sessionId,
       backend: backend.name,
       profile: profile.name,
-      workspace: workspace ?? this.deps.workspaceForProfile(profile),
+      workspace,
       platform: profile.platform ?? "linux",
       sandboxId: handle.sandboxId,
       reference: handle.reference,
@@ -913,24 +856,8 @@ export class SandboxLifecycle {
       new Date(record.expiresAt).getTime() <= Date.now()
     );
   }
+}
 
-  /** Run one operation under the session's exclusive lock. */
-  private serialize<T>(
-    sessionId: string,
-    operation: () => Promise<T>,
-  ): Promise<T> {
-    const previous = this.operations.get(sessionId) ?? Promise.resolve();
-    const result = previous.catch(() => {}).then(operation);
-    const tail = result.then(
-      () => {},
-      () => {},
-    );
-    this.operations.set(sessionId, tail);
-    void tail.finally(() => {
-      if (this.operations.get(sessionId) === tail) {
-        this.operations.delete(sessionId);
-      }
-    });
-    return result;
-  }
+function changedWhileProvisioning(profileName: string): Error {
+  return new Error(`sandbox profile ${profileName} changed while provisioning`);
 }

@@ -13,9 +13,7 @@ import {
   withoutHiddenMcpSections,
   type SessionHiddenServers,
 } from "../../src/mcp/mcp-tool-exclusion.js";
-
-const flush = (): Promise<void> =>
-  new Promise((resolve) => setImmediate(resolve));
+import { flush } from "../support/fakes.js";
 
 interface RestrictCall {
   deny: string[];
@@ -122,6 +120,28 @@ function makeHarness(
   };
 }
 
+async function mount(
+  harness: ReturnType<typeof makeHarness>,
+  options: {
+    existing?: boolean;
+    excludedPresets?: string[];
+    create?: boolean;
+  } = {},
+): Promise<void> {
+  if (options.existing === true) {
+    harness.agents.list = () => [harness.agent];
+  }
+  apply(harness.ctx, {
+    excludedPresets: options.excludedPresets ?? ["minimal"],
+  });
+  await flush();
+  if (options.create !== false) {
+    agentEvents(harness.ctx, harness.agent).emit("agent/created", {
+      source: "startup",
+    });
+  }
+}
+
 describe("isMcpToolName", () => {
   it("matches server tools and the shared resource tools", () => {
     expect(isMcpToolName("mcp__buildkite__list_builds")).toBe(true);
@@ -168,11 +188,7 @@ describe("Config", () => {
 describe("apply", () => {
   it("denies MCP tools on a minimal agent and follows registry changes", async () => {
     const harness = makeHarness();
-    apply(harness.ctx, { excludedPresets: ["minimal"] });
-    await flush();
-    agentEvents(harness.ctx, harness.agent).emit("agent/created", {
-      source: "startup",
-    });
+    await mount(harness);
 
     expect(harness.restrictions.map((call) => call.deny)).toEqual([
       ["mcp__buildkite__list_builds", "read_mcp_resource"],
@@ -198,40 +214,25 @@ describe("apply", () => {
 
   it("covers agents that already exist when the row mounts", async () => {
     const harness = makeHarness();
-    harness.agents.list = () => [harness.agent];
-    apply(harness.ctx, { excludedPresets: ["minimal"] });
-    await flush();
+    await mount(harness, { existing: true, create: false });
     expect(harness.restrictions).toHaveLength(1);
   });
 
   it("leaves other presets alone", async () => {
     const harness = makeHarness({ preset: "standard" });
-    apply(harness.ctx, { excludedPresets: ["minimal"] });
-    await flush();
-    agentEvents(harness.ctx, harness.agent).emit("agent/created", {
-      source: "startup",
-    });
+    await mount(harness);
     expect(harness.restrictions).toHaveLength(0);
   });
 
   it("does nothing when the agent runs no preset", async () => {
     const harness = makeHarness({ preset: undefined });
-    apply(harness.ctx, { excludedPresets: ["minimal"] });
-    await flush();
-    agentEvents(harness.ctx, harness.agent).emit("agent/created", {
-      source: "startup",
-    });
+    await mount(harness);
     expect(harness.restrictions).toHaveLength(0);
   });
 
   it("follows a preset selected on a blank session", async () => {
     const harness = makeHarness({ preset: "standard" });
-    harness.agents.list = () => [harness.agent];
-    apply(harness.ctx, { excludedPresets: ["minimal"] });
-    await flush();
-    agentEvents(harness.ctx, harness.agent).emit("agent/created", {
-      source: "startup",
-    });
+    await mount(harness, { existing: true });
     expect(harness.restrictions).toHaveLength(0);
 
     // The Web UI picks `minimal` for the blank session. The preset registry
@@ -247,12 +248,7 @@ describe("apply", () => {
 
   it("lifts the restriction when the live preset changes away", async () => {
     const harness = makeHarness();
-    harness.agents.list = () => [harness.agent];
-    apply(harness.ctx, { excludedPresets: ["minimal"] });
-    await flush();
-    agentEvents(harness.ctx, harness.agent).emit("agent/created", {
-      source: "startup",
-    });
+    await mount(harness, { existing: true });
     expect(harness.restrictions).toHaveLength(1);
 
     harness.selectPreset("standard");
@@ -265,23 +261,14 @@ describe("apply", () => {
 
   it("is inert when no preset registry is mounted", async () => {
     const harness = makeHarness({ preset: "minimal", presets: false });
-    harness.agents.list = () => [harness.agent];
-    apply(harness.ctx, { excludedPresets: ["minimal"] });
-    await flush();
-    agentEvents(harness.ctx, harness.agent).emit("agent/created", {
-      source: "startup",
-    });
+    await mount(harness, { existing: true });
     harness.ctx.emit("tools/change");
     expect(harness.restrictions).toHaveLength(0);
   });
 
   it("keeps the previous mask when a new restrict fails", async () => {
     const harness = makeHarness();
-    apply(harness.ctx, { excludedPresets: ["minimal"] });
-    await flush();
-    agentEvents(harness.ctx, harness.agent).emit("agent/created", {
-      source: "startup",
-    });
+    await mount(harness);
     expect(harness.restrictions).toHaveLength(1);
 
     harness.schemaNames.push("mcp__notion__search");
@@ -299,21 +286,13 @@ describe("apply", () => {
 
   it("is inert for an empty excluded list", async () => {
     const harness = makeHarness();
-    apply(harness.ctx, { excludedPresets: [] });
-    await flush();
-    agentEvents(harness.ctx, harness.agent).emit("agent/created", {
-      source: "startup",
-    });
+    await mount(harness, { excludedPresets: [] });
     expect(harness.restrictions).toHaveLength(0);
   });
 
   it("does not restrict an agent disposed before its tools scope is live", async () => {
     const harness = makeHarness({ deferInject: true });
-    apply(harness.ctx, { excludedPresets: ["minimal"] });
-    await flush();
-    agentEvents(harness.ctx, harness.agent).emit("agent/created", {
-      source: "startup",
-    });
+    await mount(harness);
     expect(harness.fiberDisposals[0]).not.toHaveBeenCalled();
 
     agentEvents(harness.ctx, harness.agent).emit("agent/disposed", {});
@@ -326,11 +305,7 @@ describe("apply", () => {
 
   it("drops one agent's policy when it is disposed", async () => {
     const harness = makeHarness();
-    apply(harness.ctx, { excludedPresets: ["minimal"] });
-    await flush();
-    agentEvents(harness.ctx, harness.agent).emit("agent/created", {
-      source: "startup",
-    });
+    await mount(harness);
     agentEvents(harness.ctx, harness.agent).emit("agent/disposed", {});
     expect(harness.fiberDisposals[0]).toHaveBeenCalledTimes(1);
 
@@ -342,8 +317,7 @@ describe("apply", () => {
 describe("mcpToolExclusion service", () => {
   it("reports the preset that hides every MCP tool", async () => {
     const harness = makeHarness({ preset: "minimal" });
-    apply(harness.ctx, { excludedPresets: ["minimal"] });
-    await flush();
+    await mount(harness, { create: false });
 
     const service = harness.ctx.get("mcpToolExclusion");
     expect(service?.excludes(harness.agent)).toBe(true);
@@ -494,9 +468,7 @@ describe("apply with a session choice", () => {
   it("hides the session's servers and follows its changes", async () => {
     const harness = makeHarness({ preset: "standard", disabled: none });
     harness.schemaNames.push("mcp__notion__search");
-    harness.agents.list = () => [harness.agent];
-    apply(harness.ctx, { excludedPresets: ["minimal"] });
-    await flush();
+    await mount(harness, { existing: true, create: false });
     expect(harness.restrictions).toHaveLength(0);
 
     harness.setDisabled({ servers: ["notion"], everyServer: false });
@@ -566,9 +538,7 @@ describe("apply with a session choice", () => {
       disabled: { servers: ["notion"], everyServer: false },
     });
     harness.schemaNames.push("mcp__notion__search");
-    harness.agents.list = () => [harness.agent];
-    apply(harness.ctx, { excludedPresets: ["minimal"] });
-    await flush();
+    await mount(harness, { existing: true, create: false });
     expect(harness.restrictions.map((call) => call.deny)).toEqual([
       ["mcp__notion__search"],
     ]);
@@ -598,8 +568,7 @@ describe("apply with a session choice", () => {
       disabled: (agent) =>
         agent === other ? none : { servers: ["notion"], everyServer: false },
     });
-    apply(harness.ctx, { excludedPresets: ["minimal"] });
-    await flush();
+    await mount(harness, { create: false });
 
     const assembly = {
       sections: [

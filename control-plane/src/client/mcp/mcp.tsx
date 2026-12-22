@@ -1,10 +1,8 @@
 import { useEffect, useState, type CSSProperties, type FormEvent } from "react";
 
 import {
-  Button,
   Checkbox,
   Input,
-  Modal,
   SegmentedControl,
   Switch,
   Tag,
@@ -22,8 +20,7 @@ import { describeError } from "../shared/errors.js";
 import {
   addButtonStyle,
   cardStyle,
-  dialogFormStyle,
-  errorStyle,
+  dialogErrorStyle,
   fieldLabelStyle,
   firstFieldLabelStyle,
   hintStyle,
@@ -31,9 +28,16 @@ import {
   listStyle,
   monoStyle,
   mutedStyle,
-  sectionStyle,
-  titleStyle,
 } from "../shared/settings-page-style.js";
+import {
+  ConfirmActions,
+  ErrorLine,
+  FormModal,
+  LoadingLine,
+  SettingsSection,
+  SmallButton,
+} from "../shared/settings-ui.js";
+import { useSettingsResource } from "../shared/use-settings-resource.js";
 
 interface McpActions {
   listMcpServers: () => Promise<McpServerView[]>;
@@ -46,8 +50,6 @@ interface McpActions {
     origin: string,
   ) => Promise<string>;
 }
-
-interface McpSettingsProps extends SettingsSectionOwnerProps, McpActions {}
 
 /** The open dialog: a new server, or an existing one to edit. */
 type Dialog = { kind: "add" } | { kind: "edit"; server: McpServerView };
@@ -83,23 +85,19 @@ export function McpSettings({
   retryMcpServer,
   testMcpServer,
   startMcpAuthorization,
-}: McpSettingsProps) {
-  const [servers, setServers] = useState<McpServerView[]>();
+}: SettingsSectionOwnerProps & McpActions) {
+  const {
+    settings: servers,
+    pending,
+    error,
+    setError,
+    run,
+    act,
+    reload,
+  } = useSettingsResource(listMcpServers);
   const [signIn, setSignIn] = useState<SignIn>();
   const [dialog, setDialog] = useState<Dialog>();
   const [confirming, setConfirming] = useState<string>();
-  const [pending, setPending] = useState(false);
-  const [error, setError] = useState<string>();
-
-  useEffect(() => {
-    listMcpServers().then(
-      (next) => {
-        setServers(next);
-        setError(undefined);
-      },
-      (reason) => setError(describeError(reason)),
-    );
-  }, [listMcpServers]);
 
   // A mount settles asynchronously, so a server that is still starting is
   // re-read until it reaches a terminal state; otherwise a freshly saved
@@ -110,16 +108,10 @@ export function McpSettings({
       return;
     }
     const timer = setInterval(() => {
-      listMcpServers().then(
-        (next) => {
-          setServers(next);
-          setError(undefined);
-        },
-        (reason) => setError(describeError(reason)),
-      );
+      void reload();
     }, 1_500);
     return () => clearInterval(timer);
-  }, [starting, listMcpServers]);
+  }, [starting, reload]);
 
   // The sign-in finishes in another tab, so the page re-reads until the
   // server's sign-in state moves, the tab is closed, or the control plane
@@ -134,51 +126,25 @@ export function McpSettings({
         return;
       }
       const closed = signIn.tab.closed;
-      listMcpServers().then(
-        (next) => {
-          setServers(next);
-          setError(undefined);
-          const server = next.find(
-            (candidate) => candidate.serverName === signIn.serverName,
+      void reload().then((next) => {
+        if (next === undefined) {
+          return;
+        }
+        const server = next.find(
+          (candidate) => candidate.serverName === signIn.serverName,
+        );
+        if (server === undefined || signInState(server) !== signIn.before) {
+          setSignIn(undefined);
+        } else if (closed) {
+          setSignIn(undefined);
+          setError(
+            `The sign-in for ${signIn.serverName} was closed before it finished.`,
           );
-          if (server === undefined || signInState(server) !== signIn.before) {
-            setSignIn(undefined);
-          } else if (closed) {
-            setSignIn(undefined);
-            setError(
-              `The sign-in for ${signIn.serverName} was closed before it finished.`,
-            );
-          }
-        },
-        (reason) => setError(describeError(reason)),
-      );
+        }
+      });
     }, 1_500);
     return () => clearInterval(timer);
-  }, [signIn, listMcpServers]);
-
-  /** Run one write; the caller decides where a failure shows. */
-  const run = async (action: () => Promise<McpServerView[]>) => {
-    setPending(true);
-    try {
-      const next = await action();
-      setServers(next);
-      return next;
-    } finally {
-      setPending(false);
-    }
-  };
-
-  /** A card action: failures show under the list. */
-  const act = async (action: () => Promise<McpServerView[]>) => {
-    setError(undefined);
-    try {
-      await run(action);
-      return true;
-    } catch (reason) {
-      setError(describeError(reason));
-      return false;
-    }
-  };
+  }, [signIn, reload, setError]);
 
   const remove = async (serverName: string) => {
     if (await act(() => deleteMcpServer(serverName))) {
@@ -266,15 +232,12 @@ export function McpSettings({
   };
 
   return (
-    <section style={sectionStyle}>
-      <h2 style={titleStyle}>MCP</h2>
-      <p style={introStyle}>
-        Remote MCP servers over Streamable HTTP. Their tools are available to
-        every session.
-      </p>
-
+    <SettingsSection
+      title="MCP"
+      intro="Remote MCP servers over Streamable HTTP. Their tools are available to every session."
+    >
       {servers === undefined && error === undefined ? (
-        <p style={introStyle}>Loading…</p>
+        <LoadingLine style={introStyle} />
       ) : null}
 
       {servers !== undefined ? (
@@ -285,24 +248,111 @@ export function McpSettings({
             </p>
           ) : (
             <ul style={gridStyle}>
-              {servers.map((server) => (
-                <ServerCard
-                  key={server.serverName}
-                  server={server}
-                  confirming={confirming === server.serverName}
-                  disabled={pending}
-                  onToggle={(enabled) => toggle(server, enabled)}
-                  onRetry={() =>
-                    void act(() => retryMcpServer(server.serverName))
-                  }
-                  signingIn={signIn?.serverName === server.serverName}
-                  onConnect={() => void connect(server)}
-                  onEdit={() => openDialog({ kind: "edit", server })}
-                  onDelete={() => setConfirming(server.serverName)}
-                  onCancelDelete={() => setConfirming(undefined)}
-                  onConfirmDelete={() => void remove(server.serverName)}
-                />
-              ))}
+              {servers.map((server) => {
+                const status = statusTag(server);
+                return (
+                  <li
+                    key={server.serverName}
+                    style={{
+                      ...cardStyle,
+                      display: "flex",
+                      flexDirection: "column",
+                    }}
+                  >
+                    <div style={cardBodyStyle}>
+                      <div
+                        style={{
+                          display: "flex",
+                          alignItems: "center",
+                          gap: 8,
+                        }}
+                      >
+                        <h3 style={cardNameStyle}>{server.serverName}</h3>
+                        <Tag tone={status.tone}>{status.text}</Tag>
+                        <span style={{ marginLeft: "auto", display: "flex" }}>
+                          <Switch
+                            checked={server.enabled}
+                            onChange={(enabled) => toggle(server, enabled)}
+                            label={`Enable ${server.serverName}`}
+                            title={server.enabled ? "Enabled" : "Disabled"}
+                            disabled={pending}
+                          />
+                        </span>
+                      </div>
+                      <div
+                        style={{ ...monoStyle, ...mutedStyle, fontSize: 12 }}
+                      >
+                        {server.url}
+                      </div>
+                      <div style={{ ...mutedStyle, fontSize: 12 }}>
+                        {signIn?.serverName === server.serverName
+                          ? "Waiting for sign-in in the other tab…"
+                          : authText(server)}
+                      </div>
+                      {server.offByDefault ? (
+                        <div style={{ marginTop: 2 }}>
+                          <Tag tone="outline">Starts off in new sessions</Tag>
+                        </div>
+                      ) : null}
+                      {server.error !== undefined ? (
+                        <div style={cardErrorStyle}>{server.error}</div>
+                      ) : null}
+                    </div>
+                    <div style={cardFootStyle}>
+                      {confirming === server.serverName ? (
+                        <ConfirmActions
+                          prompt="Delete this server?"
+                          promptStyle={{ ...mutedStyle, marginRight: "auto" }}
+                          confirmAriaLabel={`Confirm delete ${server.serverName}`}
+                          disabled={pending}
+                          onCancel={() => setConfirming(undefined)}
+                          onConfirm={() => void remove(server.serverName)}
+                        />
+                      ) : (
+                        <>
+                          {server.auth === "oauth" ? (
+                            <SmallButton
+                              label={connectText(server)}
+                              variant={
+                                server.status === "needs-auth"
+                                  ? "primary"
+                                  : "ghost"
+                              }
+                              disabled={pending}
+                              onClick={() => void connect(server)}
+                              ariaLabel={`${connectText(server)} ${server.serverName}`}
+                            />
+                          ) : null}
+                          {server.status === "error" ? (
+                            <SmallButton
+                              label="Retry"
+                              disabled={pending}
+                              onClick={() =>
+                                void act(() =>
+                                  retryMcpServer(server.serverName),
+                                )
+                              }
+                              ariaLabel={`Retry ${server.serverName}`}
+                            />
+                          ) : null}
+                          <SmallButton
+                            label="Edit"
+                            disabled={pending}
+                            onClick={() => openDialog({ kind: "edit", server })}
+                            ariaLabel={`Edit ${server.serverName}`}
+                          />
+                          <SmallButton
+                            label="Delete"
+                            disabled={pending}
+                            onClick={() => setConfirming(server.serverName)}
+                            ariaLabel={`Delete ${server.serverName}`}
+                          />
+                        </>
+                      )}
+                    </div>
+                  </li>
+                );
+              })}
             </ul>
           )}
 
@@ -325,154 +375,8 @@ export function McpSettings({
         </>
       ) : null}
 
-      {error !== undefined ? (
-        <p role="alert" style={errorStyle}>
-          {error}
-        </p>
-      ) : null}
-    </section>
-  );
-}
-
-interface ServerCardProps {
-  server: McpServerView;
-  confirming: boolean;
-  disabled: boolean;
-  onToggle: (enabled: boolean) => void;
-  onRetry: () => void;
-  signingIn: boolean;
-  onConnect: () => void;
-  onEdit: () => void;
-  onDelete: () => void;
-  onCancelDelete: () => void;
-  onConfirmDelete: () => void;
-}
-
-/**
- * One server: name, live status, and its Enabled switch, then its URL and
- * token state, then the actions. Delete asks once before it removes.
- */
-function ServerCard({
-  server,
-  confirming,
-  disabled,
-  onToggle,
-  onRetry,
-  signingIn,
-  onConnect,
-  onEdit,
-  onDelete,
-  onCancelDelete,
-  onConfirmDelete,
-}: ServerCardProps) {
-  const status = statusTag(server);
-  return (
-    <li style={{ ...cardStyle, display: "flex", flexDirection: "column" }}>
-      <div style={cardBodyStyle}>
-        <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
-          <h3 style={cardNameStyle}>{server.serverName}</h3>
-          <Tag tone={status.tone}>{status.text}</Tag>
-          <span style={{ marginLeft: "auto", display: "flex" }}>
-            <Switch
-              checked={server.enabled}
-              onChange={onToggle}
-              label={`Enable ${server.serverName}`}
-              title={server.enabled ? "Enabled" : "Disabled"}
-              disabled={disabled}
-            />
-          </span>
-        </div>
-        <div style={{ ...monoStyle, ...mutedStyle, fontSize: 12 }}>
-          {server.url}
-        </div>
-        <div style={{ ...mutedStyle, fontSize: 12 }}>
-          {signingIn
-            ? "Waiting for sign-in in the other tab…"
-            : authText(server)}
-        </div>
-        {server.offByDefault ? (
-          <div style={{ marginTop: 2 }}>
-            <Tag tone="outline">Starts off in new sessions</Tag>
-          </div>
-        ) : null}
-        {server.error !== undefined ? (
-          <div style={cardErrorStyle}>{server.error}</div>
-        ) : null}
-      </div>
-      <div style={cardFootStyle}>
-        {confirming ? (
-          <>
-            <span style={{ ...mutedStyle, marginRight: "auto" }}>
-              Delete this server?
-            </span>
-            <Button
-              type="button"
-              size="sm"
-              disabled={disabled}
-              onClick={onCancelDelete}
-            >
-              Cancel
-            </Button>
-            <Button
-              type="button"
-              size="sm"
-              variant="primary"
-              disabled={disabled}
-              onClick={onConfirmDelete}
-              aria-label={`Confirm delete ${server.serverName}`}
-            >
-              Delete
-            </Button>
-          </>
-        ) : (
-          <>
-            {server.auth === "oauth" ? (
-              <Button
-                type="button"
-                size="sm"
-                {...(server.status === "needs-auth"
-                  ? { variant: "primary" as const }
-                  : {})}
-                disabled={disabled}
-                onClick={onConnect}
-                aria-label={`${connectText(server)} ${server.serverName}`}
-              >
-                {connectText(server)}
-              </Button>
-            ) : null}
-            {server.status === "error" ? (
-              <Button
-                type="button"
-                size="sm"
-                disabled={disabled}
-                onClick={onRetry}
-                aria-label={`Retry ${server.serverName}`}
-              >
-                Retry
-              </Button>
-            ) : null}
-            <Button
-              type="button"
-              size="sm"
-              disabled={disabled}
-              onClick={onEdit}
-              aria-label={`Edit ${server.serverName}`}
-            >
-              Edit
-            </Button>
-            <Button
-              type="button"
-              size="sm"
-              disabled={disabled}
-              onClick={onDelete}
-              aria-label={`Delete ${server.serverName}`}
-            >
-              Delete
-            </Button>
-          </>
-        )}
-      </div>
-    </li>
+      {error !== undefined ? <ErrorLine message={error} /> : null}
+    </SettingsSection>
   );
 }
 
@@ -581,149 +485,130 @@ function ServerDialog({
   };
 
   return (
-    <Modal
+    <FormModal
       open={dialog !== undefined}
-      onClose={() => {
-        if (!busy) {
-          onClose();
-        }
-      }}
       title={
         edited === undefined ? "Add MCP server" : `Edit ${edited.serverName}`
       }
-      closeLabel="Close"
-      footer={
-        <>
-          <Button
-            type="button"
-            disabled={busy || entry === undefined}
-            onClick={() => void test()}
-            style={{ marginRight: "auto" }}
-          >
-            {testing ? "Testing…" : "Test connection"}
-          </Button>
-          <Button type="button" disabled={busy} onClick={onClose}>
-            Cancel
-          </Button>
-          <Button
-            type="submit"
-            form="dsh-yawn-mcp-form"
-            variant="primary"
-            disabled={busy || entry === undefined}
-          >
-            {pending ? "Saving…" : "Save"}
-          </Button>
-        </>
+      formId="dsh-yawn-mcp-form"
+      busy={busy}
+      submitDisabled={busy || entry === undefined}
+      submitLabel={pending ? "Saving…" : "Save"}
+      footerStart={
+        <SmallButton
+          label={testing ? "Testing…" : "Test connection"}
+          disabled={busy || entry === undefined}
+          onClick={() => void test()}
+          style={{ marginRight: "auto" }}
+        />
       }
+      onSubmit={submit}
+      onCancel={onClose}
     >
-      <form id="dsh-yawn-mcp-form" onSubmit={submit} style={dialogFormStyle}>
-        {edited === undefined ? (
-          <>
-            <label htmlFor="dsh-yawn-mcp-name" style={firstFieldLabelStyle}>
-              Name
-            </label>
-            <Input
-              id="dsh-yawn-mcp-name"
-              data-modal-autofocus
-              placeholder="github"
-              autoComplete="off"
-              spellCheck={false}
-              value={serverName}
-              disabled={busy}
-              onChange={(event) =>
-                change(() => setServerName(event.currentTarget.value))
-              }
-            />
-            <p style={hintStyle}>
-              Tools appear as{" "}
-              <code>mcp__{serverName.trim() || "name"}__tool</code>.
-            </p>
-          </>
-        ) : null}
-        <label
-          htmlFor="dsh-yawn-mcp-url"
-          style={edited === undefined ? fieldLabelStyle : firstFieldLabelStyle}
-        >
-          URL
-        </label>
-        <Input
-          id="dsh-yawn-mcp-url"
-          {...(edited === undefined ? {} : { "data-modal-autofocus": true })}
-          type="url"
-          placeholder="https://example.com/mcp"
-          autoComplete="off"
-          spellCheck={false}
-          value={url}
-          disabled={busy}
-          onChange={(event) => change(() => setUrl(event.currentTarget.value))}
-        />
-        <span style={fieldLabelStyle}>Authentication</span>
-        <SegmentedControl
-          id="dsh-yawn-mcp-auth"
-          label="Authentication"
-          value={auth}
-          options={authOptions}
-          disabled={busy}
-          onChange={(next) => change(() => setAuth(next))}
-        />
-        <div
-          id={`dsh-yawn-mcp-auth-${auth}-panel`}
-          role="tabpanel"
-          aria-labelledby={`dsh-yawn-mcp-auth-${auth}`}
-        >
-          {auth === "bearer" ? (
-            <Input
-              id="dsh-yawn-mcp-token"
-              aria-label="Bearer token"
-              type="password"
-              autoComplete="off"
-              placeholder={keepsToken ? "Saved; leave blank to keep" : "Token"}
-              value={token}
-              disabled={busy}
-              onChange={(event) =>
-                change(() => setToken(event.currentTarget.value))
-              }
-              style={{ marginTop: 8 }}
-            />
-          ) : null}
-          <p style={hintStyle}>{authHint(auth, edited)}</p>
-        </div>
-        <div style={{ marginTop: 4 }}>
-          <Checkbox
-            checked={offByDefault}
-            onChange={(next) => change(() => setOffByDefault(next))}
-            label="Start new sessions with this server off"
+      {edited === undefined ? (
+        <>
+          <label htmlFor="dsh-yawn-mcp-name" style={firstFieldLabelStyle}>
+            Name
+          </label>
+          <Input
+            id="dsh-yawn-mcp-name"
+            data-modal-autofocus
+            placeholder="github"
+            autoComplete="off"
+            spellCheck={false}
+            value={serverName}
             disabled={busy}
+            onChange={(event) =>
+              change(() => setServerName(event.currentTarget.value))
+            }
           />
           <p style={hintStyle}>
-            The session shows it turned off in its New Session row and can turn
-            it back on. Its tools and instructions stay out of the request until
-            then.
+            Tools appear as{" "}
+            <code>mcp__{serverName.trim() || "name"}__tool</code>.
           </p>
-        </div>
-        {testResult !== undefined ? (
-          <p
-            role="status"
-            style={{
-              ...hintStyle,
-              color: testResult.ok
-                ? "var(--dsw-alias-state-success-primary)"
-                : "var(--dsw-alias-state-error-primary)",
-              overflowWrap: "anywhere",
-            }}
-          >
-            {testResult.ok
-              ? `Connected: ${toolCountText(testResult.toolCount)}.`
-              : `Failed: ${testResult.error ?? "unknown error"}`}
-          </p>
+        </>
+      ) : null}
+      <label
+        htmlFor="dsh-yawn-mcp-url"
+        style={edited === undefined ? fieldLabelStyle : firstFieldLabelStyle}
+      >
+        URL
+      </label>
+      <Input
+        id="dsh-yawn-mcp-url"
+        {...(edited === undefined ? {} : { "data-modal-autofocus": true })}
+        type="url"
+        placeholder="https://example.com/mcp"
+        autoComplete="off"
+        spellCheck={false}
+        value={url}
+        disabled={busy}
+        onChange={(event) => change(() => setUrl(event.currentTarget.value))}
+      />
+      <span style={fieldLabelStyle}>Authentication</span>
+      <SegmentedControl
+        id="dsh-yawn-mcp-auth"
+        label="Authentication"
+        value={auth}
+        options={authOptions}
+        disabled={busy}
+        onChange={(next) => change(() => setAuth(next))}
+      />
+      <div
+        id={`dsh-yawn-mcp-auth-${auth}-panel`}
+        role="tabpanel"
+        aria-labelledby={`dsh-yawn-mcp-auth-${auth}`}
+      >
+        {auth === "bearer" ? (
+          <Input
+            id="dsh-yawn-mcp-token"
+            aria-label="Bearer token"
+            type="password"
+            autoComplete="off"
+            placeholder={keepsToken ? "Saved; leave blank to keep" : "Token"}
+            value={token}
+            disabled={busy}
+            onChange={(event) =>
+              change(() => setToken(event.currentTarget.value))
+            }
+            style={{ marginTop: 8 }}
+          />
         ) : null}
-        {error !== undefined ? (
-          <p role="alert" style={{ ...errorStyle, margin: "8px 0 0" }}>
-            {error}
-          </p>
-        ) : null}
-      </form>
-    </Modal>
+        <p style={hintStyle}>{authHint(auth, edited)}</p>
+      </div>
+      <div style={{ marginTop: 4 }}>
+        <Checkbox
+          checked={offByDefault}
+          onChange={(next) => change(() => setOffByDefault(next))}
+          label="Start new sessions with this server off"
+          disabled={busy}
+        />
+        <p style={hintStyle}>
+          The session shows it turned off in its New Session row and can turn it
+          back on. Its tools and instructions stay out of the request until
+          then.
+        </p>
+      </div>
+      {testResult !== undefined ? (
+        <p
+          role="status"
+          style={{
+            ...hintStyle,
+            color: testResult.ok
+              ? "var(--dsw-alias-state-success-primary)"
+              : "var(--dsw-alias-state-error-primary)",
+            overflowWrap: "anywhere",
+          }}
+        >
+          {testResult.ok
+            ? `Connected: ${toolCountText(testResult.toolCount)}.`
+            : `Failed: ${testResult.error ?? "unknown error"}`}
+        </p>
+      ) : null}
+      {error !== undefined ? (
+        <ErrorLine message={error} style={dialogErrorStyle} />
+      ) : null}
+    </FormModal>
   );
 }
 

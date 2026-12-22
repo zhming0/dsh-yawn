@@ -88,6 +88,18 @@ export type AuthoredSkill = Omit<
     readonly content: string;
   };
 
+function skillAttributes(skill: AuthoredSkill) {
+  return {
+    name: skill.name,
+    description: skill.description,
+    ...(skill.whenToUse === undefined ? {} : { whenToUse: skill.whenToUse }),
+    invocation: skill.invocation ?? {
+      modelInvocable: true,
+      userInvocable: true,
+    },
+  };
+}
+
 /**
  * Turn authored skills into a registry provider.
  *
@@ -116,15 +128,7 @@ export function createSkillsProvider(skills: readonly AuthoredSkill[]): {
     [...definitions.values()].map((skill) => [
       skill.name,
       {
-        name: skill.name,
-        description: skill.description,
-        ...(skill.whenToUse === undefined
-          ? {}
-          : { whenToUse: skill.whenToUse }),
-        invocation: skill.invocation ?? {
-          modelInvocable: true,
-          userInvocable: true,
-        },
+        ...skillAttributes(skill),
         source: SKILLS_SOURCE,
         provider: SKILLS_PROVIDER,
         rank: SKILLS_RANK,
@@ -143,15 +147,7 @@ export function createSkillsProvider(skills: readonly AuthoredSkill[]): {
           return Promise.resolve(undefined);
         }
         const definition: SkillDefinition = {
-          name: skill.name,
-          description: skill.description,
-          ...(skill.whenToUse === undefined
-            ? {}
-            : { whenToUse: skill.whenToUse }),
-          invocation: skill.invocation ?? {
-            modelInvocable: true,
-            userInvocable: true,
-          },
+          ...skillAttributes(skill),
           source: SKILLS_SOURCE,
           provider: SKILLS_PROVIDER,
           content: skill.content,
