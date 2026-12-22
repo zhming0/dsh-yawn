@@ -11,7 +11,9 @@ import { DEFAULT_RUNNER_IMAGE } from "../../src/sandbox/runner-image.js";
 const hostedProfile = {
   backend: "buildkite" as const,
   organization: "acme",
+  organizationId: "org-uuid",
   pipeline: "dsh-yawn",
+  pipelineId: "pipeline-uuid",
   controlPlaneUrl: "wss://dsh.example.com/tunnel",
 };
 
@@ -455,6 +457,54 @@ sandboxManager:
       expect.stringContaining("ignoring sandbox profile broken"),
     ]);
     expect(Object.keys(degraded.config.profiles)).toEqual([]);
+  });
+
+  it("accepts a Buildkite profile whose UUIDs will be resolved from the API", () => {
+    const base = parseDeploymentSettings(
+      `
+sandboxManager:
+  profiles:
+    legacy:
+      backend: buildkite
+      organization: acme
+      pipeline: dsh-yawn
+      controlPlaneUrl: wss://dsh.example.com/tunnel
+    standard:
+      backend: docker
+`,
+    );
+    const schemaRows = configSchema({
+      profiles: {
+        legacy: {
+          backend: "buildkite",
+          organization: "acme",
+          pipeline: "dsh-yawn",
+          controlPlaneUrl: "wss://dsh.example.com/tunnel",
+        },
+      },
+    });
+    expect(schemaRows).toBeDefined();
+
+    const { config, warnings } = resolveBootConfig(
+      { profiles: { local: { backend: "docker" } } },
+      base,
+    );
+    expect(Object.keys(config.profiles).sort()).toEqual([
+      "legacy",
+      "local",
+      "standard",
+    ]);
+    expect(config.profiles.standard).toMatchObject({ backend: "docker" });
+    expect(config.profiles.legacy).toEqual({
+      name: "legacy",
+      backend: "buildkite",
+      organization: "acme",
+      pipeline: "dsh-yawn",
+      image: DEFAULT_RUNNER_IMAGE,
+      controlPlaneUrl: "wss://dsh.example.com/tunnel",
+      readyTimeoutMs: 600_000,
+    });
+    expect(warnings).toEqual([]);
   });
 
   it("keeps the deployment's timers under a row config the schema validated", () => {

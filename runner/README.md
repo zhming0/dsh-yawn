@@ -7,10 +7,13 @@ terminal requests; it accepts no inbound RPCs.
 `DSH_YAWN_CONTROL_PLANE_URL` is the tunnel endpoint as a WebSocket URL
 (`ws://host:port/tunnel`, or `wss://host/tunnel` through an HTTPS proxy that
 terminates TLS in front of the control plane). The runner identifies itself
-with `DSH_YAWN_SANDBOX_ID` and authenticates with the shared secret in
-`DSH_YAWN_REGISTRATION_TOKEN` (or a file named by
-`DSH_YAWN_REGISTRATION_TOKEN_FILE`), sent as a bearer token and the
-`X-Dsh-Yawn-Sandbox-Id` header on the upgrade request.
+with `DSH_YAWN_SANDBOX_ID` and sends a bearer token and the
+`X-Dsh-Yawn-Sandbox-Id` header on the upgrade request. A Buildkite job's runner
+requests a short-lived job OIDC token on each connection with
+`buildkite-agent oidc request-token`, using `DSH_YAWN_CONTROL_PLANE_URL` as the
+audience and the job's standard Buildkite environment. Other runners use the
+shared secret in `DSH_YAWN_REGISTRATION_TOKEN` (or a file named by
+`DSH_YAWN_REGISTRATION_TOKEN_FILE`).
 
 Once connected, the runner serves RPCs over that same WebSocket and redials
 with backoff whenever the tunnel drops. RPCs are reachable only over tunnels

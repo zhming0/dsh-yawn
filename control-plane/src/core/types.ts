@@ -65,8 +65,12 @@ export interface BuildkiteProfile {
   name: string;
   backend: "buildkite";
   organization: string;
+  /** Immutable organization UUID; resolved from the API when unset. */
+  organizationId?: string;
   /** Pipeline whose single job runs the runner; one build is one sandbox. */
   pipeline: string;
+  /** Immutable pipeline UUID; resolved from the API when unset. */
+  pipelineId?: string;
   /** Runner image the job should run; passed to the build as DSH_YAWN_RUNNER_IMAGE. */
   image: string;
   /** Sandbox workspace path; unset uses the top-level workspace default. */
@@ -78,11 +82,6 @@ export interface BuildkiteProfile {
   readyTimeoutMs: number;
   /** Idle delay before hibernating; unset uses the top-level idleMs. */
   idleMs?: number;
-  /**
-   * Cluster secret key holding the runner token. Defaults to
-   * DSH_YAWN_REGISTRATION_TOKEN; profiles sharing a cluster must differ.
-   */
-  secretKey?: string;
   /**
    * Credential reference holding the API token. Unset uses the name derived
    * from the profile, so a rename can keep pointing at the old reference.

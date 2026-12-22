@@ -121,7 +121,7 @@ spec:
                 port:
                   name: http
           # Only for runners outside the cluster, such as Buildkite agents.
-          # It skips sign-in: the registration token protects the tunnel.
+          # It skips sign-in: the runner's token protects the tunnel.
           - path: /tunnel
             pathType: Exact
             backend:
@@ -255,7 +255,7 @@ For OIDC on this path, set the same `DSH_YAWN_OIDC_*` variables the chart sets
 
 For runners outside this machine, such as Buildkite agents, also route the
 exact path `/tunnel` to port 8081 and leave authentication off that path: the
-registration token already protects it. Runners then dial
+runner token already protects it. Runners then dial
 `wss://dsh.example.com/tunnel`. See
 [Tunnel](../control-plane/README.md#tunnel).
 

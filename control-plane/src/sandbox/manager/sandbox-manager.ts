@@ -66,6 +66,8 @@ import { PreviewServer } from "../../previews/preview-server.js";
 import { loadRegistrationToken } from "../../credentials/registration-token.js";
 import { errorMessage } from "../../core/errors.js";
 import type { RunnerClient } from "../../core/runner-client.js";
+import { BuildkiteIdentityResolver } from "../buildkite-identity.js";
+import { BuildkiteOidcVerifier } from "../buildkite-oidc.js";
 import type { SandboxSettingsView } from "../sandbox-settings-remote.js";
 import type { SecretSettingsView } from "../../credentials/secrets-remote.js";
 import type { SandboxStatusView } from "../sandbox-status-remote.js";
@@ -226,6 +228,7 @@ export class SandboxManager extends TypertRemoteService {
   private appliedProfilesJson = "";
   /** Test-supplied credential resolution; production reads the host service. */
   private readonly credentialsOverride: CredentialResolver | undefined;
+  private readonly buildkiteIdentities: BuildkiteIdentityResolver;
 
   constructor(
     ctx: Context,
@@ -292,12 +295,22 @@ export class SandboxManager extends TypertRemoteService {
     this.registrationToken = loadRegistrationToken(this.config.stateDir);
     // After the token load, which creates the state directory on first boot.
     this.scratchWorkspace = scratchWorkspacePath(this.config.stateDir);
+    this.buildkiteIdentities = new BuildkiteIdentityResolver({
+      path: join(this.config.stateDir, "buildkite-identities.json"),
+      token: (profile) => this.buildkiteToken(profile),
+    });
+    const buildkiteOidc = new BuildkiteOidcVerifier(
+      () => this.runtime.profiles,
+      undefined,
+      (profile) => this.buildkiteIdentities.resolve(profile),
+    );
     if (dependencies.gateway === undefined) {
       this.ownedTunnel = new TunnelServer({
         port: this.config.tunnel.port,
         bind: this.config.tunnel.bind,
         authenticators: [
           new SharedRegistrationTokenAuthenticator([this.registrationToken]),
+          buildkiteOidc,
         ],
         log,
       });
@@ -380,6 +393,7 @@ export class SandboxManager extends TypertRemoteService {
       dependencies.backends,
       this.registrationToken,
       (profile) => this.buildkiteToken(profile),
+      (profile) => this.buildkiteIdentities.ensureBuildTarget(profile),
     );
     this.engine = new SandboxLifecycle({
       store,
@@ -1314,6 +1328,29 @@ export class SandboxManager extends TypertRemoteService {
           await backend.prepare?.();
         } catch (error) {
           this.warn(`${backend.name} backend: ${errorMessage(error)}`);
+        }
+      }),
+    );
+    await Promise.all(
+      Object.values(this.runtime.profiles).map(async (profile) => {
+        if (
+          profile.backend !== "buildkite" ||
+          (profile.organizationId !== undefined &&
+            profile.pipelineId !== undefined)
+        ) {
+          return;
+        }
+        try {
+          await this.buildkiteToken(profile);
+        } catch {
+          return;
+        }
+        try {
+          await this.buildkiteIdentities.resolve(profile);
+        } catch (error) {
+          this.warn(
+            `profile ${profile.name}: could not resolve Buildkite UUIDs: ${errorMessage(error)}`,
+          );
         }
       }),
     );

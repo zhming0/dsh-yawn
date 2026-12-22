@@ -112,10 +112,11 @@ Two credentials belong to the control plane and must never reach a sandbox:
 - **The registration token**. The control plane generates it, keeps it on its
   data volume, and writes it where runners read it: the
   `dsh-yawn-registration-token` Secret, because warm pods must hold it before
-  any session exists, or a Buildkite cluster secret. It only lets a runner
-  register a tunnel. Nobody needs to read or copy it.
-- **A Buildkite API token**, which can create and cancel builds and write the
-  pipeline cluster's secrets. Store it in a
+  any session exists. Docker sandboxes receive it directly. It only lets a
+  runner register a tunnel. Nobody needs to read or copy it. Buildkite runners
+  do not use it: they authenticate with a short-lived Buildkite job OIDC token
+  requested inside the job.
+- **A Buildkite API token**, which can create and cancel builds. Store it in a
   Secret you own and pass it to the control plane with
   `controlPlane.extraEnv`, or enter it on **Settings → Sandboxes** when you
   create a Buildkite profile. The page writes it, write-only, to
