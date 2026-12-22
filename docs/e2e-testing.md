@@ -336,6 +336,12 @@ image.
 
 - **Docker is unavailable:** report that the Docker, Kubernetes, and browser
   layers were not run. Unit tests do not substitute for them.
+- **The Docker smoke test runs under a rootless daemon:** the script probes
+  which host address a container can use to reach the tunnel, so
+  `host.docker.internal` works where Docker maps it and the sandbox's address
+  works where it does not. The Kubernetes test still needs kind capable of
+  cgroup delegation; a rootless sandbox daemon reports no cgroup driver, so run
+  `pnpm test:kas` on the host or CI.
 - **Docker smoke imports fail:** run `pnpm build`; the script imports
   `control-plane/dist`.
 - **A browser tool call fails while direct runner health succeeds:** compare

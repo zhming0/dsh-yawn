@@ -36,10 +36,11 @@ import {
   writeFileSync,
 } from "node:fs";
 import { createServer } from "node:net";
-import { networkInterfaces } from "node:os";
 import { basename, dirname, join, parse, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
+
+import { probeTunnelAddress } from "./lib/tunnel-address.mjs";
 
 const execFileAsync = promisify(execFile);
 
@@ -277,19 +278,6 @@ function freePort() {
   });
 }
 
-/** IPv4 addresses this machine holds, which a sandbox may be able to dial. */
-function hostAddresses() {
-  const addresses = [];
-  for (const entries of Object.values(networkInterfaces())) {
-    for (const entry of entries ?? []) {
-      if (entry.family === "IPv4" && !entry.internal) {
-        addresses.push(entry.address);
-      }
-    }
-  }
-  return addresses;
-}
-
 /**
  * The tunnel URL a sandbox dials, or undefined to leave the Docker backend's
  * own default alone.
@@ -297,12 +285,12 @@ function hostAddresses() {
  * `host.docker.internal` is the right answer where Docker maps it to the host,
  * which is what the Docker backend assumes. It is the wrong answer for a
  * rootless daemon: there it resolves to the rootless bridge gateway, a
- * namespace this process does not bind in, and every runner fails to register
- * — the dev-only "runner did not become healthy". So bind the tunnel port
- * briefly and ask a container which address reaches it, preferring the mapped
- * name and falling back to an address this machine holds. A machine where both
- * work keeps the name, so a profile written here still reads like a
- * hand-written one. The caller's `override` answers for the probe.
+ * namespace this process does not bind in, and every runner fails to register.
+ * So bind the tunnel port briefly and ask a container which address reaches
+ * it, preferring the mapped name and falling back to an address this machine
+ * holds. A machine where both work keeps the name, so a profile written here
+ * still reads like a hand-written one. The caller's `override` answers for the
+ * probe.
  */
 async function sandboxControlPlaneUrl(tunnelPort, runnerImage, override) {
   if (override !== undefined && override !== "") {
@@ -320,73 +308,12 @@ async function sandboxControlPlaneUrl(tunnelPort, runnerImage, override) {
     return undefined;
   }
   try {
-    const address = await probeFromSandbox(
-      ["host.docker.internal", ...hostAddresses()],
-      tunnelPort,
-      runnerImage,
-    );
+    const address = await probeTunnelAddress(tunnelPort, runnerImage);
     return address === undefined
       ? undefined
       : `ws://${address}:${tunnelPort}/tunnel`;
   } finally {
     await new Promise((resolve_) => server.close(resolve_));
-  }
-}
-
-/**
- * One container's answer to "which of these addresses reaches the port", or
- * undefined when none does.
- *
- * The container is the runner image and the address mapping is the one the
- * Docker backend adds, so this asks the question the sandboxes this control
- * plane will create are about to ask. It removes itself, so it is never a
- * leftover to clean up. The image installs python3 but no netcat, so the
- * connect test is a python program with a deadline, not `nc -z`: the wrong
- * tool here answers nothing and silently leaves the default in place.
- */
-async function probeFromSandbox(candidates, port, runnerImage) {
-  const connect =
-    "import socket,sys;" +
-    "socket.setdefaulttimeout(2);" +
-    "socket.create_connection((sys.argv[1],int(sys.argv[2]))).close()";
-  const script = [
-    'for address in "$@"; do',
-    '  if python3 -c "$PROBE_CODE" "$address" "$PROBE_PORT" 2>/dev/null; then',
-    '    printf %s "$address"',
-    "    exit 0",
-    "  fi",
-    "done",
-    "exit 1",
-  ].join("\n");
-  try {
-    const { stdout } = await run(
-      "docker",
-      [
-        "run",
-        "--rm",
-        "--entrypoint",
-        "sh",
-        "--add-host",
-        "host.docker.internal:host-gateway",
-        "--env",
-        `PROBE_CODE=${connect}`,
-        "--env",
-        `PROBE_PORT=${port}`,
-        runnerImage,
-        "-c",
-        script,
-        "probe",
-        ...candidates,
-      ],
-      { timeout: 60_000 },
-    );
-    const address = stdout.trim();
-    return candidates.includes(address) ? address : undefined;
-  } catch {
-    // An image without the tools to probe, or a daemon that refuses this
-    // container, is not a reason to fail a run: the default may still work,
-    // and `--control-plane-url` is the way out when it does not.
-    return undefined;
   }
 }
 

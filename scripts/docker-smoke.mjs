@@ -10,6 +10,7 @@ import { DockerBackend } from "../control-plane/dist/sandbox/backends/docker.js"
 import { previewHost } from "../control-plane/dist/previews/preview.js";
 import { PreviewServer } from "../control-plane/dist/previews/preview-server.js";
 import { TunnelServer } from "../control-plane/dist/core/tunnel.js";
+import { probeTunnelAddress } from "./lib/tunnel-address.mjs";
 
 const execFileAsync = promisify(execFile);
 
@@ -27,9 +28,12 @@ const tunnel = new TunnelServer({
   log: (message) => process.stdout.write(`${message}\n`),
 });
 await tunnel.listen();
+const controlPlaneUrl = `ws://${
+  (await probeTunnelAddress(tunnel.port(), image)) ?? "host.docker.internal"
+}:${tunnel.port()}/tunnel`;
 const backend = new DockerBackend({
   image,
-  controlPlaneUrl: `ws://host.docker.internal:${tunnel.port()}/tunnel`,
+  controlPlaneUrl,
   registrationToken,
 });
 let handle;
@@ -215,7 +219,12 @@ try {
   // the new machine must run setup again. Docker's own backend keeps its
   // container, so two containers sharing a named volume stand in for that
   // rebuild here.
-  await assertNewMachineRunsSetupAgain(tunnel, image, registrationToken);
+  await assertNewMachineRunsSetupAgain(
+    tunnel,
+    image,
+    registrationToken,
+    controlPlaneUrl,
+  );
 
   // The preview listener: a server started by a session command, reached by
   // host name. setsid detaches it from the exec process group so it outlives
@@ -329,6 +338,7 @@ async function assertNewMachineRunsSetupAgain(
   tunnel,
   image,
   registrationToken,
+  controlPlaneUrl,
 ) {
   const suffix = Date.now();
   const volume = `dsh-smoke-volume-${suffix}`;
@@ -349,7 +359,7 @@ async function assertNewMachineRunsSetupAgain(
       "--env",
       `DSH_YAWN_SANDBOX_ID=${sandboxId}`,
       "--env",
-      `DSH_YAWN_CONTROL_PLANE_URL=ws://host.docker.internal:${tunnel.port()}/tunnel`,
+      `DSH_YAWN_CONTROL_PLANE_URL=${controlPlaneUrl}`,
       // A bare --env name reads the value from this process's environment, so
       // a failed run cannot print the token in its command line.
       "--env",
