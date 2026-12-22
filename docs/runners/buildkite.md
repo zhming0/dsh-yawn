@@ -67,17 +67,17 @@ steps:
     command: |
       set -euo pipefail
       dir="$(mktemp -d)"
-      curl -fsSL -o "$dir/dsh-yawn-runner-darwin-arm64" \
-        "https://github.com/zhming0/dsh-yawn/releases/download/${DSH_YAWN_RUNNER_VERSION}/dsh-yawn-runner-darwin-arm64"
-      curl -fsSL -o "$dir/dsh-yawn-runner-darwin-arm64.sha256" \
-        "https://github.com/zhming0/dsh-yawn/releases/download/${DSH_YAWN_RUNNER_VERSION}/dsh-yawn-runner-darwin-arm64.sha256"
-      (cd "$dir" && shasum -a 256 -c dsh-yawn-runner-darwin-arm64.sha256)
-      mv "$dir/dsh-yawn-runner-darwin-arm64" "$dir/dsh-yawn-runner"
-      chmod +x "$dir/dsh-yawn-runner"
-      export PATH="$dir:$PATH"
-      export DSH_YAWN_STATE_DIR="$HOME/.dsh-yawn"
-      export CREDENTIAL_SOCKET="$DSH_YAWN_STATE_DIR/credentials.sock"
-      exec "$dir/dsh-yawn-runner"
+      curl -fsSL -o "$$dir/dsh-yawn-runner-darwin-arm64" \
+        "https://github.com/zhming0/dsh-yawn/releases/download/$${DSH_YAWN_RUNNER_VERSION}/dsh-yawn-runner-darwin-arm64"
+      curl -fsSL -o "$$dir/dsh-yawn-runner-darwin-arm64.sha256" \
+        "https://github.com/zhming0/dsh-yawn/releases/download/$${DSH_YAWN_RUNNER_VERSION}/dsh-yawn-runner-darwin-arm64.sha256"
+      (cd "$$dir" && shasum -a 256 -c dsh-yawn-runner-darwin-arm64.sha256)
+      mv "$$dir/dsh-yawn-runner-darwin-arm64" "$$dir/dsh-yawn-runner"
+      chmod +x "$$dir/dsh-yawn-runner"
+      export PATH="$$dir:$$PATH"
+      export DSH_YAWN_STATE_DIR="$$HOME/.dsh-yawn"
+      export CREDENTIAL_SOCKET="$$DSH_YAWN_STATE_DIR/credentials.sock"
+      exec "$$dir/dsh-yawn-runner"
     checkout:
       skip: true
     secrets:
@@ -87,7 +87,7 @@ steps:
       queue: your-macos-queue
 ```
 
-Set `queue` to the hosted macOS queue in your Buildkite cluster.
+Variables meant for the shell use `$$` so Buildkite pipeline interpolation leaves them for the job. Set `queue` to the hosted macOS queue in your Buildkite cluster.
 
 The macOS profile needs a writable workspace because macOS `/` is read-only,
 and should mark the platform so the model receives macOS instructions:
