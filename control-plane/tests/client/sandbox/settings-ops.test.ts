@@ -12,6 +12,7 @@ import {
   profileWithTokenCredential,
   tokenCredentialOwner,
   unlistedProfileFields,
+  workspacePlaceholder,
 } from "../../../src/client/sandbox/settings-shared.js";
 import type { SandboxProfileOptionView } from "../../../src/sandbox/sandbox-settings-remote.js";
 
@@ -31,6 +32,16 @@ describe("profile fields", () => {
       ),
     ).toBe(false);
     expect(INTERNAL_PROFILE_FIELDS.has("tokenCredential")).toBe(true);
+  });
+
+  it("shows the platform workspace default as its placeholder", () => {
+    expect(workspacePlaceholder("macos", "buildkite")).toBe(
+      "/tmp/dsh-yawn/repository",
+    );
+    expect(workspacePlaceholder("macos", "docker")).toBe("default");
+    expect(workspacePlaceholder("macos", "kas")).toBe("default");
+    expect(workspacePlaceholder("linux", "buildkite")).toBe("default");
+    expect(workspacePlaceholder(undefined)).toBe("default");
   });
 
   it("renders the Buildkite registration token secret field", () => {

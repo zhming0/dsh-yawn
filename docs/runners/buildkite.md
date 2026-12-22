@@ -89,8 +89,9 @@ steps:
 
 Variables meant for the shell use `$$` so Buildkite pipeline interpolation leaves them for the job. Set `queue` to the hosted macOS queue in your Buildkite cluster.
 
-The macOS profile needs a writable workspace because macOS `/` is read-only,
-and should mark the platform so the model receives macOS instructions:
+A Buildkite profile with `platform: macos` defaults to
+`/tmp/dsh-yawn/repository` because macOS `/` is read-only. Mark the platform so
+the model receives macOS instructions:
 
 ```yaml
 profiles:
@@ -99,7 +100,6 @@ profiles:
     organization: acme
     pipeline: dsh-yawn-macos
     controlPlaneUrl: wss://dsh.example.com/tunnel
-    workspace: /tmp/dsh-yawn/repository
     platform: macos
 ```
 

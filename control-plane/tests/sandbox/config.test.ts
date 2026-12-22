@@ -145,6 +145,21 @@ describe("sandbox provider settings", () => {
     );
   });
 
+  it("defaults a macOS profile to a writable workspace", () => {
+    const resolved = resolveBootConfig({
+      workspace: "/srv/repository",
+      profiles: {
+        mac: { ...hostedProfile, platform: "macos" },
+        linux: { ...hostedProfile, pipeline: "dsh-yawn-linux" },
+        cluster: { backend: "kas", platform: "macos" },
+      },
+    }).config;
+    expect(resolved.profiles.mac?.workspace).toBe("/tmp/dsh-yawn/repository");
+    expect(resolved.profiles.linux?.workspace).toBeUndefined();
+    expect(resolved.profiles.cluster?.workspace).toBeUndefined();
+    expect(resolved.workspace).toBe("/srv/repository");
+  });
+
   it("names chat as the preset that runs without a sandbox", () => {
     expect(resolveBootConfig({}).config.noSandboxPresets).toEqual(["chat"]);
     expect(
