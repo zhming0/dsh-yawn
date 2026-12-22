@@ -17,6 +17,10 @@ import { afterEach, expect, it } from "vitest";
 
 const execute = promisify(execFile);
 const devScript = new URL("../../scripts/dev.mjs", import.meta.url).pathname;
+const tunnelAddress = new URL(
+  "../../scripts/lib/tunnel-address.mjs",
+  import.meta.url,
+).pathname;
 
 const caseInsensitive = (() => {
   const directory = mkdtempSync(join(tmpdir(), "dsh-yawn-case-"));
@@ -43,8 +47,12 @@ async function fakeCheckout() {
   directories.push(base);
   const root = join(base, "checkout");
   const script = join(root, "scripts", "dev.mjs");
-  await mkdir(join(root, "scripts"), { recursive: true });
+  await mkdir(join(root, "scripts", "lib"), { recursive: true });
   await copyFile(devScript, script);
+  await copyFile(
+    tunnelAddress,
+    join(root, "scripts", "lib", "tunnel-address.mjs"),
+  );
   await writeFile(join(root, "marker"), "keep");
   return { base, root, script };
 }
