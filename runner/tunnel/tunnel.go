@@ -26,9 +26,9 @@ import (
 type Config struct {
 	// HostURL names the host tunnel endpoint: ws://host:port/tunnel or
 	// wss://host/tunnel.
-	HostURL   string
-	SandboxID string
-	Token     string
+	HostURL       string
+	SandboxID     string
+	TokenProvider TokenProvider
 	// Handler serves the runner's RPC surface over each tunnel.
 	Handler http.Handler
 	Logf    func(format string, v ...any)
@@ -49,6 +49,9 @@ const (
 func Run(ctx context.Context, config Config) error {
 	if err := validateHostURL(config.HostURL); err != nil {
 		return err
+	}
+	if config.TokenProvider == nil {
+		return errors.New("a tunnel token provider is required")
 	}
 	logf := config.Logf
 	if logf == nil {
@@ -80,8 +83,12 @@ func Run(ctx context.Context, config Config) error {
 // registered reports whether the host accepted the handshake, which resets
 // the redial backoff.
 func serveOnce(ctx context.Context, config Config) (registered bool, err error) {
+	token, err := config.TokenProvider.Token(ctx)
+	if err != nil {
+		return false, fmt.Errorf("get tunnel token: %w", err)
+	}
 	header := http.Header{}
-	header.Set("Authorization", "Bearer "+config.Token)
+	header.Set("Authorization", "Bearer "+token)
 	header.Set(SandboxIDHeader, config.SandboxID)
 	// The deadline bounds only the handshake; the accepted connection lives
 	// until ctx ends or the host closes it.
@@ -89,6 +96,9 @@ func serveOnce(ctx context.Context, config Config) (registered bool, err error) 
 	ws, response, err := websocket.Dial(dialCtx, config.HostURL, &websocket.DialOptions{HTTPHeader: header})
 	cancelDial()
 	if err != nil {
+		if response != nil && response.StatusCode == http.StatusUnauthorized {
+			config.TokenProvider.Invalidate()
+		}
 		if response != nil && response.StatusCode != http.StatusSwitchingProtocols {
 			return false, fmt.Errorf("host rejected registration: %s", rejection(response))
 		}

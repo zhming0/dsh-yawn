@@ -12,10 +12,18 @@ import {
   TUNNEL_PATH,
   TunnelServer,
 } from "../../src/core/tunnel.js";
+import { SharedRegistrationTokenAuthenticator } from "../../src/core/tunnel-auth.js";
+
+function sharedToken(tokens: string[]): SharedRegistrationTokenAuthenticator {
+  return new SharedRegistrationTokenAuthenticator(tokens);
+}
 
 describe("runner tunnel", () => {
   it("admits one runner per sandbox through the WebSocket handshake", async () => {
-    const tunnel = new TunnelServer({ port: 0, tokens: ["good-token"] });
+    const tunnel = new TunnelServer({
+      port: 0,
+      authenticators: [sharedToken(["good-token"])],
+    });
     await tunnel.listen();
     // Larger than one HTTP/2 DATA frame and one WebSocket fragment, so both
     // directions have to reassemble across messages.
@@ -94,7 +102,10 @@ describe("runner tunnel", () => {
   });
 
   it("answers plain HTTP health checks without a registration", async () => {
-    const tunnel = new TunnelServer({ port: 0, tokens: ["good-token"] });
+    const tunnel = new TunnelServer({
+      port: 0,
+      authenticators: [sharedToken(["good-token"])],
+    });
     await tunnel.listen();
     try {
       const health = await fetch(
@@ -110,8 +121,38 @@ describe("runner tunnel", () => {
     }
   });
 
+  it("accepts a runner credential another authenticator approves", async () => {
+    const tunnel = new TunnelServer({
+      port: 0,
+      authenticators: [
+        sharedToken(["shared-token"]),
+        {
+          verify: async (token) => token === "header.payload.signature",
+        },
+      ],
+    });
+    await tunnel.listen();
+    try {
+      const port = tunnel.port();
+      expect(
+        await handshake(port, "sandbox-other", "header.payload.signature"),
+      ).toEqual({ status: 101 });
+      expect(
+        await handshake(port, "sandbox-bad", "header.bad.signature"),
+      ).toEqual({ status: 401, body: "invalid registration token\n" });
+      expect(await handshake(port, "sandbox-static", "shared-token")).toEqual({
+        status: 101,
+      });
+    } finally {
+      await tunnel.close();
+    }
+  });
+
   it("forgets sandbox ids it waited on and never saw", async () => {
-    const tunnel = new TunnelServer({ port: 0, tokens: ["good-token"] });
+    const tunnel = new TunnelServer({
+      port: 0,
+      authenticators: [sharedToken(["good-token"])],
+    });
     await tunnel.listen();
     try {
       // The preview listener waits on whatever id a Host header names, so any

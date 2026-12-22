@@ -10,6 +10,7 @@ import { DockerBackend } from "../control-plane/dist/sandbox/backends/docker.js"
 import { previewHost } from "../control-plane/dist/previews/preview.js";
 import { PreviewServer } from "../control-plane/dist/previews/preview-server.js";
 import { TunnelServer } from "../control-plane/dist/core/tunnel.js";
+import { SharedRegistrationTokenAuthenticator } from "../control-plane/dist/core/tunnel-auth.js";
 import { probeTunnelAddress } from "./lib/tunnel-address.mjs";
 
 const execFileAsync = promisify(execFile);
@@ -24,7 +25,7 @@ const PREVIEW_DOMAIN = "sandbox.localhost";
 const registrationToken = randomBytes(32).toString("hex");
 const tunnel = new TunnelServer({
   port: 0,
-  tokens: [registrationToken],
+  authenticators: [new SharedRegistrationTokenAuthenticator([registrationToken])],
   log: (message) => process.stdout.write(`${message}\n`),
 });
 await tunnel.listen();

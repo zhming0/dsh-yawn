@@ -74,6 +74,7 @@ import type { SessionProfileView } from "../session-profile-remote.js";
 import { scratchWorkspacePath } from "../../workspaces/scratch-workspace.js";
 import { SessionStore } from "../../core/state-store.js";
 import { TunnelServer, type RunnerGateway } from "../../core/tunnel.js";
+import { SharedRegistrationTokenAuthenticator } from "../../core/tunnel-auth.js";
 import {
   type AgentPresetsLike,
   hasRepository,
@@ -295,7 +296,9 @@ export class SandboxManager extends TypertRemoteService {
       this.ownedTunnel = new TunnelServer({
         port: this.config.tunnel.port,
         bind: this.config.tunnel.bind,
-        tokens: [this.registrationToken],
+        authenticators: [
+          new SharedRegistrationTokenAuthenticator([this.registrationToken]),
+        ],
         log,
       });
       this.gateway = this.ownedTunnel;

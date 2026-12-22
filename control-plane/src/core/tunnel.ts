@@ -1,4 +1,3 @@
-import { createHash, timingSafeEqual } from "node:crypto";
 import {
   createServer,
   STATUS_CODES,
@@ -12,6 +11,7 @@ import { createWebSocketStream, WebSocketServer, type WebSocket } from "ws";
 
 import { runnerClientForSocket, type RunnerClient } from "./runner-client.js";
 import { listenOn, listeningPort } from "./net.js";
+import type { TunnelAuthenticator } from "./tunnel-auth.js";
 
 /**
  * How the manager reaches a runner. Runners dial the host, so acquiring a
@@ -25,8 +25,8 @@ export interface RunnerGateway {
 export interface TunnelServerOptions {
   port: number;
   bind?: string;
-  /** Accepted registration tokens. */
-  tokens: string[];
+  /** Credentials the tunnel accepts, tried in order. */
+  authenticators: TunnelAuthenticator[];
   log?: (message: string) => void;
 }
 
@@ -69,21 +69,26 @@ export class TunnelServer implements RunnerGateway {
   });
   private readonly registrations = new Map<string, Registration>();
   private readonly waiters = new Map<string, Set<Waiter>>();
-  private readonly tokenDigests: Buffer[];
   private readonly log: (message: string) => void;
 
   constructor(private readonly options: TunnelServerOptions) {
-    if (options.tokens.length === 0 || options.tokens.some((t) => t === "")) {
-      throw new Error("the tunnel needs at least one non-empty token");
+    if (options.authenticators.length === 0) {
+      throw new Error("the tunnel needs at least one authenticator");
     }
-    this.tokenDigests = options.tokens.map(digest);
     this.log = options.log ?? (() => {});
     this.server = createServer((request, response) =>
       this.handleRequest(request, response),
     );
-    this.server.on("upgrade", (request, socket, head) =>
-      this.handleUpgrade(request, socket, head),
-    );
+    this.server.on("upgrade", (request, socket, head) => {
+      void this.handleUpgrade(request, socket, head).catch((error: unknown) => {
+        this.log(
+          `tunnel: upgrade failed: ${error instanceof Error ? error.message : String(error)}`,
+        );
+        if (!socket.destroyed) {
+          reject(socket, 500, "upgrade failed");
+        }
+      });
+    });
   }
 
   listen(): Promise<void> {
@@ -163,11 +168,11 @@ export class TunnelServer implements RunnerGateway {
     response.end("not found\n");
   }
 
-  private handleUpgrade(
+  private async handleUpgrade(
     request: IncomingMessage,
     socket: Duplex,
     head: Buffer,
-  ): void {
+  ): Promise<void> {
     socket.on("error", () => {});
     if (request.url !== TUNNEL_PATH) {
       reject(socket, 404, "not found");
@@ -178,11 +183,25 @@ export class TunnelServer implements RunnerGateway {
       reject(socket, 400, "malformed handshake");
       return;
     }
-    if (
-      !this.tokenDigests.some((d) => timingSafeEqual(d, digest(hello.token)))
-    ) {
+    let accepted = false;
+    for (const authenticator of this.options.authenticators) {
+      try {
+        if (await authenticator.verify(hello.token)) {
+          accepted = true;
+          break;
+        }
+      } catch (error) {
+        this.log(
+          `tunnel: credential verification failed: ${error instanceof Error ? error.message : String(error)}`,
+        );
+      }
+    }
+    if (!accepted) {
       this.log(`tunnel: rejected runner ${hello.sandboxId}: bad token`);
       reject(socket, 401, "invalid registration token");
+      return;
+    }
+    if (socket.destroyed) {
       return;
     }
     const existing = this.registrations.get(hello.sandboxId);
@@ -270,9 +289,4 @@ function reject(socket: Duplex, status: number, message: string): void {
       "connection: close\r\n\r\n" +
       body,
   );
-}
-
-/** Hashing makes unequal-length secrets comparable in constant time. */
-function digest(value: string): Buffer {
-  return createHash("sha256").update(value).digest();
 }
