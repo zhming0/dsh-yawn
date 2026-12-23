@@ -59,7 +59,7 @@ function backendWith(
   api: { fetch: typeof fetch },
   options: {
     readyTimeoutMs?: number;
-    ensureIdentity?: () => Promise<unknown>;
+    ensureBuildTarget?: () => Promise<void>;
   } = {},
 ): BuildkiteBackend {
   return new BuildkiteBackend(
@@ -70,9 +70,9 @@ function backendWith(
       controlPlaneUrl: "wss://dsh.example.com/tunnel",
       readyTimeoutMs: options.readyTimeoutMs ?? 60_000,
       token: async () => "bkua_test",
-      ...(options.ensureIdentity === undefined
+      ...(options.ensureBuildTarget === undefined
         ? {}
-        : { ensureIdentity: options.ensureIdentity }),
+        : { ensureBuildTarget: options.ensureBuildTarget }),
     },
     api.fetch,
   );
@@ -135,10 +135,21 @@ describe("Buildkite backend", () => {
     ]);
   });
 
-  it("does not create a build when profile UUID resolution fails", async () => {
-    const api = fakeApi([]);
+  it("does not adopt or create a build when the profile target check fails", async () => {
+    const api = fakeApi([
+      {
+        body: [
+          {
+            number: 3,
+            state: "running",
+            web_url: "https://bk/3",
+            env: { DSH_YAWN_SANDBOX_ID: "dsh-existing" },
+          },
+        ],
+      },
+    ]);
     const backend = backendWith(api, {
-      ensureIdentity: async () => {
+      ensureBuildTarget: async () => {
         throw new Error(
           "Buildkite API /organizations/acme answered 403 Forbidden",
         );
@@ -147,6 +158,21 @@ describe("Buildkite backend", () => {
     await expect(backend.provision(PROVISION_SPEC)).rejects.toThrow(
       "answered 403 Forbidden",
     );
+    expect(api.calls).toEqual([]);
+  });
+
+  it("checks the profile target before probing a saved build on wake", async () => {
+    const api = fakeApi([
+      { body: { number: 6, state: "running", web_url: "https://bk/6" } },
+    ]);
+    const backend = backendWith(api, {
+      ensureBuildTarget: async () => {
+        throw new Error("refusing to create a build");
+      },
+    });
+    await expect(
+      backend.wake({ buildNumber: 6, sandboxId: "dsh-c" }),
+    ).rejects.toThrow("refusing to create a build");
     expect(api.calls).toEqual([]);
   });
 
@@ -260,9 +286,7 @@ describe("Buildkite backend", () => {
         hosted: {
           backend: "buildkite",
           organization: "acme",
-          organizationId: "org-uuid",
           pipeline: "dsh-yawn",
-          pipelineId: "pipeline-uuid",
           controlPlaneUrl: "wss://dsh.example.com/tunnel",
         },
       },
@@ -272,9 +296,7 @@ describe("Buildkite backend", () => {
         name: "hosted",
         backend: "buildkite",
         organization: "acme",
-        organizationId: "org-uuid",
         pipeline: "dsh-yawn",
-        pipelineId: "pipeline-uuid",
         image: DEFAULT_RUNNER_IMAGE,
         controlPlaneUrl: "wss://dsh.example.com/tunnel",
         readyTimeoutMs: 600_000,

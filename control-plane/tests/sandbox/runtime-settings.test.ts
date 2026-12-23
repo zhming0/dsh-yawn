@@ -140,9 +140,7 @@ describe("sandbox-manager settings", () => {
     const buildkite = {
       backend: "buildkite" as const,
       organization: "acme",
-      organizationId: "org-uuid",
       pipeline: "dsh-yawn",
-      pipelineId: "pipeline-uuid",
       controlPlaneUrl: "wss://dsh.example.com/tunnel",
       workspace: "/tmp/dsh-yawn/repository",
     };
@@ -167,9 +165,7 @@ describe("sandbox-manager settings", () => {
       standard: {
         backend: "buildkite",
         organization: "acme",
-        organizationId: "org-uuid",
         pipeline: "dsh-yawn",
-        pipelineId: "pipeline-uuid",
         controlPlaneUrl: "wss://dsh.example.com/tunnel",
         workspace: "/tmp/dsh-yawn/repository",
       },
@@ -269,57 +265,6 @@ describe("sandbox-manager settings", () => {
     expect(await names()).toEqual(["large", "standard"]);
     const view = await manager.getSessionProfile("session-one");
     expect(view.selected).toBe("standard");
-  });
-
-  it("loads a Buildkite profile without UUIDs alongside other profiles", async () => {
-    const backend = new FakeBackend();
-    const { manager } = managerFor(
-      {
-        standard: { backend: "docker", workspace: "/workspace/repository" },
-      },
-      {
-        backend,
-        deps: {
-          backends: { standard: backend },
-          deploymentSettings: {
-            profiles: {
-              legacy: {
-                backend: "buildkite",
-                organization: "acme",
-                pipeline: "dsh-yawn",
-                controlPlaneUrl: "wss://dsh.example.com/tunnel",
-              },
-              standard: { backend: "docker" },
-            },
-          },
-        },
-      },
-    );
-    expect(
-      (await manager.getSessionProfile("session-one")).profiles
-        .map((profile) => profile.name)
-        .sort(),
-    ).toEqual(["legacy", "standard"]);
-  });
-
-  it("starts other backends when the Buildkite identity cache is invalid", async () => {
-    await writeFile(join(directory, "buildkite-identities.json"), "{broken");
-    const backend = new FakeBackend();
-    const { manager } = managerFor(
-      {
-        standard: { backend: "docker", workspace: "/workspace/repository" },
-      },
-      {
-        backend,
-        deps: {
-          backends: { standard: backend },
-          credentials: { resolve: async () => undefined },
-        },
-      },
-    );
-    const agent = fakeAgent();
-    await manager.ensureRunning(agent);
-    expect(backend.provisions).toBe(1);
   });
 });
 

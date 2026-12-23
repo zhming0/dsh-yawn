@@ -326,26 +326,20 @@ on.
 | `readyTimeoutMs`  | `kas`                 | top-level, or 3 min                                          | How long to wait for a claimed sandbox                                                                                                                        |
 | `kubeconfig`      | `kas`                 | normal client lookup                                         | Optional kubeconfig path                                                                                                                                      |
 | `organization`    | `buildkite`           | required                                                     | Buildkite organization slug                                                                                                                                   |
-| `organizationId`  | `buildkite`           | resolved from the API                                        | Optional Buildkite organization UUID override; resolved with the profile token when unset                                                                     |
 | `pipeline`        | `buildkite`           | required                                                     | Pipeline slug whose job runs the runner                                                                                                                       |
-| `pipelineId`      | `buildkite`           | resolved from the API                                        | Optional Buildkite pipeline UUID override; resolved with the profile token when unset                                                                         |
 | `controlPlaneUrl` | `buildkite`           | required                                                     | `DSH_YAWN_CONTROL_PLANE_URL` runners dial; agents are never local                                                                                             |
 | `readyTimeoutMs`  | `buildkite`           | top-level, or 10 min                                         | How long a build may wait for an agent                                                                                                                        |
 | `tokenCredential` | `buildkite`           | opaque on the page, else derived                             | Credential reference holding the API token; set in configuration, hidden on the page                                                                          |
 
 A Buildkite profile cannot hibernate, so it checkpoints on idle (see below).
-When `organizationId` or `pipelineId` is unset, the control plane resolves it
-from the Buildkite API with the profile's token and caches the result in
-`stateDir/buildkite-identities.json`. Every token therefore needs
-`read_builds`, `write_builds`, `read_pipelines`, and `read_organizations`:
-the last two resolve and verify profile UUIDs before creating a build.
-Explicit UUIDs skip resolution but are still checked against the API before a
-build. Cached entries are keyed by
-organization and pipeline slug, so a later slug rename or reuse does not
-silently redirect an existing profile; delete an entry or set explicit UUIDs
-when intentionally replacing a pipeline with the same slug. The cache loads at
-startup, so stop the control plane before editing the file and restart it
-afterward; otherwise a later write can restore a deleted entry.
+The first time a profile is used, the control plane resolves its organization
+and pipeline UUIDs from the Buildkite API with the profile's token and caches
+them in `stateDir/buildkite-identities.json` by organization and pipeline slug.
+A later slug rename or reuse then does not silently redirect the profile.
+Every token therefore needs `read_builds`, `write_builds`, `read_pipelines`,
+and `read_organizations`: the last two resolve the UUIDs and verify the build
+target before creating a build. A slug that now resolves to a different
+organization or pipeline fails before a build is created.
 
 The API token resolves per Buildkite request, so a changed token reaches the
 next call without a restart:

@@ -57,8 +57,8 @@ export interface BuildkiteBackendOptions {
    * before provisioning.
    */
   token: () => Promise<string>;
-  /** Fail before creating a build if the profile UUIDs cannot be resolved. */
-  ensureIdentity?: () => Promise<unknown>;
+  /** Fail before creating a build if the profile's target is not verified. */
+  ensureBuildTarget?: () => Promise<void>;
 }
 
 /**
@@ -78,7 +78,9 @@ export class BuildkiteBackend implements SandboxBackend {
   ) {}
 
   async provision(spec: SandboxSpec): Promise<SandboxHandle> {
-    await this.options.ensureIdentity?.();
+    // Check the pinned target before looking up or creating a build: session
+    // tags and build numbers are pipeline-local.
+    await this.options.ensureBuildTarget?.();
     // The control plane may have stopped after creating the build but before
     // saving its record. The session tag on the build makes that recoverable.
     let build = await this.findLiveBuild(spec.sessionId);
@@ -115,7 +117,9 @@ export class BuildkiteBackend implements SandboxBackend {
    * is reported missing so the manager provisions a replacement.
    */
   async wake(reference: BackendReference): Promise<SandboxHandle> {
-    await this.options.ensureIdentity?.();
+    // Build numbers are pipeline-local, so verify the slug still targets the
+    // pinned pipeline before probing a saved build number.
+    await this.options.ensureBuildTarget?.();
     const ref = buildkiteReference(reference);
     const build = await this.getBuild(ref.buildNumber);
     if (build === undefined) {

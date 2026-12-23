@@ -288,9 +288,7 @@ export const BACKEND_FIELDS: Record<string, ProfileField[]> = {
   ],
   buildkite: [
     { key: "organization", label: "Organization" },
-    { key: "organizationId", label: "Organization ID", optional: true },
     { key: "pipeline", label: "Pipeline" },
-    { key: "pipelineId", label: "Pipeline ID", optional: true },
     { key: "controlPlaneUrl", label: "Control plane URL" },
     { key: "image", label: "Runner image", optional: true },
     { key: "workspace", label: "Workspace path", optional: true },

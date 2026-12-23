@@ -65,12 +65,8 @@ export interface BuildkiteProfile {
   name: string;
   backend: "buildkite";
   organization: string;
-  /** Immutable organization UUID; resolved from the API when unset. */
-  organizationId?: string;
   /** Pipeline whose single job runs the runner; one build is one sandbox. */
   pipeline: string;
-  /** Immutable pipeline UUID; resolved from the API when unset. */
-  pipelineId?: string;
   /** Runner image the job should run; passed to the build as DSH_YAWN_RUNNER_IMAGE. */
   image: string;
   /** Sandbox workspace path; unset uses the top-level workspace default. */

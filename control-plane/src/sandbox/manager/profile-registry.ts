@@ -36,10 +36,10 @@ export class ProfileRegistry {
       profile: BuildkiteProfile,
     ) => Promise<string> = (profile) =>
       resolveBuildkiteToken(profile, undefined),
-    /** Resolve and pin profile UUIDs before building a sandbox. */
-    private readonly buildkiteIdentity: (
+    /** Verify the profile's Buildkite target before creating a build. */
+    private readonly buildkiteTarget: (
       profile: BuildkiteProfile,
-    ) => Promise<unknown> = async () => undefined,
+    ) => Promise<void> = async () => undefined,
   ) {
     this.profiles = profiles;
     this.backends = new Map(
@@ -50,7 +50,7 @@ export class ProfileRegistry {
             profile,
             registrationToken,
             buildkiteToken,
-            buildkiteIdentity,
+            buildkiteTarget,
           ),
       ]),
     );
@@ -91,7 +91,7 @@ export class ProfileRegistry {
               profile,
               this.registrationToken,
               this.buildkiteToken,
-              this.buildkiteIdentity,
+              this.buildkiteTarget,
             ),
         );
       }
@@ -160,7 +160,7 @@ function createBackend(
   profile: SandboxProfile,
   registrationToken: string,
   buildkiteToken: (profile: BuildkiteProfile) => Promise<string>,
-  buildkiteIdentity: (profile: BuildkiteProfile) => Promise<unknown>,
+  buildkiteTarget: (profile: BuildkiteProfile) => Promise<void>,
 ): SandboxBackend {
   if (profile.backend === "docker") {
     return new DockerBackend({
@@ -175,7 +175,7 @@ function createBackend(
     return new BuildkiteBackend({
       ...backendOptions(profile),
       token: () => buildkiteToken(profile),
-      ensureIdentity: () => buildkiteIdentity(profile),
+      ensureBuildTarget: () => buildkiteTarget(profile),
     });
   }
   return new KasBackend({ ...backendOptions(profile), registrationToken });
@@ -204,14 +204,13 @@ export const testing = {
   createBackend: (
     profile: SandboxProfile,
     registrationToken: string,
-    buildkiteIdentity: (
-      profile: BuildkiteProfile,
-    ) => Promise<unknown> = async () => undefined,
+    buildkiteTarget: (profile: BuildkiteProfile) => Promise<void> = async () =>
+      undefined,
   ) =>
     createBackend(
       profile,
       registrationToken,
       (p) => resolveBuildkiteToken(p, undefined),
-      buildkiteIdentity,
+      buildkiteTarget,
     ),
 };
