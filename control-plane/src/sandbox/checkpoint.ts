@@ -142,6 +142,34 @@ if is_checkpoint_commit; then
 fi
 `;
 
+/** The scripts one platform uses to save and restore a checkpoint. */
+export interface CheckpointScripts {
+  readonly save: string;
+  readonly saveArtifacts: string;
+  readonly restore: string;
+  readonly restoreArtifacts: string;
+}
+
+const POSIX_CHECKPOINT_SCRIPTS: CheckpointScripts = {
+  save: SAVE_SCRIPT,
+  saveArtifacts: SAVE_ARTIFACTS_SCRIPT,
+  restore: RESTORE_SCRIPT,
+  restoreArtifacts: RESTORE_ARTIFACTS_SCRIPT,
+};
+
+/** Select the checkpoint scripts for a sandbox platform. */
+export function checkpointScripts(
+  platform: SandboxPlatform,
+): CheckpointScripts {
+  switch (platform) {
+    case "linux":
+    case "macos":
+      return POSIX_CHECKPOINT_SCRIPTS;
+    case "windows":
+      throw new Error("checkpoint scripts for windows are not implemented");
+  }
+}
+
 /** The Git half of a checkpoint: what the first save script prints. */
 export interface GitCheckpoint {
   checkpoint: Checkpoint & { commit: string };
@@ -270,12 +298,13 @@ export async function saveCheckpoint(
   withRepository: boolean,
   platform: SandboxPlatform = "linux",
 ): Promise<SavedCheckpoint> {
+  const scripts = checkpointScripts(platform);
   const git = withRepository
     ? parseSaveOutput(
         await runScript(
           client,
           workspace,
-          SAVE_SCRIPT,
+          scripts.save,
           {
             env: {},
             stdin: new Uint8Array(),
@@ -285,7 +314,7 @@ export async function saveCheckpoint(
         ),
       )
     : { checkpoint: {}, bundle: new Uint8Array() };
-  const artifacts = await saveArtifacts(client, workspace, platform);
+  const artifacts = await saveArtifacts(client, workspace, platform, scripts);
   if ("error" in artifacts) {
     return {
       checkpoint: { ...git.checkpoint, artifactsDropped: true },
@@ -302,12 +331,13 @@ async function saveArtifacts(
   client: RunnerClient,
   workspace: string,
   platform: SandboxPlatform,
+  scripts: CheckpointScripts,
 ): Promise<{ tar: Uint8Array } | { error: string }> {
   try {
     const output = await runScript(
       client,
       workspace,
-      SAVE_ARTIFACTS_SCRIPT,
+      scripts.saveArtifacts,
       {
         env: {
           DSH_YAWN_ARTIFACTS_DIR: artifactsDirectory(workspace, platform),
@@ -340,6 +370,7 @@ export async function restoreCheckpoint(
   artifacts: Uint8Array,
   platform: SandboxPlatform = "linux",
 ): Promise<void> {
+  const scripts = checkpointScripts(platform);
   if (withRepository) {
     const { commit } = checkpoint;
     if (commit === undefined) {
@@ -348,7 +379,7 @@ export async function restoreCheckpoint(
     await runScript(
       client,
       workspace,
-      RESTORE_SCRIPT,
+      scripts.restore,
       {
         env: restoreEnvironment({ ...checkpoint, commit }, bundle),
         stdin: bundle,
@@ -361,7 +392,7 @@ export async function restoreCheckpoint(
     await runScript(
       client,
       workspace,
-      RESTORE_ARTIFACTS_SCRIPT,
+      scripts.restoreArtifacts,
       {
         env: {
           DSH_YAWN_ARTIFACTS_DIR: artifactsDirectory(workspace, platform),
