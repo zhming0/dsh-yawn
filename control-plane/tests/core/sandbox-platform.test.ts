@@ -20,6 +20,7 @@ describe("sandbox platform policy", () => {
   it("keeps macOS available only to Buildkite profiles", () => {
     for (const backend of ["buildkite", "docker", "kas"]) {
       expect(backendSupportsPlatform(backend, "linux")).toBe(true);
+      expect(backendSupportsPlatform(backend, "windows")).toBe(false);
     }
     expect(backendSupportsPlatform("buildkite", "macos")).toBe(true);
     expect(backendSupportsPlatform("docker", "macos")).toBe(false);

@@ -23,7 +23,13 @@ export function backendSupportsPlatform(
   backend: string,
   platform: SandboxPlatform,
 ): boolean {
-  return platform === "linux" || backend === "buildkite";
+  if (platform === "linux") {
+    return true;
+  }
+  if (platform === "macos") {
+    return backend === "buildkite";
+  }
+  return false;
 }
 
 /** The workspace a profile uses when its own workspace is unset. */

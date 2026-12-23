@@ -54,7 +54,11 @@ export class SandboxShellExecutor extends ShellExecutor {
   private readonly live = new Set<RemoteShellProcess>();
   private readonly frames = new WeakMap<
     ShellExecSpec,
-    { sessionWorkspace: string | undefined; requestWorkdir: string | undefined }
+    {
+      sessionWorkspace: string | undefined;
+      requestWorkdir: string | undefined;
+      platform: SandboxPlatform;
+    }
   >();
 
   constructor(ctx: Context, config: Config = {}) {
@@ -81,8 +85,9 @@ export class SandboxShellExecutor extends ShellExecutor {
     if (!Number.isFinite(timeoutMs) || timeoutMs <= 0) {
       throw new Error("shell timeout must be positive");
     }
-    const sessionWorkspace =
-      this.ctx.agents.requireInitiator().session.header.cwd;
+    const initiator = this.ctx.agents.requireInitiator();
+    const sessionWorkspace = initiator.session.header.cwd;
+    const platform = this.ctx.sandboxManager.platformForAgent(initiator);
     const sandboxWorkspace =
       this.config.cwd ?? this.ctx.sandboxManager.workspace;
     const spec: ShellExecSpec = {
@@ -91,6 +96,7 @@ export class SandboxShellExecutor extends ShellExecutor {
         request.workdir ?? sandboxWorkspace,
         sessionWorkspace,
         sandboxWorkspace,
+        platform,
       ),
       timeoutMs,
       onExpiry: request.onExpiry ?? "kill",
@@ -104,6 +110,7 @@ export class SandboxShellExecutor extends ShellExecutor {
     this.frames.set(spec, {
       sessionWorkspace,
       requestWorkdir: request.workdir,
+      platform,
     });
     return spec;
   }
@@ -120,6 +127,7 @@ export class SandboxShellExecutor extends ShellExecutor {
       frame.requestWorkdir ?? sandboxWorkspace,
       frame.sessionWorkspace,
       sandboxWorkspace,
+      frame.platform,
     );
     return workdir === spec.workdir ? spec : { ...spec, workdir };
   }

@@ -126,6 +126,7 @@ function makeFileSystem(
       return runner.client;
     },
     rootSessionIdForCurrentAgent: () => "session-one",
+    platformForAgent: () => "linux",
   });
   const agent = { session: { header: { cwd: "/anchor" } } };
   ctx.provide("agents", {

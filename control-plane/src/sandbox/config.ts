@@ -1,5 +1,5 @@
 import { homedir } from "node:os";
-import { join, posix } from "node:path";
+import { join } from "node:path";
 
 import z from "@deepseek-ai/schemastery";
 import type { Volatile } from "@deepseek-ai/cosmokit";
@@ -11,6 +11,11 @@ import {
   backendSupportsPlatform,
   defaultWorkspaceForProfile,
 } from "../core/sandbox-platform.js";
+import {
+  isSandboxRoot,
+  sandboxPathOps,
+  trimSandboxTrailingSeparators,
+} from "../core/sandbox-paths.js";
 import { isObject, isRecord } from "../core/validation.js";
 import { DEFAULT_RUNNER_IMAGE } from "./runner-image.js";
 import type { SandboxPlatform, SandboxProfile } from "../core/types.js";
@@ -602,19 +607,21 @@ function profileWorkspace(
     const fallback = defaultWorkspaceForProfile(backend, platform);
     return fallback === undefined ? {} : { workspace: fallback };
   }
-  if (!workspace.startsWith("/")) {
+  const paths = sandboxPathOps(platform);
+  if (!paths.isAbsolute(workspace)) {
     profileError(profileName, "workspace must be an absolute path");
   }
-  const normalized = posix.normalize(workspace);
-  const trimmed =
-    normalized.length > 1 ? normalized.replace(/\/+$/, "") : normalized;
-  if (trimmed === "/") {
+  const trimmed = trimSandboxTrailingSeparators(
+    paths.normalize(workspace),
+    platform,
+  );
+  if (isSandboxRoot(trimmed, platform)) {
     profileError(profileName, "workspace must not be the filesystem root");
   }
   if (backend === "kas" && !trimmed.startsWith("/workspace/")) {
     profileError(profileName, "kas workspace must be under /workspace");
   }
-  if (posix.join(posix.dirname(trimmed), "artifacts") === trimmed) {
+  if (paths.join(paths.dirname(trimmed), "artifacts") === trimmed) {
     profileError(profileName, "workspace must not be the artifacts directory");
   }
   if (
@@ -643,7 +650,7 @@ function profileWorkspace(
       "workspace must not be inside the runner state directory",
     );
   }
-  if (posix.dirname(trimmed) === "/") {
+  if (isSandboxRoot(paths.dirname(trimmed), platform)) {
     profileError(
       profileName,
       "workspace must not be directly under the filesystem root",
@@ -660,6 +667,9 @@ function profilePlatform(
 ): { platform?: SandboxPlatform } {
   if (platform === undefined) {
     return {};
+  }
+  if (platform === "windows") {
+    profileError(profileName, "platform windows is not supported yet");
   }
   if (!backendSupportsPlatform(backend, platform)) {
     profileError(
