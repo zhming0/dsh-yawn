@@ -36,13 +36,22 @@ export class ProfileRegistry {
       profile: BuildkiteProfile,
     ) => Promise<string> = (profile) =>
       resolveBuildkiteToken(profile, undefined),
+    /** Resolve and pin profile UUIDs before building a sandbox. */
+    private readonly buildkiteIdentity: (
+      profile: BuildkiteProfile,
+    ) => Promise<unknown> = async () => undefined,
   ) {
     this.profiles = profiles;
     this.backends = new Map(
       Object.entries(profiles).map(([name, profile]) => [
         name,
         replacements?.[name] ??
-          createBackend(profile, registrationToken, buildkiteToken),
+          createBackend(
+            profile,
+            registrationToken,
+            buildkiteToken,
+            buildkiteIdentity,
+          ),
       ]),
     );
     this.dormant = new Map();
@@ -78,7 +87,12 @@ export class ProfileRegistry {
         backends.set(
           name,
           this.replacements?.[name] ??
-            createBackend(profile, this.registrationToken, this.buildkiteToken),
+            createBackend(
+              profile,
+              this.registrationToken,
+              this.buildkiteToken,
+              this.buildkiteIdentity,
+            ),
         );
       }
       dormant.delete(name);
@@ -146,6 +160,7 @@ function createBackend(
   profile: SandboxProfile,
   registrationToken: string,
   buildkiteToken: (profile: BuildkiteProfile) => Promise<string>,
+  buildkiteIdentity: (profile: BuildkiteProfile) => Promise<unknown>,
 ): SandboxBackend {
   if (profile.backend === "docker") {
     return new DockerBackend({
@@ -160,7 +175,7 @@ function createBackend(
     return new BuildkiteBackend({
       ...backendOptions(profile),
       token: () => buildkiteToken(profile),
-      registrationToken,
+      ensureIdentity: () => buildkiteIdentity(profile),
     });
   }
   return new KasBackend({ ...backendOptions(profile), registrationToken });
@@ -186,8 +201,17 @@ export function orphanedRecordMessage(record: SessionRecord): string {
 
 /** Internals the test suite reaches into. */
 export const testing = {
-  createBackend: (profile: SandboxProfile, registrationToken: string) =>
-    createBackend(profile, registrationToken, (p) =>
-      resolveBuildkiteToken(p, undefined),
+  createBackend: (
+    profile: SandboxProfile,
+    registrationToken: string,
+    buildkiteIdentity: (
+      profile: BuildkiteProfile,
+    ) => Promise<unknown> = async () => undefined,
+  ) =>
+    createBackend(
+      profile,
+      registrationToken,
+      (p) => resolveBuildkiteToken(p, undefined),
+      buildkiteIdentity,
     ),
 };

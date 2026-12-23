@@ -2,8 +2,9 @@
 
 This backend runs each sandbox as one build on a Buildkite pipeline you own.
 The control plane triggers the build; the agent runs the runner container; the
-runner connects back over the tunnel. Choose it when sessions should run
-outside the cluster.
+runner connects back over the tunnel and authenticates with a short-lived
+Buildkite job OIDC token. Choose it when sessions should run outside the
+cluster.
 
 This is a supported backend, alongside Kubernetes agent-sandbox and Docker. The
 pipeline shapes below have not been tested against every agent fleet; watch the
@@ -15,16 +16,20 @@ Install the [control plane](../control-plane.md) first.
 
 - A Buildkite organization and permission to create a pipeline.
 - An [API access token](https://buildkite.com/docs/apis/managing-api-tokens)
-  with `read_builds`, `write_builds`, `read_pipelines`, `read_secrets_details`,
-  and `write_secrets`, owned by someone who can manage the pipeline cluster's
-  secrets (a cluster maintainer or an organization admin).
-- A pipeline in a Buildkite cluster. Only clustered agents can read Buildkite
-  secrets.
+  with `read_builds`, `write_builds`, `read_pipelines`, and
+  `read_organizations`. The last two resolve and verify a profile's
+  organization and pipeline UUIDs before creating a build.
+- A pipeline whose job runs the runner. It does not need a cluster secret or a
+  `secrets:` mapping.
 - Hosted Linux agents, or self-hosted agents that can run Docker.
+- `buildkite-agent` available to the runner process. Hosted agents provide it;
+  the self-hosted Docker example mounts the host's binary into the container.
 - For macOS sandboxes: a hosted macOS queue (arm64), with `git`, `bash`, and
   `rg` (ripgrep) on `PATH`.
 - A tunnel address the agents can reach. Agents are not on the control-plane
   host, so an in-cluster address will not work.
+- The control plane must be able to reach `https://agent.buildkite.com` to
+  verify runner OIDC tokens.
 
 ## Create the pipeline
 
@@ -42,8 +47,6 @@ steps:
       exec runuser -u sandbox -- sh -c 'cd /workspace && exec dsh-yawn-runner'
     checkout:
       skip: true
-    secrets:
-      DSH_YAWN_REGISTRATION_TOKEN: DSH_YAWN_REGISTRATION_TOKEN
     timeout_in_minutes: 240
     agents:
       queue: hosted-amd64-small
@@ -52,8 +55,8 @@ steps:
 Set `queue` to your hosted Linux queue. The agent and its startup hooks run as
 root; the command launches the runner as `sandbox` (UID 1000) with
 `HOME=/workspace/home`. Do not add `--login` or `--preserve-environment` to
-`runuser`: the command needs to keep the `DSH_YAWN_*` job variables while
-resetting `HOME`.
+`runuser`: the command needs to keep the `DSH_YAWN_*` job variables and the
+standard `BUILDKITE_*` job credentials while resetting `HOME`.
 
 ### Hosted macOS agents
 
@@ -80,8 +83,6 @@ steps:
       exec "$$dir/dsh-yawn-runner"
     checkout:
       skip: true
-    secrets:
-      DSH_YAWN_REGISTRATION_TOKEN: DSH_YAWN_REGISTRATION_TOKEN
     timeout_in_minutes: 240
     agents:
       queue: your-macos-queue
@@ -114,14 +115,15 @@ For self-hosted agents, use Docker instead:
 ```yaml
 steps:
   - label: dsh sandbox
-    command: >-
-      docker run --rm --user 1000:1000
-      -e DSH_YAWN_SANDBOX_ID -e DSH_YAWN_CONTROL_PLANE_URL -e DSH_YAWN_REGISTRATION_TOKEN
-      "$DSH_YAWN_RUNNER_IMAGE"
+    command: |
+      docker run --rm --user 1000:1000 \
+        -v "$$(command -v buildkite-agent):/usr/local/bin/buildkite-agent:ro" \
+        -e DSH_YAWN_SANDBOX_ID -e DSH_YAWN_CONTROL_PLANE_URL \
+        -e BUILDKITE_AGENT_ACCESS_TOKEN -e BUILDKITE_JOB_ID \
+        -e BUILDKITE_AGENT_ENDPOINT \
+        "$$DSH_YAWN_RUNNER_IMAGE"
     checkout:
       skip: true
-    secrets:
-      DSH_YAWN_REGISTRATION_TOKEN: DSH_YAWN_REGISTRATION_TOKEN
     timeout_in_minutes: 240
     agents:
       queue: self-hosted
@@ -132,14 +134,17 @@ Things the pipeline must get right:
 - `DSH_YAWN_RUNNER_IMAGE`, `DSH_YAWN_RUNNER_VERSION`, `DSH_YAWN_SANDBOX_ID`,
   and `DSH_YAWN_CONTROL_PLANE_URL` come from the build environment the control
   plane sets. Never pin a runner image or version in the pipeline.
-- `secrets` maps a
-  [Buildkite secret](https://buildkite.com/docs/pipelines/security/secrets/buildkite-secrets)
-  into the job: the key on the left is the variable the runner reads, and the
-  value on the right is the secret's key, which may contain only letters,
-  numbers, and underscores. You do not create the secret: the control plane
-  creates `DSH_YAWN_REGISTRATION_TOKEN` in the pipeline's cluster, with an
-  access policy for this pipeline, and keeps its value. This needs agent
-  3.106.0 or later.
+- The runner authenticates with a Buildkite job OIDC token. On every
+  connection attempt it runs `buildkite-agent oidc request-token` with
+  `DSH_YAWN_CONTROL_PLANE_URL` as the audience, using the job's standard
+  `BUILDKITE_AGENT_ACCESS_TOKEN` and `BUILDKITE_JOB_ID` environment. Hosted
+  agents supply those variables and the `buildkite-agent` binary; the
+  self-hosted Docker example forwards the variables and mounts the host's
+  binary into the container. Reconnecting requests a fresh token, so no
+  control-plane secret is involved.
+- The control plane verifies the token's signature against Buildkite's JWKS
+  and requires its audience, organization ID and slug, and pipeline ID and slug
+  to match the Buildkite profile. No Buildkite secret is stored or mapped.
 - Turn off **Skip intermediate builds** and **Cancel intermediate builds** in
   the pipeline's **Settings → Builds**. Every sandbox build uses branch
   `main`, so either setting would skip or cancel another live sandbox.
@@ -154,9 +159,22 @@ Things the pipeline must get right:
 ## Point the control plane at the pipeline
 
 On **Settings → Sandboxes → New profile**, pick backend `buildkite` and fill in
-the organization, the pipeline, the control plane URL runners dial (such as
-`wss://dsh.example.com/tunnel`), and the API token. The page stores the token
-write-only on the control plane. No restart is needed.
+the organization and pipeline slugs, the control plane URL runners dial (such
+as `wss://dsh.example.com/tunnel`), and the API token. The control plane uses
+that token to resolve the organization and pipeline UUIDs from the Buildkite
+API and caches them under `stateDir/buildkite-identities.json`. You can still
+set `Organization ID` and `Pipeline ID` explicitly to pin them and skip the
+lookup. The page stores the token write-only on the control plane. No restart
+is needed.
+
+Resolved UUIDs are cached in `stateDir/buildkite-identities.json` by
+organization and pipeline slug, so a later slug rename or reuse does not
+silently point an existing profile at another pipeline. Delete the entry or
+set explicit UUIDs when intentionally replacing a pipeline with the same slug.
+The control plane loads this file at startup; stop it before editing the file
+and restart afterward, otherwise a later write can restore a deleted entry.
+If the slug now resolves to a different organization or pipeline, provisioning
+fails before creating a build.
 
 To define the profile in Helm values instead, pass the token through the
 environment from a Secret you own. The page cannot edit a profile defined in
@@ -196,6 +214,60 @@ sends it to a build or a runner. Every build uses branch `main`; if the pipeline
 limits its build branches, include `main`. Then run a session: the control
 plane creates a build, an agent picks it up, and the runner registers.
 
+## Upgrading from registration-token runners
+
+Older releases wrote the control plane's shared registration token into a
+Buildkite cluster secret and mapped it into the job. The shared token is still
+accepted for Docker and Kubernetes runners, so stopping the Buildkite secret
+write does not by itself revoke the copy an old pipeline job can read. Finish
+the migration on every control plane and Buildkite pipeline:
+
+1. Update each Buildkite pipeline step to the OIDC shape above: replace its
+   `secrets:` mapping with the standard Buildkite job environment and agent
+   binary. The runner requests OIDC tokens itself; a self-hosted Docker step
+   must forward `BUILDKITE_AGENT_ACCESS_TOKEN`, `BUILDKITE_JOB_ID`, and
+   `BUILDKITE_AGENT_ENDPOINT` and make `buildkite-agent` available in the
+   container.
+2. Delete the legacy Buildkite cluster secrets: `DSH_YAWN_REGISTRATION_TOKEN`
+   and any custom key an old profile named with `secretKey`. Remove `secretKey`
+   from profile configuration. The control plane resolves `organizationId` and
+   `pipelineId` from the Buildkite API with the profile token and caches them;
+   explicit UUIDs remain optional overrides. If the existing API token predates
+   the resolver scopes, grant `read_organizations` and `read_pipelines`;
+   otherwise the pre-provision identity check fails without creating a build.
+   If a profile pins `image` to an older runner image, clear the override or
+   update it to an OIDC-capable runner image matching the control-plane
+   release.
+3. Before rotating, stop runners that hold the old token:
+   - Checkpoint every active Buildkite session: let it go idle so the control
+     plane saves its checkpoint, then cancel any legacy build still running in
+     Buildkite. An old runner whose shared token stops working retries forever
+     while its build still reports `running`, so each prompt would keep trying
+     to reattach to it instead of starting a new OIDC build.
+   - Hibernate every active Kubernetes session. The restart drops its tunnel
+     while the pod keeps the old token and still reports healthy, so the
+     control plane would otherwise try to reattach to a runner that cannot
+     register. Hibernation keeps the workspace volume, and waking later starts
+     a new pod that reads the new Secret.
+   - Back up any uncommitted work in active or hibernated Docker sessions.
+     Docker keeps the workspace in the container's writable layer, so removing
+     the container loses anything not copied out.
+4. Rotate the control plane's shared registration token by deleting
+   `stateDir/registration-token` and restarting it, as described under
+   [Registration token](../../control-plane/README.md#registration-token). This
+   invalidates every copied shared token.
+5. Recover runners that held the old shared token. Recycle Kubernetes warm-pool
+   sandboxes as the rotation section describes; hibernated Kubernetes sessions
+   recreate their pod with the new Secret when they wake. Before removing any
+   Docker sandbox created before rotation, copy its workspace, home, and
+   artifacts directories out with `docker cp`; after the session starts its
+   replacement sandbox, copy them back. Cancel any remaining legacy Buildkite
+   builds; checkpointed Buildkite sessions start a new OIDC build on their next
+   prompt. Plain `docker cp` back creates root-owned files, so restore
+   ownership for the sandbox user before use, for example with
+   `docker exec --user root <container> chown -R 1000:1000 <restored paths>`,
+   and check that the sandbox user can write there.
+
 ## Reaching the tunnel
 
 An HTTP Ingress that passes WebSocket upgrades can carry the tunnel as one
@@ -208,10 +280,8 @@ that rule. Other shapes are in
 ## Several fleets
 
 `agents.queue` is per pipeline, so a second fleet means a second pipeline and a
-second profile. When both pipelines are in the same cluster, give the second
-profile its own `secretKey` and map that key in its pipeline's `secrets`: the
-secret the first profile creates is only readable by the first pipeline. The
-composer shows a profile picker when more than one profile exists:
+second profile. The composer shows a profile picker when more than one profile
+exists:
 
 ```yaml
 - id: sandbox-manager
@@ -228,7 +298,6 @@ composer shows a profile picker when more than one profile exists:
         organization: acme
         pipeline: dsh-yawn-self-hosted
         controlPlaneUrl: wss://dsh.example.com/tunnel
-        secretKey: DSH_YAWN_SELF_HOSTED_TOKEN
 ```
 
 ## When a session goes idle
@@ -254,13 +323,15 @@ The full rules are in
 A Buildkite profile widens who can reach the control plane's secrets and build
 agents:
 
-- The API token can create and cancel builds on the pipeline and write the
-  cluster's secrets. Anyone who can read the control plane's environment or
-  credential store can trigger jobs on your agents.
+- The API token can create and cancel builds on the pipeline. Anyone who can
+  read the control plane's environment or credential store can trigger jobs on
+  your agents.
 - Every agent that can take the job, and everyone who can edit the pipeline's
-  steps, can read `DSH_YAWN_REGISTRATION_TOKEN` and the secrets pushed to the
-  runner after it registers. Give the pipeline its own cluster and queue rather
-  than sharing them with unrelated CI.
+  steps, can read the job's Buildkite agent credential, request Buildkite job
+  OIDC tokens for it, and read the secrets pushed to the runner after it
+  registers. The sandbox runs with that agent environment, so sandbox code can
+  also request tokens. Give the pipeline its own cluster and queue rather than
+  sharing them with unrelated CI.
 - The job runs with whatever the agent grants it: a Buildkite-managed VM on
   hosted agents, your infrastructure on self-hosted agents.
 

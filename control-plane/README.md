@@ -286,23 +286,23 @@ the intended state while installing the control plane before its sandbox
 backend exists, and it keeps a mistyped profile map from stopping the host from
 starting, so the settings can still be corrected.
 
-| Setting            | When | Default                 | Meaning                                                                                     |
-| ------------------ | ---- | ----------------------- | ------------------------------------------------------------------------------------------- |
-| `profiles.<name>`  | live | none                    | One sandbox profile; its fields are listed in the next table                                |
-| `defaultProfile`   | live | first profile           | Profile used when a session does not pick one                                               |
-| `idleMs`           | live | 10 minutes              | Idle delay after the last turn or wake before hibernating                                   |
-| `expiresAfterMs`   | live | 7 days                  | How long a hibernated workspace is retained                                                 |
-| `readyTimeoutMs`   | live | per backend             | Ready timeout for `kas` and `buildkite` profiles that do not set their own                  |
-| `noSandboxPresets` | boot | `[chat]`                | Agent presets whose sessions run without a sandbox                                          |
-| `repository`       | boot | session repository      | Fallback repository for non-anchor sessions                                                 |
-| `revision`         | boot | repository default      | Optional branch, tag, or commit to check out                                                |
-| `workspace`        | boot | `/workspace/repository` | Default sandbox workspace for profiles that do not set their own                            |
-| `stateDir`         | boot | `~/.dsh-yawn`           | Records, secret store, registration token, instructions, MCP servers, and Workspace anchors |
-| `tunnel.port`      | boot | `8081`                  | Port the host listens on for runner tunnels (see Tunnel)                                    |
-| `tunnel.bind`      | boot | `0.0.0.0`               | Address the tunnel listener binds to                                                        |
-| `preview.domain`   | boot | none                    | Domain serving previews (see Previews); unset disables them                                 |
-| `preview.port`     | boot | `8082`                  | Port the preview listener binds to                                                          |
-| `preview.bind`     | boot | `0.0.0.0`               | Address the preview listener binds to                                                       |
+| Setting            | When | Default                 | Meaning                                                                                                               |
+| ------------------ | ---- | ----------------------- | --------------------------------------------------------------------------------------------------------------------- |
+| `profiles.<name>`  | live | none                    | One sandbox profile; its fields are listed in the next table                                                          |
+| `defaultProfile`   | live | first profile           | Profile used when a session does not pick one                                                                         |
+| `idleMs`           | live | 10 minutes              | Idle delay after the last turn or wake before hibernating                                                             |
+| `expiresAfterMs`   | live | 7 days                  | How long a hibernated workspace is retained                                                                           |
+| `readyTimeoutMs`   | live | per backend             | Ready timeout for `kas` and `buildkite` profiles that do not set their own                                            |
+| `noSandboxPresets` | boot | `[chat]`                | Agent presets whose sessions run without a sandbox                                                                    |
+| `repository`       | boot | session repository      | Fallback repository for non-anchor sessions                                                                           |
+| `revision`         | boot | repository default      | Optional branch, tag, or commit to check out                                                                          |
+| `workspace`        | boot | `/workspace/repository` | Default sandbox workspace for profiles that do not set their own                                                      |
+| `stateDir`         | boot | `~/.dsh-yawn`           | Records, secret store, registration token, instructions, MCP servers, Workspace anchors, and resolved Buildkite UUIDs |
+| `tunnel.port`      | boot | `8081`                  | Port the host listens on for runner tunnels (see Tunnel)                                                              |
+| `tunnel.bind`      | boot | `0.0.0.0`               | Address the tunnel listener binds to                                                                                  |
+| `preview.domain`   | boot | none                    | Domain serving previews (see Previews); unset disables them                                                           |
+| `preview.port`     | boot | `8082`                  | Port the preview listener binds to                                                                                    |
+| `preview.bind`     | boot | `0.0.0.0`               | Address the preview listener binds to                                                                                 |
 
 Each profile carries the settings of its own backend. Profiles do not share
 settings with each other, so two Kubernetes profiles in one namespace both
@@ -326,17 +326,29 @@ on.
 | `readyTimeoutMs`  | `kas`                 | top-level, or 3 min                                          | How long to wait for a claimed sandbox                                                                                                                        |
 | `kubeconfig`      | `kas`                 | normal client lookup                                         | Optional kubeconfig path                                                                                                                                      |
 | `organization`    | `buildkite`           | required                                                     | Buildkite organization slug                                                                                                                                   |
+| `organizationId`  | `buildkite`           | resolved from the API                                        | Optional Buildkite organization UUID override; resolved with the profile token when unset                                                                     |
 | `pipeline`        | `buildkite`           | required                                                     | Pipeline slug whose job runs the runner                                                                                                                       |
+| `pipelineId`      | `buildkite`           | resolved from the API                                        | Optional Buildkite pipeline UUID override; resolved with the profile token when unset                                                                         |
 | `controlPlaneUrl` | `buildkite`           | required                                                     | `DSH_YAWN_CONTROL_PLANE_URL` runners dial; agents are never local                                                                                             |
 | `readyTimeoutMs`  | `buildkite`           | top-level, or 10 min                                         | How long a build may wait for an agent                                                                                                                        |
-| `secretKey`       | `buildkite`           | `DSH_YAWN_REGISTRATION_TOKEN`                                | Cluster secret holding the registration token; see [Registration token](#registration-token)                                                                  |
 | `tokenCredential` | `buildkite`           | opaque on the page, else derived                             | Credential reference holding the API token; set in configuration, hidden on the page                                                                          |
 
 A Buildkite profile cannot hibernate, so it checkpoints on idle (see below).
-The API token, with `read_builds`, `write_builds`, `read_pipelines`,
-`read_secrets_details`, and `write_secrets`, resolves
-per Buildkite request, so a changed token reaches the next call without a
-restart:
+When `organizationId` or `pipelineId` is unset, the control plane resolves it
+from the Buildkite API with the profile's token and caches the result in
+`stateDir/buildkite-identities.json`. Every token therefore needs
+`read_builds`, `write_builds`, `read_pipelines`, and `read_organizations`:
+the last two resolve and verify profile UUIDs before creating a build.
+Explicit UUIDs skip resolution but are still checked against the API before a
+build. Cached entries are keyed by
+organization and pipeline slug, so a later slug rename or reuse does not
+silently redirect an existing profile; delete an entry or set explicit UUIDs
+when intentionally replacing a pipeline with the same slug. The cache loads at
+startup, so stop the control plane before editing the file and restart it
+afterward; otherwise a later write can restore a deleted entry.
+
+The API token resolves per Buildkite request, so a changed token reaches the
+next call without a restart:
 
 1. the credential stored for the profile, entered on **Settings → Sandboxes**
    through the write-only credential API. It lives in the host credential
@@ -358,16 +370,19 @@ For each session, a Buildkite profile:
 
 1. looks for a live build tagged with the session, in case the host restarted
    after creating one but before saving the record;
-2. otherwise writes the registration token into the pipeline cluster's secret
-   (see [Registration token](#registration-token)), failing the session with
-   the reason if the write fails;
-3. creates a build on branch `main` — Buildkite requires one, and the step skips
+2. creates a build on branch `main` — Buildkite requires one, and the step skips
    checkout, so it is only a label — with `DSH_YAWN_SANDBOX_ID`,
    `DSH_YAWN_CONTROL_PLANE_URL`, and `DSH_YAWN_RUNNER_IMAGE` in the build
    environment;
-4. waits for the build to be `running`, then up to 60 seconds for the runner to
+3. waits for the build to be `running`, then up to 60 seconds for the runner to
    register, and cancels a build that has not started within
    `readyTimeoutMs`.
+
+The runner authenticates its tunnel with a short-lived Buildkite job OIDC token
+that it requests with `buildkite-agent oidc request-token` using the job's
+standard Buildkite environment. The control plane verifies it against
+Buildkite's JWKS and requires its audience, organization ID and slug, and
+pipeline ID and slug to match the profile; see [Tunnel](#tunnel).
 
 The sandbox ID is `dsh-<16 hex chars>-<6 random hex chars>`. The random suffix
 changes on every build, so a runner from a cancelled job cannot be mistaken for
@@ -678,9 +693,16 @@ socket and are never written to the workspace.
 ## Tunnel
 
 Runners reach the host by opening a WebSocket at `/tunnel` on the tunnel
-listener (`tunnel.port`, default 8081). The upgrade request carries the
-registration token as a bearer token and the runner's sandbox ID in the
-`X-Dsh-Sandbox-Id` header; the host answers a refusal with a plain HTTP
+listener (`tunnel.port`, default 8081). The upgrade request carries a bearer
+credential and the runner's sandbox ID in the `X-Dsh-Sandbox-Id` header. A
+Docker or Kubernetes runner presents the shared registration token. A
+Buildkite runner requests a short-lived Buildkite job OIDC token with
+`buildkite-agent oidc request-token`, using the job's standard Buildkite
+environment and `DSH_YAWN_CONTROL_PLANE_URL` as the audience, and presents it
+on each connection. The control plane verifies the token against
+`https://agent.buildkite.com` and its JWKS, and accepts it only when its
+audience, organization ID and slug, and pipeline ID and slug match a configured
+Buildkite profile. The host answers a refusal with a plain HTTP
 status (401 bad token, 409 sandbox already registered) and an acceptance with
 101, after which the WebSocket carries HTTP/2 with the roles reversed: the
 host is the HTTP/2 client and the runner the server. `GET /healthz` on the
@@ -693,7 +715,7 @@ not control must dial `wss://`, with TLS terminated by the same HTTPS proxy or
 Ingress that fronts the Web UI: route one path (`/tunnel`) of that hostname
 to the tunnel port and hand runners `wss://<hostname>/tunnel`. No second
 certificate, port, or listener is involved, and the proxy's authentication
-layer must not sit on that path; the registration token is the tunnel's
+layer must not sit on that path; the runner's token is the tunnel's
 authentication. Runners trust the system CA bundle, so a private CA has to be
 made available to the runner process, for example through `SSL_CERT_FILE`.
 
@@ -756,11 +778,11 @@ not configured.
 
 ## Registration token
 
-A runner authenticates its tunnel with a registration token, presented in the
-connection handshake. Nothing outside supplies it: the control plane generates
-it on first boot and keeps it at `stateDir/registration-token` with owner-only
-permissions. Later boots reuse it, so sandboxes started before a restart still
-register after it.
+Docker and Kubernetes runners authenticate their tunnels with a shared
+registration token, presented in the connection handshake. Nothing outside
+supplies it: the control plane generates it on first boot and keeps it at
+`stateDir/registration-token` with owner-only permissions. Later boots reuse
+it, so sandboxes started before a restart still register after it.
 
 Each backend delivers it:
 
@@ -770,19 +792,14 @@ Each backend delivers it:
   warm pool's pods mount. The control plane owns that Secret: it creates it
   when missing and patches it otherwise, so `helm upgrade` and GitOps syncs
   cannot reset it.
-- **Buildkite** stores it in the pipeline cluster's
-  `DSH_YAWN_REGISTRATION_TOKEN` secret (`secretKey` changes the name), created
-  with an access policy for that pipeline. The pipeline maps the key into the
-  job, so the value never appears in the build environment. Keys are unique
-  per cluster and an existing secret keeps its access policy, so give each
-  pipeline in a cluster, and each control plane sharing a cluster, its own
-  `secretKey`.
+- **Buildkite** does not use the shared token. Its runner authenticates with a
+  Buildkite job OIDC token (see [Tunnel](#tunnel)), so the pipeline needs no
+  cluster secret or `secrets:` mapping.
 
-Each backend writes its secret before it starts a sandbox: Kubernetes before
-every claim and wake, Buildkite before every new build. Writing every time
-puts back a secret someone deleted. If the write fails, that session fails
-with the reason instead of waiting out the ready timeout, and the next session
-tries again.
+The Kubernetes backend writes its Secret before every claim and wake. Writing
+every time puts back a secret someone deleted. If the write fails, that
+session fails with the reason instead of waiting out the ready timeout, and
+the next session tries again.
 
 A Kubernetes pod reads the Secret only when its container starts, so a write
 reaches pods that start after it. Until the Secret exists, the warm pool's
@@ -797,7 +814,15 @@ token and stores it as described above. The old token stops working at once: a
 running sandbox keeps its connection but cannot reconnect, a hibernated Docker
 container cannot wake, and Kubernetes warm pods that booted with it cannot
 register until they are recycled. A hibernated Kubernetes sandbox is fine,
-because waking starts a new pod that reads the new Secret. On the Helm chart:
+because waking starts a new pod that reads the new Secret. Hibernate active
+Kubernetes sessions before rotating; a running pod keeps the old token in its
+environment and still reports healthy, so the host would otherwise try to
+reattach instead of starting a new pod. A Docker sandbox's workspace lives in
+its container writable layer, so back up any uncommitted work and remove old
+containers before resuming their sessions. Checkpoint active Buildkite sessions
+and cancel their builds before rotating, as
+[Upgrading from registration-token runners](../docs/runners/buildkite.md#upgrading-from-registration-token-runners)
+describes. On the Helm chart:
 
 ```sh
 kubectl -n dsh-yawn exec deploy/dsh-yawn-control-plane -c control-plane -- rm /data/.dsh-yawn/registration-token

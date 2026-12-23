@@ -71,7 +71,8 @@ runner:
 # The runner token is not configured here. The control plane generates it on
 # first boot, keeps it on its data volume, writes it into the
 # dsh-yawn-registration-token Secret the warm pool mounts, and hands it to
-# Docker and Buildkite sandboxes when it starts them.
+# Docker sandboxes when it starts them. Buildkite runners authenticate with a
+# short-lived Buildkite job OIDC token instead.
 
 # Browser sign-in. One mode is required; the launch-token route no longer
 # exists. Passcode is the self-contained option. OIDC runs the authorization

@@ -15,9 +15,6 @@ import { SandboxNotFoundError } from "../../../src/core/types.js";
 
 const API_ROOT = "https://api.buildkite.com/v2/organizations/acme";
 const PIPELINE_URL = `${API_ROOT}/pipelines/dsh-yawn`;
-const SECRET_URL = `${API_ROOT}/clusters/cluster-uuid/secrets`;
-const PIPELINE = { id: "pipeline-uuid", cluster_id: "cluster-uuid" };
-const SECRET = { id: "secret-uuid", key: "DSH_YAWN_REGISTRATION_TOKEN" };
 const PROVISION_SPEC = {
   sessionId: "session-one",
   repositoryUrl: "https://github.com/example/repo.git",
@@ -60,7 +57,10 @@ function fakeApi(responses: Array<{ status?: number; body?: unknown }>): {
 
 function backendWith(
   api: { fetch: typeof fetch },
-  options: { secretKey?: string; readyTimeoutMs?: number } = {},
+  options: {
+    readyTimeoutMs?: number;
+    ensureIdentity?: () => Promise<unknown>;
+  } = {},
 ): BuildkiteBackend {
   return new BuildkiteBackend(
     {
@@ -70,10 +70,9 @@ function backendWith(
       controlPlaneUrl: "wss://dsh.example.com/tunnel",
       readyTimeoutMs: options.readyTimeoutMs ?? 60_000,
       token: async () => "bkua_test",
-      registrationToken: "registration-token",
-      ...(options.secretKey === undefined
+      ...(options.ensureIdentity === undefined
         ? {}
-        : { secretKey: options.secretKey }),
+        : { ensureIdentity: options.ensureIdentity }),
     },
     api.fetch,
   );
@@ -88,9 +87,6 @@ describe("Buildkite backend", () => {
     vi.useFakeTimers();
     const api = fakeApi([
       { body: [] },
-      { body: PIPELINE },
-      { body: [] },
-      { body: SECRET },
       { body: { number: 7, state: "scheduled", web_url: "https://bk/7" } },
       { body: { number: 7, state: "scheduled", web_url: "https://bk/7" } },
       { body: { number: 7, state: "running", web_url: "https://bk/7" } },
@@ -107,8 +103,7 @@ describe("Buildkite backend", () => {
       sandboxId: handle.sandboxId,
     });
 
-    const [lookup, pipeline, listSecrets, createSecret, create, ...polls] =
-      api.calls;
+    const [lookup, create, ...polls] = api.calls;
     expect(lookup?.method).toBe("GET");
     expect(lookup?.url).toBe(
       `${PIPELINE_URL}/builds?${new URLSearchParams([
@@ -119,20 +114,9 @@ describe("Buildkite backend", () => {
         ["state[]", "running"],
       ])}`,
     );
-    expect(pipeline?.url).toBe(PIPELINE_URL);
-    expect(listSecrets?.url).toBe(`${SECRET_URL}?per_page=100&page=1`);
-    expect(createSecret?.method).toBe("POST");
-    expect(createSecret?.url).toBe(SECRET_URL);
-    expect(createSecret?.body).toEqual({
-      key: "DSH_YAWN_REGISTRATION_TOKEN",
-      value: "registration-token",
-      description: "dsh-yawn runner token for dsh-yawn",
-      policy: "- pipeline_id: pipeline-uuid",
-    });
     expect(create?.method).toBe("POST");
     expect(create?.url).toBe(`${PIPELINE_URL}/builds`);
     expect(create?.headers.authorization).toBe("Bearer bkua_test");
-    // The token rides the cluster secret, never the build environment.
     expect(create?.body).toEqual({
       commit: "HEAD",
       branch: "main",
@@ -151,71 +135,19 @@ describe("Buildkite backend", () => {
     ]);
   });
 
-  it("shares one write between provisions that overlap", async () => {
-    const api = fakeApi([
-      { body: PIPELINE },
-      { body: [SECRET] },
-      { body: SECRET },
-    ]);
-    const backend = backendWith(api);
-
-    // Two first writes would both create the secret; the second would fail.
-    await Promise.all([
-      backend.storeRegistrationToken(),
-      backend.storeRegistrationToken(),
-    ]);
-
-    expect(api.calls.map((call) => `${call.method} ${call.url}`)).toEqual([
-      `GET ${PIPELINE_URL}`,
-      `GET ${SECRET_URL}?per_page=100&page=1`,
-      `PUT ${SECRET_URL}/secret-uuid/value`,
-    ]);
-    expect(api.calls[2]?.body).toEqual({ value: "registration-token" });
-  });
-
-  it("uses the profile's own secret key when a cluster is shared", async () => {
-    const api = fakeApi([
-      { body: PIPELINE },
-      { body: [] },
-      { body: { id: "secret-uuid", key: "DSH_YAWN_HOSTED_TOKEN" } },
-    ]);
-
-    await backendWith(api, {
-      secretKey: "DSH_YAWN_HOSTED_TOKEN",
-    }).storeRegistrationToken();
-
-    expect(api.calls[2]?.body).toMatchObject({
-      key: "DSH_YAWN_HOSTED_TOKEN",
+  it("does not create a build when profile UUID resolution fails", async () => {
+    const api = fakeApi([]);
+    const backend = backendWith(api, {
+      ensureIdentity: async () => {
+        throw new Error(
+          "Buildkite API /organizations/acme answered 403 Forbidden",
+        );
+      },
     });
-  });
-
-  it("finds the secret on a later page of a busy cluster", async () => {
-    const otherSecrets = Array.from({ length: 100 }, (_, index) => ({
-      id: `other-${index}`,
-      key: `OTHER_${index}`,
-    }));
-    const api = fakeApi([
-      { body: PIPELINE },
-      { body: otherSecrets },
-      { body: [SECRET] },
-      { body: SECRET },
-    ]);
-
-    await backendWith(api).storeRegistrationToken();
-
-    expect(api.calls[2]?.url).toBe(`${SECRET_URL}?per_page=100&page=2`);
-    expect(api.calls[3]).toMatchObject({
-      method: "PUT",
-      url: `${SECRET_URL}/secret-uuid/value`,
-    });
-  });
-
-  it("refuses to store the token when the pipeline is not in a cluster", async () => {
-    const api = fakeApi([{ body: { id: "pipeline-uuid", cluster_id: null } }]);
-
-    await expect(backendWith(api).storeRegistrationToken()).rejects.toThrow(
-      "Buildkite pipeline dsh-yawn is not in a cluster",
+    await expect(backend.provision(PROVISION_SPEC)).rejects.toThrow(
+      "answered 403 Forbidden",
     );
+    expect(api.calls).toEqual([]);
   });
 
   it("adopts a live build created before the session was saved", async () => {
@@ -248,9 +180,6 @@ describe("Buildkite backend", () => {
     vi.useFakeTimers();
     const api = fakeApi([
       { body: [] },
-      { body: PIPELINE },
-      { body: [] },
-      { body: SECRET },
       { body: { number: 9, state: "scheduled", web_url: "https://bk/9" } },
       { body: { number: 9, state: "scheduled", web_url: "https://bk/9" } },
       { status: 200, body: { number: 9, state: "canceling" } },
@@ -331,9 +260,10 @@ describe("Buildkite backend", () => {
         hosted: {
           backend: "buildkite",
           organization: "acme",
+          organizationId: "org-uuid",
           pipeline: "dsh-yawn",
+          pipelineId: "pipeline-uuid",
           controlPlaneUrl: "wss://dsh.example.com/tunnel",
-          secretKey: "DSH_YAWN_HOSTED_TOKEN",
         },
       },
     });
@@ -342,11 +272,12 @@ describe("Buildkite backend", () => {
         name: "hosted",
         backend: "buildkite",
         organization: "acme",
+        organizationId: "org-uuid",
         pipeline: "dsh-yawn",
+        pipelineId: "pipeline-uuid",
         image: DEFAULT_RUNNER_IMAGE,
         controlPlaneUrl: "wss://dsh.example.com/tunnel",
         readyTimeoutMs: 600_000,
-        secretKey: "DSH_YAWN_HOSTED_TOKEN",
       },
     });
 

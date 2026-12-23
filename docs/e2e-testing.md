@@ -134,7 +134,8 @@ file must contain the expected text. Secrets are the exception: the runner
 injects them into session commands only, so `docker exec` cannot see them.
 Assert their effect from the host (a file, a git remote) and their values from
 the tool output. Do not paste `docker inspect` output into a transcript; its
-environment carries the registration token.
+environment carries the registration token (Docker/Kubernetes) or Buildkite job
+credentials for the Buildkite flow.
 
 For a UI change, a screenshot alone does not prove persistence or
 model-context injection. Exercise the interaction and check the resulting

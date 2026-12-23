@@ -44,12 +44,12 @@ describe("profile fields", () => {
     expect(workspacePlaceholder(undefined)).toBe("default");
   });
 
-  it("renders the Buildkite registration token secret field", () => {
+  it("does not render a registration token secret field", () => {
     expect(
       (BACKEND_FIELDS.buildkite ?? []).some(
         (field) => field.key === "secretKey",
       ),
-    ).toBe(true);
+    ).toBe(false);
   });
 
   it("renders the profile platform select only for Buildkite", () => {

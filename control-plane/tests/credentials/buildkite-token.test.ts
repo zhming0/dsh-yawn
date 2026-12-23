@@ -14,7 +14,9 @@ function profileOf(name: string): BuildkiteProfile {
       [name]: {
         backend: "buildkite",
         organization: "acme",
+        organizationId: "org-uuid",
         pipeline: "dsh-yawn",
+        pipelineId: "pipeline-uuid",
         controlPlaneUrl: "wss://dsh.example.com/tunnel",
       },
     },
