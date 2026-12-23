@@ -9,7 +9,6 @@ import (
 	"os"
 	"os/signal"
 	"path/filepath"
-	"strings"
 	"syscall"
 	"time"
 
@@ -53,22 +52,6 @@ func main() {
 		log.Fatal(err)
 	}
 }
-func registrationToken() (string, error) {
-	if token := os.Getenv("DSH_YAWN_REGISTRATION_TOKEN"); token != "" {
-		return token, nil
-	}
-	if file := os.Getenv("DSH_YAWN_REGISTRATION_TOKEN_FILE"); file != "" {
-		raw, err := os.ReadFile(file)
-		if err != nil {
-			return "", err
-		}
-		token := strings.TrimSpace(string(raw))
-		if token != "" {
-			return token, nil
-		}
-	}
-	return "", errors.New("DSH_YAWN_REGISTRATION_TOKEN or DSH_YAWN_REGISTRATION_TOKEN_FILE is required")
-}
 
 // ensureHome creates the directory HOME names. The image ships one, but a
 // Kubernetes sandbox mounts its workspace volume over /workspace and hides
@@ -93,7 +76,7 @@ func serve(socket string) error {
 	if controlPlaneURL == "" {
 		return errors.New("DSH_YAWN_CONTROL_PLANE_URL is required")
 	}
-	token, err := registrationToken()
+	tokenProvider, err := tunnel.EnvTokenProvider()
 	if err != nil {
 		return err
 	}
@@ -148,10 +131,10 @@ func serve(socket string) error {
 
 	log.Printf("dsh-yawn-runner %s dialing %s", sandboxID, controlPlaneURL)
 	return tunnel.Run(ctx, tunnel.Config{
-		HostURL:   controlPlaneURL,
-		SandboxID: sandboxID,
-		Token:     token,
-		Handler:   instrumented,
-		Logf:      log.Printf,
+		HostURL:       controlPlaneURL,
+		SandboxID:     sandboxID,
+		TokenProvider: tokenProvider,
+		Handler:       instrumented,
+		Logf:          log.Printf,
 	})
 }

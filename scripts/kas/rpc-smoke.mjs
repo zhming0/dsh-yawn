@@ -18,6 +18,9 @@ const { KasBackend } = await import(
 const { TunnelServer } = await import(
   pathToFileURL(join(yawnRoot, "dist/core/tunnel.js")).href
 );
+const { SharedRegistrationTokenAuthenticator } = await import(
+  pathToFileURL(join(yawnRoot, "dist/core/tunnel-auth.js")).href
+);
 const { CustomObjectsApi, KubeConfig } = await import(
   pathToFileURL(require.resolve("@kubernetes/client-node")).href
 );
@@ -25,7 +28,9 @@ const { CustomObjectsApi, KubeConfig } = await import(
 const tunnel = new TunnelServer({
   port: 8081,
   bind: "0.0.0.0",
-  tokens: [registrationToken],
+  authenticators: [
+    new SharedRegistrationTokenAuthenticator([registrationToken]),
+  ],
   log: (message) => process.stdout.write(`${message}\n`),
 });
 const backend = new KasBackend({

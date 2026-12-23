@@ -18,6 +18,7 @@ import type { PreviewGateway } from "../../src/previews/preview-relay.js";
 import { PreviewServer } from "../../src/previews/preview-server.js";
 import type { RunnerClient } from "../../src/core/runner-client.js";
 import { SANDBOX_ID_HEADER, TunnelServer } from "../../src/core/tunnel.js";
+import { SharedRegistrationTokenAuthenticator } from "../../src/core/tunnel-auth.js";
 import { requestWithHost } from "../support/http.js";
 
 /** The runner's registration token; previews carry none of their own. */
@@ -283,7 +284,12 @@ async function previewWithRunner(
   onPreviewHit?: (sandboxId: string) => void,
 ) {
   const h2 = fakeRunner(routes);
-  const tunnel = new TunnelServer({ port: 0, tokens: [REGISTRATION_TOKEN] });
+  const tunnel = new TunnelServer({
+    port: 0,
+    authenticators: [
+      new SharedRegistrationTokenAuthenticator([REGISTRATION_TOKEN]),
+    ],
+  });
   await tunnel.listen();
   const server = await listenPreview(tunnel, onPreviewHit);
   return { h2, tunnel, server };

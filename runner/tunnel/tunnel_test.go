@@ -79,10 +79,10 @@ func startRunner(t *testing.T, host *fakeHost, token string, handler http.Handle
 	go func() {
 		defer close(finished)
 		_ = Run(ctx, Config{
-			HostURL:   host.url(),
-			SandboxID: "sandbox-one",
-			Token:     token,
-			Handler:   handler,
+			HostURL:       host.url(),
+			SandboxID:     "sandbox-one",
+			TokenProvider: StaticToken(token),
+			Handler:       handler,
 		})
 	}()
 	t.Cleanup(cancelCtx)
@@ -150,10 +150,10 @@ func TestAcceptedRegistrationRedialsAfterClose(t *testing.T) {
 func TestRejectionReportsHostReason(t *testing.T) {
 	host := newFakeHost(t, "token-one")
 	_, err := serveOnce(context.Background(), Config{
-		HostURL:   host.url(),
-		SandboxID: "sandbox-one",
-		Token:     "wrong",
-		Handler:   http.NewServeMux(),
+		HostURL:       host.url(),
+		SandboxID:     "sandbox-one",
+		TokenProvider: StaticToken("wrong"),
+		Handler:       http.NewServeMux(),
 	})
 	if err == nil || !strings.Contains(err.Error(), "401 Unauthorized: invalid registration token") {
 		t.Fatalf("error %v should carry the host's status and reason", err)
