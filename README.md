@@ -107,5 +107,6 @@ To clean up: `docker rm -f dsh-yawn`. What each flag does is in the
 | [`docs/runners/kubernetes.md`](docs/runners/kubernetes.md) | sandboxes as Kubernetes pods: install, security model, what survives a wake |
 | [`docs/runners/buildkite.md`](docs/runners/buildkite.md)   | sandboxes as Buildkite builds: pipeline, idle checkpoints, limits           |
 | [`docs/faq.md`](docs/faq.md)                               | sign-in, sandbox lifecycle, the runner tunnel, plugins                     |
+| [`UPGRADING.md`](UPGRADING.md)                             | breaking changes and migration steps                                        |
 | [`control-plane/README.md`](control-plane/README.md)       | what the bundle patch changes, every setting, secret handling               |
 | [`docs/development.md`](docs/development.md)               | repository layout, build and test, checkout installs, releasing             |

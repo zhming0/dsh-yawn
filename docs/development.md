@@ -133,4 +133,7 @@ version into the chart's `appVersion`, and publishes the chart to
 `ghcr.io/zhming0/charts`. The release commits nothing: `main` is protected by a
 ruleset requiring a pull request and the `buildkite/dsh-yawn` check, so the
 version stamp stays in the build checkout. The checked-in chart `version` and
-`appVersion` can therefore lag the published chart.
+`appVersion` can therefore lag the published chart. A breaking change is
+recorded under `## Unreleased` in
+[`UPGRADING.md`](../UPGRADING.md); after the release creates the version, a
+follow-up PR renames that heading to it.

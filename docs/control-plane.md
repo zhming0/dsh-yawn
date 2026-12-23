@@ -172,31 +172,14 @@ until a runner is installed, which is expected.
 `helm upgrade` moves the control plane. It does not change runners; re-apply
 their manifests at the matching version to move their image.
 
-The old `oidc.enabled`/`oidc.*` values and `controlPlane.launchToken` were
-removed. The chart fails if either is still present rather than silently
-changing the sign-in mode. Move OIDC settings under `auth.oidc` and set
-`auth.mode: oidc`.
-
 The data volume carries the dsh profile across the upgrade. On the first boot
 of a new image, the image's seed refreshes the control plane's own package and
 keeps everything else in the profile, including plugins installed from the Web
 UI. If that refresh fails, the seed logs a warning, keeps the previous
 `package.json` as `package.json.before-reseed`, and retries on the next boot.
 
-dsh 0.2.2 folds the Git worktree entry into change requests and worktrees. If
-the profile enabled the standalone `@deepseek-ai/dsh-experimental-tool-worktree`
-plugin, remove it from `dsh.profile.bundles` before upgrading.
-
-dsh 0.3.0-rc.2 replaces the optional `@deepseek-ai/dsh-cua-bundle` with a
-built-in Computer use setting that operates the dsh host's desktop. This
-deployment disables that setting and its runtime rows; a profile that had the
-old bundle selected is migrated to the disabled setting on its first boot.
-
-dsh 0.3.0-rc.3 turns that Computer use setting on by default on macOS and
-Windows, and limits the stock `chat` preset to `web_search` and `web_fetch`
-without a working-directory line. The disabled rows still keep Computer use
-off, and a profile patch that replaces `preset-chat.config.plugins` retains
-its own list.
+See [UPGRADING.md](../UPGRADING.md) for breaking changes and migration steps
+for older releases.
 
 ## VM or other Docker host
 
@@ -263,4 +246,5 @@ runner token already protects it. Runners then dial
 
 Pull the new version, remove the container, and run the same command with the
 new tag. The data volume keeps the profile and installed plugins, as on
-Kubernetes.
+Kubernetes. See [UPGRADING.md](../UPGRADING.md) for breaking changes and
+migration steps.

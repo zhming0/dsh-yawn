@@ -73,12 +73,8 @@ The launch-token route no longer exists. With `service.type: ClusterIP`, use
 `kubectl port-forward` for the passcode login; OIDC needs the public hostname
 that matches its redirect URL.
 
-## Upgrade from the old chart values
-
-The old `oidc.enabled`/`oidc.*` block and `controlPlane.launchToken` are gone.
-The chart now fails on either one instead of silently rendering a different
-sign-in mode. Remove them, then put OIDC settings under `auth.oidc` and set
-`auth.mode: oidc`; `auth.mode` defaults to `passcode`.
+Breaking changes and migration steps from older releases are in
+[UPGRADING.md](../../../UPGRADING.md).
 
 ## Values
 
