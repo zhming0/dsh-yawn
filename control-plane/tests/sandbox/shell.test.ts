@@ -63,6 +63,7 @@ describe("SandboxShellExecutor workspace timing", () => {
         return workspace;
       },
       clientForCurrentAgent: () => pendingClient,
+      platformForAgent: () => "linux",
     });
     ctx.provide("agents", {
       requireInitiator: () => ({ session: { header: { cwd: "/anchor" } } }),

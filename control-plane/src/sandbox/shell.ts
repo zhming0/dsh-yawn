@@ -17,7 +17,8 @@ import { metrics } from "@opentelemetry/api";
 
 import { toError } from "../core/errors.js";
 import type { RunnerClient } from "../core/runner-client.js";
-import { exitOutcome } from "../core/types.js";
+import { sandboxShellArgv } from "../core/sandbox-shell.js";
+import { exitOutcome, type SandboxPlatform } from "../core/types.js";
 import { pathInSandbox } from "./sandbox-path.js";
 
 const execDuration = metrics
@@ -143,6 +144,9 @@ export class SandboxShellExecutor extends ShellExecutor {
     timer?.unref();
     try {
       const client = await this.ctx.sandboxManager.clientForCurrentAgent();
+      const platform = this.ctx.sandboxManager.platformForAgent(
+        this.ctx.agents.requireInitiator(),
+      );
       const resolvedSpec = this.resolveFrame(spec);
       spec.signal?.throwIfAborted();
       if (timedOut) {
@@ -152,6 +156,7 @@ export class SandboxShellExecutor extends ShellExecutor {
         resolvedSpec,
         resolvedSpec.stdoutMaxBytes,
         this.config.outputMaxBytes,
+        platform,
         { timedOut: () => timedOut, clearTimer: () => clearTimeout(timer) },
         client,
         controller,
@@ -173,10 +178,11 @@ async function runShell(
   signal: AbortSignal,
   stdout: TailBuffer,
   stderr: TailBuffer,
+  platform: SandboxPlatform,
 ): Promise<{ exitCode: number | null; signal: NodeJS.Signals | null }> {
   const stream = client.exec(
     {
-      argv: ["/bin/bash", "-lc", spec.command],
+      argv: sandboxShellArgv(platform, spec.command, { login: true }),
       cwd: spec.workdir,
       env: { ...spec.env, ...spec.dshEnv },
       stdin: new TextEncoder().encode(spec.stdin ?? ""),
@@ -293,6 +299,7 @@ class RemoteShellProcess implements ShellExecution {
     private readonly spec: ShellExecSpec,
     stdoutMaxBytes: number,
     stderrMaxBytes: number,
+    private readonly platform: SandboxPlatform,
     private readonly deps?: RemoteShellDeps,
     private readonly client?: RunnerClient,
     private readonly controller?: AbortController,
@@ -311,7 +318,7 @@ class RemoteShellProcess implements ShellExecution {
   /** The settled handle an expiry during preparation returns: timed out,
    * empty output, and no process was ever spawned. */
   static expired(spec: ShellExecSpec): RemoteShellProcess {
-    const process = new RemoteShellProcess(spec, 0, 0);
+    const process = new RemoteShellProcess(spec, 0, 0, "linux");
     process.status = "completed";
     process.resultPromise = Promise.resolve(process.resultFor(true, false));
     process.finish();
@@ -339,6 +346,7 @@ class RemoteShellProcess implements ShellExecution {
         combineSignals(this.spec.signal, this.controller!.signal),
         this.stdout,
         this.stderr,
+        this.platform,
       );
       this.exitCode = outcome.exitCode;
       this.signal = outcome.signal;

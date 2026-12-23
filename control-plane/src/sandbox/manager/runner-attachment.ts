@@ -92,6 +92,7 @@ export class RunnerAttachment {
         checkpoint.checkpoint,
         checkpoint.bundle,
         checkpoint.artifacts,
+        record.platform ?? "linux",
       );
     }
     this.clients.set(record.sessionId, client);
@@ -123,6 +124,7 @@ export class RunnerAttachment {
       client,
       this.deps.workspaceFor(record),
       hasRepository(record),
+      record.platform ?? "linux",
     );
   }
 

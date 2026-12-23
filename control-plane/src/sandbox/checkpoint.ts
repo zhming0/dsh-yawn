@@ -2,6 +2,8 @@ import { mkdir, rm } from "node:fs/promises";
 import { join } from "node:path";
 import { errorMessage } from "../core/errors.js";
 import { readIfExists, writeFileAtomic } from "../core/fs.js";
+import { sandboxShellArgv } from "../core/sandbox-shell.js";
+import type { SandboxPlatform } from "../core/types.js";
 
 import { artifactsDirectory } from "./artifacts.js";
 import type { RunnerClient } from "../core/runner-client.js";
@@ -266,17 +268,24 @@ export async function saveCheckpoint(
   client: RunnerClient,
   workspace: string,
   withRepository: boolean,
+  platform: SandboxPlatform = "linux",
 ): Promise<SavedCheckpoint> {
   const git = withRepository
     ? parseSaveOutput(
-        await runScript(client, workspace, SAVE_SCRIPT, {
-          env: {},
-          stdin: new Uint8Array(),
-          stdoutMaxBytes: MAX_BUNDLE_BYTES,
-        }),
+        await runScript(
+          client,
+          workspace,
+          SAVE_SCRIPT,
+          {
+            env: {},
+            stdin: new Uint8Array(),
+            stdoutMaxBytes: MAX_BUNDLE_BYTES,
+          },
+          platform,
+        ),
       )
     : { checkpoint: {}, bundle: new Uint8Array() };
-  const artifacts = await saveArtifacts(client, workspace);
+  const artifacts = await saveArtifacts(client, workspace, platform);
   if ("error" in artifacts) {
     return {
       checkpoint: { ...git.checkpoint, artifactsDropped: true },
@@ -292,13 +301,20 @@ export async function saveCheckpoint(
 async function saveArtifacts(
   client: RunnerClient,
   workspace: string,
+  platform: SandboxPlatform,
 ): Promise<{ tar: Uint8Array } | { error: string }> {
   try {
-    const output = await runScript(client, workspace, SAVE_ARTIFACTS_SCRIPT, {
-      env: { DSH_YAWN_ARTIFACTS_DIR: artifactsDirectory(workspace) },
-      stdin: new Uint8Array(),
-      stdoutMaxBytes: MAX_ARTIFACTS_BYTES,
-    });
+    const output = await runScript(
+      client,
+      workspace,
+      SAVE_ARTIFACTS_SCRIPT,
+      {
+        env: { DSH_YAWN_ARTIFACTS_DIR: artifactsDirectory(workspace) },
+        stdin: new Uint8Array(),
+        stdoutMaxBytes: MAX_ARTIFACTS_BYTES,
+      },
+      platform,
+    );
     return { tar: parseArtifactsOutput(output) };
   } catch (error) {
     return {
@@ -320,24 +336,37 @@ export async function restoreCheckpoint(
   checkpoint: Checkpoint,
   bundle: Uint8Array,
   artifacts: Uint8Array,
+  platform: SandboxPlatform = "linux",
 ): Promise<void> {
   if (withRepository) {
     const { commit } = checkpoint;
     if (commit === undefined) {
       throw new Error("the checkpoint of a repository session has no commit");
     }
-    await runScript(client, workspace, RESTORE_SCRIPT, {
-      env: restoreEnvironment({ ...checkpoint, commit }, bundle),
-      stdin: bundle,
-      stdoutMaxBytes: 4096,
-    });
+    await runScript(
+      client,
+      workspace,
+      RESTORE_SCRIPT,
+      {
+        env: restoreEnvironment({ ...checkpoint, commit }, bundle),
+        stdin: bundle,
+        stdoutMaxBytes: 4096,
+      },
+      platform,
+    );
   }
   if (artifacts.length > 0) {
-    await runScript(client, workspace, RESTORE_ARTIFACTS_SCRIPT, {
-      env: { DSH_YAWN_ARTIFACTS_DIR: artifactsDirectory(workspace) },
-      stdin: artifacts,
-      stdoutMaxBytes: 4096,
-    });
+    await runScript(
+      client,
+      workspace,
+      RESTORE_ARTIFACTS_SCRIPT,
+      {
+        env: { DSH_YAWN_ARTIFACTS_DIR: artifactsDirectory(workspace) },
+        stdin: artifacts,
+        stdoutMaxBytes: 4096,
+      },
+      platform,
+    );
   }
 }
 
@@ -408,13 +437,14 @@ async function runScript(
     stdin: Uint8Array;
     stdoutMaxBytes: number;
   },
+  platform: SandboxPlatform,
 ): Promise<Uint8Array> {
   const stdout: Uint8Array[] = [];
   const stderr: Uint8Array[] = [];
   let stdoutBytes = 0;
   let exited = false;
   const stream = client.exec({
-    argv: ["/bin/bash", "-c", script],
+    argv: sandboxShellArgv(platform, script),
     cwd: workspace,
     env: options.env,
     stdin: options.stdin,
