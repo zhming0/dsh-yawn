@@ -14,36 +14,27 @@ export type BuildkiteJwtVerifier = (
   token: string,
 ) => Promise<Record<string, unknown>>;
 
-export type BuildkiteIdentityLookup = (
-  profile: BuildkiteProfile,
-) => Promise<BuildkiteIdentity>;
-
 /**
  * Verifies Buildkite job OIDC tokens presented by runners on the tunnel
  * handshake. A token is accepted only when Buildkite signed it and its
  * audience, organization ID and slug, and pipeline ID and slug match a
- * configured Buildkite profile.
+ * configured Buildkite profile's resolved identity.
  */
 export class BuildkiteOidcVerifier implements TunnelAuthenticator {
-  private readonly verifyJwt: BuildkiteJwtVerifier;
-
   constructor(
     private readonly profiles: () => Record<string, SandboxProfile>,
-    verifyJwt: BuildkiteJwtVerifier = defaultBuildkiteJwtVerifier(),
-    private readonly resolveIdentity: BuildkiteIdentityLookup = explicitIdentity,
-  ) {
-    this.verifyJwt = verifyJwt;
-  }
+    private readonly resolveIdentity: (
+      profile: BuildkiteProfile,
+    ) => Promise<BuildkiteIdentity>,
+    private readonly verifyJwt: BuildkiteJwtVerifier = defaultBuildkiteJwtVerifier(),
+  ) {}
 
   async verify(token: string): Promise<boolean> {
     if (token.split(".").length !== 3) {
       return false;
     }
-    if (
-      !Object.values(this.profiles()).some(
-        (profile) => profile.backend === "buildkite",
-      )
-    ) {
+    const profiles = Object.values(this.profiles());
+    if (profiles.every((profile) => profile.backend !== "buildkite")) {
       return false;
     }
     let claims: Record<string, unknown>;
@@ -56,7 +47,8 @@ export class BuildkiteOidcVerifier implements TunnelAuthenticator {
     if (identity === undefined) {
       return false;
     }
-    for (const profile of Object.values(this.profiles())) {
+    let matched = false;
+    for (const profile of profiles) {
       if (!profileMatches(profile, identity)) {
         continue;
       }
@@ -67,35 +59,22 @@ export class BuildkiteOidcVerifier implements TunnelAuthenticator {
         continue;
       }
       if (
-        resolved.organizationId !== identity.organizationId ||
-        resolved.pipelineId !== identity.pipelineId
+        resolved.organizationId === identity.organizationId &&
+        resolved.pipelineId === identity.pipelineId
       ) {
-        continue;
+        matched = true;
+        break;
       }
-      const current = Object.values(this.profiles()).find(
-        (entry) => entry.name === profile.name && entry.backend === "buildkite",
-      );
-      if (
-        current === undefined ||
-        !profileMatches(current, identity) ||
-        current.organizationId !== profile.organizationId ||
-        current.pipelineId !== profile.pipelineId
-      ) {
-        continue;
-      }
-      return true;
     }
-    return false;
+    if (!matched) {
+      return false;
+    }
+    // Re-read live settings: a profile removed or retargeted during the
+    // awaits above must not authorize this tunnel.
+    return Object.values(this.profiles()).some((current) =>
+      profileMatches(current, identity),
+    );
   }
-}
-
-async function explicitIdentity(
-  profile: BuildkiteProfile,
-): Promise<BuildkiteIdentity> {
-  return {
-    organizationId: profile.organizationId ?? "",
-    pipelineId: profile.pipelineId ?? "",
-  };
 }
 
 function defaultBuildkiteJwtVerifier(): BuildkiteJwtVerifier {
@@ -112,23 +91,6 @@ function defaultBuildkiteJwtVerifier(): BuildkiteJwtVerifier {
     });
     return payload;
   };
-}
-
-/** Whether a job token's claims belong to one of the configured Buildkite profiles. */
-export function allowedByProfiles(
-  claims: Record<string, unknown>,
-  profiles: readonly SandboxProfile[],
-): boolean {
-  const identity = claimIdentity(claims);
-  if (identity === undefined) {
-    return false;
-  }
-  return profiles.some(
-    (profile) =>
-      profileMatches(profile, identity) &&
-      profile.organizationId === identity.organizationId &&
-      profile.pipelineId === identity.pipelineId,
-  );
 }
 
 interface ClaimIdentity {

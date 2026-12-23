@@ -301,7 +301,6 @@ export class SandboxManager extends TypertRemoteService {
     });
     const buildkiteOidc = new BuildkiteOidcVerifier(
       () => this.runtime.profiles,
-      undefined,
       (profile) => this.buildkiteIdentities.resolve(profile),
     );
     if (dependencies.gateway === undefined) {
@@ -1328,29 +1327,6 @@ export class SandboxManager extends TypertRemoteService {
           await backend.prepare?.();
         } catch (error) {
           this.warn(`${backend.name} backend: ${errorMessage(error)}`);
-        }
-      }),
-    );
-    await Promise.all(
-      Object.values(this.runtime.profiles).map(async (profile) => {
-        if (
-          profile.backend !== "buildkite" ||
-          (profile.organizationId !== undefined &&
-            profile.pipelineId !== undefined)
-        ) {
-          return;
-        }
-        try {
-          await this.buildkiteToken(profile);
-        } catch {
-          return;
-        }
-        try {
-          await this.buildkiteIdentities.resolve(profile);
-        } catch (error) {
-          this.warn(
-            `profile ${profile.name}: could not resolve Buildkite UUIDs: ${errorMessage(error)}`,
-          );
         }
       }),
     );

@@ -215,9 +215,7 @@ describe("session profile choice", () => {
             hosted: {
               backend: "buildkite",
               organization: "acme",
-              organizationId: "org-uuid",
               pipeline: "dsh-yawn",
-              pipelineId: "pipeline-uuid",
               controlPlaneUrl: "wss://dsh.example.com/tunnel",
               idleMs: 3_600_000,
             },
@@ -256,9 +254,7 @@ describe("session profile choice", () => {
         backend: "buildkite",
         fields: {
           organization: "acme",
-          organizationId: "org-uuid",
           pipeline: "dsh-yawn",
-          pipelineId: "pipeline-uuid",
           controlPlaneUrl: "wss://dsh.example.com/tunnel",
           idleMs: "3600000",
         },

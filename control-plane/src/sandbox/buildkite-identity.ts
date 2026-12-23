@@ -25,9 +25,8 @@ export interface BuildkiteIdentityResolverOptions {
 
 /**
  * Resolves a Buildkite profile's immutable organization and pipeline UUIDs
- * when its configuration leaves either unset. Results are cached on disk by
- * organization and pipeline slug, so a later slug rename or reuse cannot
- * silently redirect an existing profile to a different pipeline.
+ * and caches them on disk by organization and pipeline slug, so a later slug
+ * rename or reuse cannot silently redirect an existing profile.
  */
 export class BuildkiteIdentityResolver {
   private readonly file: JsonStateFile<IdentityFile>;
@@ -45,46 +44,9 @@ export class BuildkiteIdentityResolver {
     this.fetchImpl = options.fetch ?? fetch;
   }
 
-  initialize(): Promise<void> {
-    this.ready ??= this.file.initialize().then((state) => {
-      this.state = state;
-    });
-    return this.ready;
-  }
-
   async resolve(profile: BuildkiteProfile): Promise<BuildkiteIdentity> {
-    const explicitOrganization = profile.organizationId?.trim() ?? "";
-    const explicitPipeline = profile.pipelineId?.trim() ?? "";
-    if (explicitOrganization !== "" && explicitPipeline !== "") {
-      return {
-        organizationId: explicitOrganization,
-        pipelineId: explicitPipeline,
-      };
-    }
-    if (explicitOrganization === "" && explicitPipeline === "") {
-      await this.initialize();
-      const key = profileKey(profile);
-      const cached = this.state.profiles[key];
-      if (cached !== undefined) {
-        return cached;
-      }
-      const inFlight = this.pending.get(key);
-      if (inFlight !== undefined) {
-        return inFlight;
-      }
-      const pending = this.fetchIdentity(profile, "", "")
-        .then(async (identity) => {
-          await this.persist(key, identity);
-          return identity;
-        })
-        .finally(() => {
-          this.pending.delete(key);
-        });
-      this.pending.set(key, pending);
-      return pending;
-    }
     await this.initialize();
-    const key = partialKey(profile, explicitOrganization, explicitPipeline);
+    const key = profileKey(profile);
     const cached = this.state.profiles[key];
     if (cached !== undefined) {
       return cached;
@@ -93,11 +55,7 @@ export class BuildkiteIdentityResolver {
     if (inFlight !== undefined) {
       return inFlight;
     }
-    const pending = this.fetchIdentity(
-      profile,
-      explicitOrganization,
-      explicitPipeline,
-    )
+    const pending = this.fetchIdentity(profile)
       .then(async (identity) => {
         await this.persist(key, identity);
         return identity;
@@ -115,7 +73,7 @@ export class BuildkiteIdentityResolver {
    */
   async ensureBuildTarget(profile: BuildkiteProfile): Promise<void> {
     const pinned = await this.resolve(profile);
-    const live = await this.fetchIdentity(profile, "", "");
+    const live = await this.fetchIdentity(profile);
     if (
       live.organizationId !== pinned.organizationId ||
       live.pipelineId !== pinned.pipelineId
@@ -124,6 +82,13 @@ export class BuildkiteIdentityResolver {
         `Buildkite profile ${profile.name} pins organization ${pinned.organizationId} and pipeline ${pinned.pipelineId}, but ${profile.organization}/${profile.pipeline} currently resolves to organization ${live.organizationId} and pipeline ${live.pipelineId}; refusing to create a build`,
       );
     }
+  }
+
+  private initialize(): Promise<void> {
+    this.ready ??= this.file.initialize().then((state) => {
+      this.state = state;
+    });
+    return this.ready;
   }
 
   private persist(key: string, identity: BuildkiteIdentity): Promise<void> {
@@ -141,8 +106,6 @@ export class BuildkiteIdentityResolver {
 
   private async fetchIdentity(
     profile: BuildkiteProfile,
-    explicitOrganization: string,
-    explicitPipeline: string,
   ): Promise<BuildkiteIdentity> {
     const token = await this.options.token(profile);
     const headers = {
@@ -151,27 +114,16 @@ export class BuildkiteIdentityResolver {
     };
     const organization = encodeURIComponent(profile.organization);
     const pipeline = encodeURIComponent(profile.pipeline);
-    const organizationId =
-      explicitOrganization !== ""
-        ? Promise.resolve(explicitOrganization)
-        : this.get<{ id?: unknown }>(
-            `/organizations/${organization}`,
-            headers,
-          ).then((body) => requireId(body.id, "organization"));
-    const pipelineId =
-      explicitPipeline !== ""
-        ? Promise.resolve(explicitPipeline)
-        : this.get<{ id?: unknown }>(
-            `/organizations/${organization}/pipelines/${pipeline}`,
-            headers,
-          ).then((body) => requireId(body.id, "pipeline"));
-    const [resolvedOrganization, resolvedPipeline] = await Promise.all([
-      organizationId,
-      pipelineId,
+    const [organizationBody, pipelineBody] = await Promise.all([
+      this.get<{ id?: unknown }>(`/organizations/${organization}`, headers),
+      this.get<{ id?: unknown }>(
+        `/organizations/${organization}/pipelines/${pipeline}`,
+        headers,
+      ),
     ]);
     return {
-      organizationId: resolvedOrganization,
-      pipelineId: resolvedPipeline,
+      organizationId: requireId(organizationBody.id, "organization"),
+      pipelineId: requireId(pipelineBody.id, "pipeline"),
     };
   }
 
@@ -195,19 +147,6 @@ export class BuildkiteIdentityResolver {
 
 function profileKey(profile: BuildkiteProfile): string {
   return JSON.stringify([profile.organization, profile.pipeline]);
-}
-
-function partialKey(
-  profile: BuildkiteProfile,
-  organizationId: string,
-  pipelineId: string,
-): string {
-  return `partial:${JSON.stringify([
-    profile.organization,
-    profile.pipeline,
-    organizationId,
-    pipelineId,
-  ])}`;
 }
 
 function requireId(value: unknown, kind: string): string {

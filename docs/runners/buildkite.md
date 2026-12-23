@@ -162,19 +162,12 @@ On **Settings → Sandboxes → New profile**, pick backend `buildkite` and fill
 the organization and pipeline slugs, the control plane URL runners dial (such
 as `wss://dsh.example.com/tunnel`), and the API token. The control plane uses
 that token to resolve the organization and pipeline UUIDs from the Buildkite
-API and caches them under `stateDir/buildkite-identities.json`. You can still
-set `Organization ID` and `Pipeline ID` explicitly to pin them and skip the
-lookup. The page stores the token write-only on the control plane. No restart
-is needed.
-
-Resolved UUIDs are cached in `stateDir/buildkite-identities.json` by
+API on first use and caches them under `stateDir/buildkite-identities.json` by
 organization and pipeline slug, so a later slug rename or reuse does not
-silently point an existing profile at another pipeline. Delete the entry or
-set explicit UUIDs when intentionally replacing a pipeline with the same slug.
-The control plane loads this file at startup; stop it before editing the file
-and restart afterward, otherwise a later write can restore a deleted entry.
-If the slug now resolves to a different organization or pipeline, provisioning
-fails before creating a build.
+silently point an existing profile at another pipeline. If the slug now
+resolves to a different organization or pipeline, provisioning fails before
+creating a build. The page stores the token write-only on the control plane.
+No restart is needed.
 
 To define the profile in Helm values instead, pass the token through the
 environment from a Secret you own. The page cannot edit a profile defined in
@@ -230,14 +223,13 @@ the migration on every control plane and Buildkite pipeline:
    container.
 2. Delete the legacy Buildkite cluster secrets: `DSH_YAWN_REGISTRATION_TOKEN`
    and any custom key an old profile named with `secretKey`. Remove `secretKey`
-   from profile configuration. The control plane resolves `organizationId` and
-   `pipelineId` from the Buildkite API with the profile token and caches them;
-   explicit UUIDs remain optional overrides. If the existing API token predates
-   the resolver scopes, grant `read_organizations` and `read_pipelines`;
-   otherwise the pre-provision identity check fails without creating a build.
-   If a profile pins `image` to an older runner image, clear the override or
-   update it to an OIDC-capable runner image matching the control-plane
-   release.
+   from profile configuration. The control plane resolves the profile's
+   organization and pipeline UUIDs from the Buildkite API with the profile
+   token and caches them. If the existing API token predates the resolver
+   scopes, grant `read_organizations` and `read_pipelines`; otherwise the
+   pre-provision identity check fails without creating a build. If a profile
+   pins `image` to an older runner image, clear the override or update it to an
+   OIDC-capable runner image matching the control-plane release.
 3. Before rotating, stop runners that hold the old token:
    - Checkpoint every active Buildkite session: let it go idle so the control
      plane saves its checkpoint, then cancel any legacy build still running in

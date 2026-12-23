@@ -49,9 +49,7 @@ export type ProfileConfig =
   | ({
       backend: "buildkite";
       organization: string;
-      organizationId?: string;
       pipeline: string;
-      pipelineId?: string;
       controlPlaneUrl: string;
       image?: string;
       readyTimeoutMs?: number;
@@ -198,9 +196,7 @@ const runtimeFields = () => ({
         z.object({
           backend: z.const("buildkite").required(),
           organization: z.string().required(),
-          organizationId: z.string(),
           pipeline: z.string().required(),
-          pipelineId: z.string(),
           controlPlaneUrl: z.string().required(),
           image: z.string().default(DEFAULT_RUNNER_IMAGE),
           workspace: z.string(),
@@ -553,23 +549,11 @@ function resolveProfile(
     };
   }
   if (profile.backend === "buildkite") {
-    const organizationId = profile.organizationId?.trim();
-    const pipelineId = profile.pipelineId?.trim();
     return {
       name,
       backend: "buildkite",
       organization: profile.organization,
-      ...definedEntry(
-        "organizationId",
-        organizationId === undefined || organizationId === ""
-          ? undefined
-          : organizationId,
-      ),
       pipeline: profile.pipeline,
-      ...definedEntry(
-        "pipelineId",
-        pipelineId === undefined || pipelineId === "" ? undefined : pipelineId,
-      ),
       image: profile.image ?? DEFAULT_RUNNER_IMAGE,
       ...workspace,
       ...platform,

@@ -44,12 +44,12 @@ describe("profile fields", () => {
     expect(workspacePlaceholder(undefined)).toBe("default");
   });
 
-  it("does not render a registration token secret field", () => {
-    expect(
-      (BACKEND_FIELDS.buildkite ?? []).some(
-        (field) => field.key === "secretKey",
-      ),
-    ).toBe(false);
+  it("does not render Buildkite UUID overrides or a secret field", () => {
+    const keys = (BACKEND_FIELDS.buildkite ?? []).map((field) => field.key);
+    expect(keys).toEqual(expect.arrayContaining(["organization", "pipeline"]));
+    expect(keys).not.toContain("organizationId");
+    expect(keys).not.toContain("pipelineId");
+    expect(keys).not.toContain("secretKey");
   });
 
   it("renders the profile platform select only for Buildkite", () => {
