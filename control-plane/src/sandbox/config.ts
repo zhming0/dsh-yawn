@@ -6,6 +6,11 @@ import type { Volatile } from "@deepseek-ai/cosmokit";
 import { parse as parseYaml } from "yaml";
 
 import { errorMessage } from "../core/errors.js";
+import {
+  DEFAULT_WORKSPACE,
+  backendSupportsPlatform,
+  defaultWorkspaceForProfile,
+} from "../core/sandbox-platform.js";
 import { isObject, isRecord } from "../core/validation.js";
 import { DEFAULT_RUNNER_IMAGE } from "./runner-image.js";
 import type { SandboxPlatform, SandboxProfile } from "../core/types.js";
@@ -14,8 +19,6 @@ import type { SandboxPlatform, SandboxProfile } from "../core/types.js";
 // self-hosted one may be busy.
 export const DEFAULT_BUILDKITE_READY_TIMEOUT_MS = 10 * 60_000;
 export const DEFAULT_KAS_READY_TIMEOUT_MS = 3 * 60_000;
-export const DEFAULT_WORKSPACE = "/workspace/repository";
-export const DEFAULT_MACOS_WORKSPACE = "/tmp/dsh-yawn/repository";
 
 /**
  * Agent presets whose sessions never need a sandbox. The stock `chat` preset
@@ -596,9 +599,8 @@ function profileWorkspace(
   workspace: string | undefined,
 ): { workspace?: string } {
   if (workspace === undefined) {
-    return backend === "buildkite" && platform === "macos"
-      ? { workspace: DEFAULT_MACOS_WORKSPACE }
-      : {};
+    const fallback = defaultWorkspaceForProfile(backend, platform);
+    return fallback === undefined ? {} : { workspace: fallback };
   }
   if (!workspace.startsWith("/")) {
     profileError(profileName, "workspace must be an absolute path");
@@ -659,7 +661,7 @@ function profilePlatform(
   if (platform === undefined) {
     return {};
   }
-  if (backend !== "buildkite" && platform !== "linux") {
+  if (!backendSupportsPlatform(backend, platform)) {
     profileError(
       profileName,
       `platform ${platform} is only supported by the buildkite backend`,

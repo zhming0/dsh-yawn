@@ -4,6 +4,7 @@ import { Input } from "@deepseek-ai/dsh-client-ui-primitives";
 import type { CredentialInfo } from "@deepseek-ai/dsh-credentials/types";
 import type { JsonValue } from "@deepseek-ai/dsh-util-values";
 
+import { workspacePlaceholder } from "../../core/sandbox-platform.js";
 import { controlStyle, messageStyle } from "../shared/settings-page-style.js";
 import { FormModal, SmallButton } from "../shared/settings-ui.js";
 import {
@@ -13,7 +14,6 @@ import {
   formTokenCredential,
   isPositiveWholeNumber,
   labelStyle,
-  workspacePlaceholder,
   type ProfileDraft,
   type SandboxesSettingsActions,
 } from "./settings-shared.js";
