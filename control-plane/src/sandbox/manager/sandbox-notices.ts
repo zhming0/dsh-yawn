@@ -122,7 +122,10 @@ export class SandboxNotices implements LifecycleHooks {
     record: RunningRecord;
     checkpoint: Checkpoint;
   }): Promise<void> {
-    const artifacts = artifactsDirectory(this.deps.workspace(sessionId));
+    const artifacts = artifactsDirectory(
+      this.deps.workspace(sessionId),
+      record.platform ?? "linux",
+    );
     const dropped = checkpoint.artifactsDropped === true;
     let notice: SandboxNotice;
     if (hasRepository(record)) {

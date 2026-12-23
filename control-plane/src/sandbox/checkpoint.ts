@@ -309,7 +309,9 @@ async function saveArtifacts(
       workspace,
       SAVE_ARTIFACTS_SCRIPT,
       {
-        env: { DSH_YAWN_ARTIFACTS_DIR: artifactsDirectory(workspace) },
+        env: {
+          DSH_YAWN_ARTIFACTS_DIR: artifactsDirectory(workspace, platform),
+        },
         stdin: new Uint8Array(),
         stdoutMaxBytes: MAX_ARTIFACTS_BYTES,
       },
@@ -361,7 +363,9 @@ export async function restoreCheckpoint(
       workspace,
       RESTORE_ARTIFACTS_SCRIPT,
       {
-        env: { DSH_YAWN_ARTIFACTS_DIR: artifactsDirectory(workspace) },
+        env: {
+          DSH_YAWN_ARTIFACTS_DIR: artifactsDirectory(workspace, platform),
+        },
         stdin: artifacts,
         stdoutMaxBytes: 4096,
       },

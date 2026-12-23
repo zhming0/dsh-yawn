@@ -46,6 +46,42 @@ describe("sandbox path mapping", () => {
     ).toBe("packages/worker");
   });
 
+  it("maps native Windows sandbox paths with win32 rules", () => {
+    const sessionWorkspace = "/home/user/project";
+    const sandboxWorkspace = "C:\\dsh-yawn\\repository";
+
+    expect(
+      pathInSandbox(
+        "/home/user/project/src/main.ts",
+        sessionWorkspace,
+        sandboxWorkspace,
+        "windows",
+      ),
+    ).toBe("C:\\dsh-yawn\\repository\\src\\main.ts");
+    expect(
+      pathInSandbox(
+        "C:\\dsh-yawn\\repository\\src\\main.ts",
+        sessionWorkspace,
+        sandboxWorkspace,
+        "windows",
+      ),
+    ).toBe("C:\\dsh-yawn\\repository\\src\\main.ts");
+    expect(
+      isInsideSandboxWorkspace(
+        "c:\\DSH-YAWN\\repository\\src",
+        sandboxWorkspace,
+        "windows",
+      ),
+    ).toBe(true);
+    expect(
+      isInsideSandboxWorkspace(
+        "C:\\dsh-yawn\\elsewhere",
+        sandboxWorkspace,
+        "windows",
+      ),
+    ).toBe(false);
+  });
+
   it("does not treat every path as inside a root workspace", () => {
     expect(isInsideSandboxWorkspace("/home/user/project", "/")).toBe(false);
     expect(

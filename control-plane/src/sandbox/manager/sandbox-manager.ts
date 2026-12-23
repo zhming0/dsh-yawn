@@ -100,6 +100,7 @@ import { FileIndexHooks } from "../../workspaces/file-index-hooks.js";
 import { IdleSchedule } from "./idle.js";
 import { McpChoice } from "../../mcp/mcp-choice.js";
 import { ProfileChoice } from "./profile-choice.js";
+import { sandboxPathOps } from "../../core/sandbox-paths.js";
 import { ProfileRegistry } from "./profile-registry.js";
 import { RunnerAttachment } from "./runner-attachment.js";
 import { rootSessionId } from "./root-session.js";
@@ -778,13 +779,17 @@ export class SandboxManager extends TypertRemoteService {
   retentionRootForProfile(profile: SandboxProfile): string {
     return profile.backend === "kas"
       ? "/workspace"
-      : dirname(this.workspaceForProfile(profile));
+      : sandboxPathOps(profile.platform ?? "linux").dirname(
+          this.workspaceForProfile(profile),
+        );
   }
 
   retentionRootForRecord(record: SessionRecord): string {
     return record.backend === "kas"
       ? "/workspace"
-      : dirname(this.workspaceForRecord(record));
+      : sandboxPathOps(record.platform ?? "linux").dirname(
+          this.workspaceForRecord(record),
+        );
   }
 
   retentionRootForSession(sessionId: string): string {

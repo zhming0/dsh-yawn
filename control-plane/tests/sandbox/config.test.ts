@@ -176,6 +176,18 @@ describe("sandbox provider settings", () => {
       profiles: { local: { backend: "docker", platform: "linux" } },
     }).config;
     expect(explicitLinux.profiles.local?.platform).toBe("linux");
+
+    const windows = resolveBootConfig({
+      profiles: {
+        hosted: { ...hostedProfile, platform: "windows" },
+      },
+    });
+    expect(windows.warnings).toEqual([
+      expect.stringContaining(
+        "profile hosted: platform windows is not supported yet",
+      ),
+    ]);
+    expect(windows.config.profiles).toEqual({});
   });
 
   it("names chat as the preset that runs without a sandbox", () => {

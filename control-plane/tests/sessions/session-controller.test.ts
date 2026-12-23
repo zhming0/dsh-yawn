@@ -55,6 +55,7 @@ function makeSessionCreator(hostWorkspace: string) {
     workspace: SANDBOX_WORKSPACE,
     clientForCurrentAgent: async () => runner,
     rootSessionIdForCurrentAgent: () => "caller",
+    platformForAgent: () => "linux",
   });
   ctx.provide("agents", agents);
   const fs = new SandboxFileSystem(ctx);

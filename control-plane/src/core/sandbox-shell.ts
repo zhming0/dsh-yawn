@@ -19,9 +19,7 @@ export function sandboxShellArgv(
     case "linux":
     case "macos":
       return ["/bin/bash", options.login === true ? "-lc" : "-c", script];
-    default: {
-      const unsupported: never = platform;
-      throw new Error(`unsupported sandbox platform: ${String(unsupported)}`);
-    }
+    case "windows":
+      throw new Error("unsupported sandbox platform: windows");
   }
 }

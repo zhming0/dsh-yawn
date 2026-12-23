@@ -185,6 +185,7 @@ function toolContext(manager: SandboxManager, agent: Agent): Context {
     },
     clientForCurrentAgent: () => manager.ensureRunning(agent),
     rootSessionIdForCurrentAgent: () => "session-one",
+    platformForAgent: () => manager.platformForAgent(agent),
   });
   ctx.provide("agents", {
     currentInitiator: () => agent,

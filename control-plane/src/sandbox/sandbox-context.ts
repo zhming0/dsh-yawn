@@ -219,7 +219,9 @@ export function installSandboxContext(
   });
   systemPrompt.variable("cwd", () => workspace());
   systemPrompt.variable("workspace_root", () => workspaceRoot());
-  systemPrompt.variable("artifacts", () => artifactsDirectory(workspace()));
+  systemPrompt.variable("artifacts", () =>
+    artifactsDirectory(workspace(), platform() ?? "linux"),
+  );
   systemPrompt.variable("workspace_retention", () =>
     repositoryRetention(capabilities(), workspaceRoot()),
   );

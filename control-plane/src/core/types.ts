@@ -3,7 +3,7 @@ import type { Context } from "@deepseek-ai/cordis";
 import type { Checkpoint } from "../sandbox/checkpoint.js";
 
 export type BackendReference = Record<string, unknown>;
-export type SandboxPlatform = "linux" | "macos";
+export type SandboxPlatform = "linux" | "macos" | "windows";
 
 /** The agentPresets fields this package reads; dsh owns the service surface. */
 export interface AgentPresetsLike {

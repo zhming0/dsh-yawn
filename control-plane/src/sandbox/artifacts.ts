@@ -1,4 +1,5 @@
-import { dirname, join } from "node:path";
+import { sandboxPathOps } from "../core/sandbox-paths.js";
+import type { SandboxPlatform } from "../core/types.js";
 
 /**
  * Where output the user should keep goes, resolved from the checkout path: a
@@ -10,6 +11,10 @@ import { dirname, join } from "node:path";
  * text and the checkpoint code resolve the path here, so a workspace that
  * moves cannot leave them telling the model about different folders.
  */
-export function artifactsDirectory(workspace: string): string {
-  return join(dirname(workspace), "artifacts");
+export function artifactsDirectory(
+  workspace: string,
+  platform: SandboxPlatform = "linux",
+): string {
+  const paths = sandboxPathOps(platform);
+  return paths.join(paths.dirname(workspace), "artifacts");
 }

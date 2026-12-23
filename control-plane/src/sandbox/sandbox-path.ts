@@ -1,4 +1,7 @@
-import { isAbsolute, posix, relative, sep } from "node:path";
+import { isAbsolute, relative, sep } from "node:path";
+
+import { isSandboxRoot, sandboxPathOps } from "../core/sandbox-paths.js";
+import type { SandboxPlatform } from "../core/types.js";
 
 /**
  * The two path frames a sandbox call translates between: the session workspace
@@ -19,11 +22,12 @@ export function pathInSandbox(
   path: string,
   sessionWorkspace: string | undefined,
   sandboxWorkspace: string,
+  platform: SandboxPlatform = "linux",
 ): string {
   if (
     sessionWorkspace === undefined ||
     !isAbsolute(path) ||
-    isInsideSandboxWorkspace(path, sandboxWorkspace)
+    isInsideSandboxWorkspace(path, sandboxWorkspace, platform)
   ) {
     return path;
   }
@@ -40,24 +44,27 @@ export function pathInSandbox(
     return path;
   }
 
-  return posix.join(sandboxWorkspace, ...childPath.split(sep));
+  const paths = sandboxPathOps(platform);
+  return paths.join(sandboxWorkspace, ...childPath.split(sep));
 }
 
 export function isInsideSandboxWorkspace(
   path: string,
   sandboxWorkspace: string,
+  platform: SandboxPlatform = "linux",
 ): boolean {
-  if (sandboxWorkspace === "/") {
+  if (isSandboxRoot(sandboxWorkspace, platform)) {
     return false;
   }
-  if (!posix.isAbsolute(path)) {
+  const paths = sandboxPathOps(platform);
+  if (!paths.isAbsolute(path)) {
     return false;
   }
-  const childPath = posix.relative(sandboxWorkspace, path);
+  const childPath = paths.relative(sandboxWorkspace, path);
   return (
     childPath === "" ||
     (childPath !== ".." &&
-      !childPath.startsWith("../") &&
-      !posix.isAbsolute(childPath))
+      !childPath.startsWith(`..${paths.sep}`) &&
+      !paths.isAbsolute(childPath))
   );
 }
