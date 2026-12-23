@@ -18,7 +18,11 @@ import { PtcPipe } from "../ptc/pipe.js";
 import type { ExecRequest } from "../gen/dsh/yawn/v1/runner_pb.js";
 import { followAbort } from "../core/async.js";
 import type { RunnerClient } from "../core/runner-client.js";
-import { definedEnv, exitOutcome } from "../core/types.js";
+import {
+  definedEnv,
+  exitOutcome,
+  type SandboxPlatform,
+} from "../core/types.js";
 import {
   isInsideSandboxWorkspace,
   pathInSandbox,
@@ -108,9 +112,18 @@ export class SandboxSubprocessRuntime extends SubprocessRuntime {
    */
   private executionFrame(): () => PathFrames {
     const sessionWorkspace = this.sessionWorkspace();
+    let platform: SandboxPlatform = "linux";
+    try {
+      platform = this.ctx.sandboxManager.platformForAgent(
+        this.ctx.agents.requireInitiator(),
+      );
+    } catch {
+      // Calls outside an agent keep the default until one is available.
+    }
     return () => ({
       sessionWorkspace,
       sandboxWorkspace: this.ctx.sandboxManager.workspace,
+      platform,
     });
   }
 
@@ -302,6 +315,7 @@ class RemoteProcess implements SubprocessHandle {
       this.spec.cwd,
       frame.sessionWorkspace,
       frame.sandboxWorkspace,
+      frame.platform ?? "linux",
     );
   }
 
@@ -315,7 +329,12 @@ class RemoteProcess implements SubprocessHandle {
    */
   private translatedArgv(frame: PathFrames): string[] {
     return this.spec.argv.map((argument) =>
-      pathInSandbox(argument, frame.sessionWorkspace, frame.sandboxWorkspace),
+      pathInSandbox(
+        argument,
+        frame.sessionWorkspace,
+        frame.sandboxWorkspace,
+        frame.platform ?? "linux",
+      ),
     );
   }
 
@@ -339,7 +358,11 @@ class RemoteProcess implements SubprocessHandle {
     if (
       executable === undefined ||
       !isAbsolute(executable) ||
-      isInsideSandboxWorkspace(executable, frame.sandboxWorkspace)
+      isInsideSandboxWorkspace(
+        executable,
+        frame.sandboxWorkspace,
+        frame.platform ?? "linux",
+      )
     ) {
       return [...argv];
     }

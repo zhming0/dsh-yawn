@@ -869,7 +869,20 @@ export class SandboxManager extends TypertRemoteService {
    * when its backend still owns the record; Linux is the cautious default.
    */
   platformForAgent(agent: Agent): SandboxPlatform {
-    const sessionId = this.rootSessionId(agent);
+    return this.platformForSession(this.rootSessionId(agent));
+  }
+
+  /** The platform of a session's sandbox, following subagent roots. */
+  platformForSessionId(sessionId: string): SandboxPlatform {
+    const agent = this.agentLookup(sessionId);
+    if (agent !== undefined) {
+      return this.platformForAgent(agent);
+    }
+    const root = this.rootSessions.get(sessionId);
+    return this.platformForSession(root ?? sessionId);
+  }
+
+  private platformForSession(sessionId: string): SandboxPlatform {
     const pending = this.engine.pendingProvision(sessionId);
     if (pending !== undefined) {
       return pending.profile.platform ?? "linux";

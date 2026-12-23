@@ -11,6 +11,7 @@ import type { SandboxPlatform } from "../core/types.js";
 export interface PathFrames {
   readonly sessionWorkspace: string | undefined;
   readonly sandboxWorkspace: string;
+  readonly platform?: SandboxPlatform;
 }
 
 /**

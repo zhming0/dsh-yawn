@@ -111,6 +111,7 @@ function runtimeWith(
     sandboxManager: {
       clientForCurrentAgent: async () => client,
       workspace: SANDBOX_WORKSPACE,
+      platformForAgent: () => "linux",
     },
     agents: {
       requireInitiator: () => ({

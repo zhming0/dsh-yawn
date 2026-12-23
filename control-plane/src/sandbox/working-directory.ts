@@ -41,6 +41,7 @@ import type { Agent } from "@deepseek-ai/dsh-agent";
 import type { Session } from "@deepseek-ai/dsh-session";
 import type { WorkingDirectoryService } from "@deepseek-ai/dsh-working-directory";
 
+import type { SandboxPlatform } from "../core/types.js";
 import { originalService, replaceProperty } from "../core/property.js";
 import { pathInSandbox } from "./sandbox-path.js";
 
@@ -71,6 +72,8 @@ export function useSandboxFrame(
   agents: Initiators,
   sandboxWorkspace: (session: Session, agent?: Agent) => string,
   needsSandbox: (agent: Agent) => boolean,
+  platform: (session: Session, agent?: Agent) => SandboxPlatform = () =>
+    "linux",
 ): () => void {
   const stockGet: StockGet = Reflect.get(directories, "get");
   const stockEnsure: StockEnsure = Reflect.get(directories, "ensure");
@@ -82,6 +85,7 @@ export function useSandboxFrame(
         stockGet.call(this, session),
         session.header.cwd,
         sandboxWorkspace(session),
+        platform(session),
       );
     },
     ensure(
@@ -138,6 +142,10 @@ export function apply(ctx: Context): void {
             ? scope.sandboxManager.workspaceForAgent(agent)
             : scope.sandboxManager.workspaceForSessionId(String(session.id)),
         (agent) => scope.sandboxManager.needsSandbox(agent),
+        (session, agent) =>
+          agent !== undefined
+            ? scope.sandboxManager.platformForAgent(agent)
+            : scope.sandboxManager.platformForSessionId(String(session.id)),
       ),
     );
   });

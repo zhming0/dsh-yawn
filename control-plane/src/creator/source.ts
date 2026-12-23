@@ -20,7 +20,6 @@
  */
 
 import { ConnectError, Code } from "@connectrpc/connect";
-import { posix } from "node:path";
 
 import type { Context } from "@deepseek-ai/cordis";
 import type { Agent } from "@deepseek-ai/dsh-agent";
@@ -34,8 +33,9 @@ import z from "@deepseek-ai/schemastery";
 
 import { FileType } from "../gen/dsh/yawn/v1/runner_pb.js";
 import type { RunnerClient } from "../core/runner-client.js";
+import { sandboxPathOps } from "../core/sandbox-paths.js";
 import { compareText } from "../core/text.js";
-import type { AgentPresetsLike } from "../core/types.js";
+import type { AgentPresetsLike, SandboxPlatform } from "../core/types.js";
 import type { SandboxManager } from "../sandbox/manager/sandbox-manager.js";
 import { registerPerAgentTools } from "../tools/per-agent.js";
 import { isInsideSandboxWorkspace } from "../sandbox/sandbox-path.js";
@@ -91,14 +91,18 @@ function versionsOf(
 async function isEmptyTree(
   client: RunnerClient,
   path: string,
+  platform: SandboxPlatform,
   call: { signal: AbortSignal },
 ): Promise<boolean> {
   const listing = await client.list(path, call);
+  const paths = sandboxPathOps(platform);
   for (const entry of listing.entries) {
     if (entry.type !== FileType.DIRECTORY) {
       return false;
     }
-    if (!(await isEmptyTree(client, posix.join(path, entry.name), call))) {
+    if (
+      !(await isEmptyTree(client, paths.join(path, entry.name), platform, call))
+    ) {
       return false;
     }
   }
@@ -200,19 +204,21 @@ export function createPluginSourceTools(
 
       const client = await deps.sandbox.clientForCurrentAgent();
       const workspace = deps.sandbox.workspace;
+      const platform = deps.sandbox.platformForAgent(exec.agent);
+      const paths = sandboxPathOps(platform);
       const destination =
         args.path === undefined
-          ? posix.join("plugins", stored.name)
+          ? paths.join("plugins", stored.name)
           : args.path;
       if (destination === "") {
         throw new Error("checkout path must not be empty");
       }
-      const target = posix.isAbsolute(destination)
-        ? posix.normalize(destination)
-        : posix.normalize(posix.join(workspace, destination));
+      const target = paths.isAbsolute(destination)
+        ? paths.normalize(destination)
+        : paths.normalize(paths.join(workspace, destination));
       if (
         target === workspace ||
-        !isInsideSandboxWorkspace(target, workspace)
+        !isInsideSandboxWorkspace(target, workspace, platform)
       ) {
         throw new Error(
           `checkout path "${destination}" must stay inside this session's workspace`,
@@ -228,7 +234,7 @@ export function createPluginSourceTools(
         targetPath = resolved.canonicalPath;
         if (
           targetPath === workspace ||
-          !isInsideSandboxWorkspace(targetPath, workspace)
+          !isInsideSandboxWorkspace(targetPath, workspace, platform)
         ) {
           throw new Error(
             `checkout path "${target}" resolves outside this session's workspace`,
@@ -251,7 +257,7 @@ export function createPluginSourceTools(
             `checkout path "${targetPath}" already exists; choose another path`,
           );
         }
-        if (!(await isEmptyTree(client, targetPath, call))) {
+        if (!(await isEmptyTree(client, targetPath, platform, call))) {
           throw new Error(
             `checkout path "${targetPath}" is not empty; choose another path`,
           );
@@ -264,7 +270,7 @@ export function createPluginSourceTools(
       const written: string[] = [];
       try {
         for (const [relative, bytes] of files) {
-          const path = posix.join(targetPath, ...relative.split("/"));
+          const path = paths.join(targetPath, ...relative.split("/"));
           await client.writeFile(
             {
               path,
@@ -279,7 +285,7 @@ export function createPluginSourceTools(
         const marker = new TextEncoder().encode(
           `${JSON.stringify({ name: stored.name, version })}\n`,
         );
-        const markerPath = posix.join(targetPath, SOURCE_MARKER_FILE);
+        const markerPath = paths.join(targetPath, SOURCE_MARKER_FILE);
         await client.writeFile(
           {
             path: markerPath,

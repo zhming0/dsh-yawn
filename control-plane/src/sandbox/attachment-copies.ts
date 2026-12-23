@@ -24,6 +24,8 @@ import type { ContentBlock } from "@deepseek-ai/dsh-llm";
 
 import { errorMessage } from "../core/errors.js";
 import type { RunnerClient } from "../core/runner-client.js";
+import { sandboxPathOps } from "../core/sandbox-paths.js";
+import type { SandboxPlatform } from "../core/types.js";
 import { isInsideSandboxWorkspace } from "./sandbox-path.js";
 
 /**
@@ -79,6 +81,7 @@ export function collectFileAttachments(
 export function attachmentSandboxPath(
   workspace: string,
   ref: FileAttachmentRef,
+  platform: SandboxPlatform = "linux",
 ): string | undefined {
   const digest = ref.attachmentId
     .replace(/^sha256:/, "")
@@ -87,12 +90,13 @@ export function attachmentSandboxPath(
   if (digest.length === 0 || leaf === undefined) {
     return undefined;
   }
-  const directory = posix.join(workspace, ATTACHMENT_COPY_DIRECTORY);
-  const path = posix.join(directory, digest, leaf);
+  const paths = sandboxPathOps(platform);
+  const directory = paths.join(workspace, ATTACHMENT_COPY_DIRECTORY);
+  const path = paths.join(directory, digest, leaf);
   // The name is sanitized above; this asserts the boundary rather than
   // trusting it, because a path outside the copy directory would escape the
   // sandbox workspace.
-  return isInsideSandboxWorkspace(path, directory) ? path : undefined;
+  return isInsideSandboxWorkspace(path, directory, platform) ? path : undefined;
 }
 
 function safeLeafName(name: string): string | undefined {
@@ -107,6 +111,8 @@ function safeLeafName(name: string): string | undefined {
 export interface AttachmentCopyDeps {
   /** Sandbox workspace root; copies live under it. */
   workspace(): string;
+  /** Platform whose path rules apply to the workspace, defaulting to Linux. */
+  platform?(): SandboxPlatform;
   /** Root session owning the calling agent's sandbox, or undefined outside an agent boundary. */
   sessionKey(): string | undefined;
   /** Runner for the calling agent; may provision or wake its sandbox. */
@@ -185,7 +191,11 @@ export class AttachmentCopies {
     if (hostPath === undefined || copies.has(hostPath)) {
       return;
     }
-    const target = attachmentSandboxPath(this.deps.workspace(), ref);
+    const target = attachmentSandboxPath(
+      this.deps.workspace(),
+      ref,
+      this.deps.platform?.() ?? "linux",
+    );
     if (target === undefined) {
       this.warnOnce(
         warningKey,
