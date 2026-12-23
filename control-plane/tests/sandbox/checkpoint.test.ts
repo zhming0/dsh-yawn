@@ -9,6 +9,7 @@ import { beforeEach, describe, expect, it } from "vitest";
 import { artifactsDirectory } from "../../src/sandbox/artifacts.js";
 import {
   CheckpointStore,
+  checkpointScripts,
   parseArtifactsOutput,
   parseSaveOutput,
   RESTORE_ARTIFACTS_SCRIPT,
@@ -115,6 +116,20 @@ describe("checkpoint", () => {
     for (const name of Object.keys(env)) {
       expect(RESTORE_SCRIPT).toContain(`$${name}`);
     }
+  });
+
+  it("selects POSIX checkpoint scripts for Unix platforms", () => {
+    for (const platform of ["linux", "macos"] as const) {
+      expect(checkpointScripts(platform)).toEqual({
+        save: SAVE_SCRIPT,
+        saveArtifacts: SAVE_ARTIFACTS_SCRIPT,
+        restore: RESTORE_SCRIPT,
+        restoreArtifacts: RESTORE_ARTIFACTS_SCRIPT,
+      });
+    }
+    expect(() => checkpointScripts("windows")).toThrow(
+      "checkpoint scripts for windows are not implemented",
+    );
   });
 
   it("refuses a repository checkpoint that lost its commit", async () => {
