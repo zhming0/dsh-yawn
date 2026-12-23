@@ -42,6 +42,26 @@ describe("shell output buffers", () => {
   });
 });
 
+describe("SandboxShellExecutor platform paths", () => {
+  it("maps the workdir with the agent's platform path rules", () => {
+    const ctx = new Context();
+    ctx.provide("sandboxManager", {
+      workspace: "C:\\dsh-yawn\\repository",
+      platformForAgent: () => "windows",
+    });
+    ctx.provide("agents", {
+      requireInitiator: () => ({ session: { header: { cwd: "/anchor" } } }),
+    });
+    const shell = new SandboxShellExecutor(ctx);
+    const spec = shell.resolve({
+      command: "pwd",
+      workdir: "/anchor/src",
+      sandboxPolicy: undefined,
+    });
+    expect(spec.workdir).toBe("C:\\dsh-yawn\\repository\\src");
+  });
+});
+
 describe("SandboxShellExecutor workspace timing", () => {
   it("translates the workdir after the runner is ready", async () => {
     let workspace = "/tmp/old/repository";

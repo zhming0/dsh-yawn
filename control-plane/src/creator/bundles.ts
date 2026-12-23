@@ -21,7 +21,6 @@ import { ConnectError, Code } from "@connectrpc/connect";
 import { execFile } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { rename, rm, stat } from "node:fs/promises";
-import { posix } from "node:path";
 import { promisify } from "node:util";
 
 import type { Context } from "@deepseek-ai/cordis";
@@ -30,6 +29,8 @@ import type { Agent } from "@deepseek-ai/dsh-agent";
 import { errorMessage, isNotFound } from "../core/errors.js";
 import { originalService } from "../core/property.js";
 import type { RunnerClient } from "../core/runner-client.js";
+import { sandboxPathOps } from "../core/sandbox-paths.js";
+import type { SandboxPlatform } from "../core/types.js";
 import { isObject } from "../core/validation.js";
 import { FileType } from "../gen/dsh/yawn/v1/runner_pb.js";
 import type { SandboxManager } from "../sandbox/manager/sandbox-manager.js";
@@ -145,7 +146,11 @@ interface StagedTarget {
 }
 
 /** The staged path for a spec inside this session's workspace, if any. */
-function sandboxPath(spec: string, workspace: string): string | undefined {
+function sandboxPath(
+  spec: string,
+  workspace: string,
+  platform: SandboxPlatform,
+): string | undefined {
   const trimmed = spec.trim();
   const path = trimmed.startsWith("file:")
     ? trimmed.slice("file:".length)
@@ -153,9 +158,9 @@ function sandboxPath(spec: string, workspace: string): string | undefined {
       ? trimmed.slice("link:".length)
       : trimmed;
   if (
-    !posix.isAbsolute(path) ||
+    !sandboxPathOps(platform).isAbsolute(path) ||
     path === workspace ||
-    !isInsideSandboxWorkspace(path, workspace)
+    !isInsideSandboxWorkspace(path, workspace, platform)
   ) {
     return undefined;
   }
@@ -166,6 +171,7 @@ function sandboxPath(spec: string, workspace: string): string | undefined {
 async function snapshot(
   client: RunnerClient,
   root: string,
+  platform: SandboxPlatform,
 ): Promise<PackageSnapshot> {
   const tree = await client.tree({
     path: root,
@@ -194,7 +200,7 @@ async function snapshot(
     let content: Uint8Array;
     try {
       const response = await client.readFile({
-        path: posix.join(root, relative),
+        path: sandboxPathOps(platform).join(root, relative),
         maxBytes: BigInt(MAX_FILE_BYTES),
       });
       content = response.content;
@@ -239,11 +245,12 @@ async function stage(
   }
 
   const client = await sandbox.clientForCurrentAgent();
+  const platform = sandbox.platformForAgent(agent);
   const resolved = await client.resolvePath({ path, cwd: sandbox.workspace });
   const root = resolved.canonicalPath;
   if (
     root === sandbox.workspace ||
-    !isInsideSandboxWorkspace(root, sandbox.workspace)
+    !isInsideSandboxWorkspace(root, sandbox.workspace, platform)
   ) {
     throw new Error(
       "the plugin directory must stay inside this session's workspace",
@@ -259,7 +266,7 @@ async function stage(
     );
   }
 
-  const snapshotValue = await snapshot(client, root);
+  const snapshotValue = await snapshot(client, root, platform);
   const marker = sourceMarker(snapshotValue);
   const clean = withoutSourceMarker(snapshotValue);
   const manifest = manifestOf(clean);
@@ -344,7 +351,10 @@ function installSucceeded(result: unknown): boolean {
 export async function installFromSandbox(
   options: InstallFromSandboxOptions,
 ): Promise<unknown> {
-  const path = sandboxPath(options.spec, options.sandbox.workspace);
+  const agent = options.agents.currentInitiator();
+  const platform =
+    agent === undefined ? "linux" : options.sandbox.platformForAgent(agent);
+  const path = sandboxPath(options.spec, options.sandbox.workspace, platform);
   if (path === undefined) {
     return undefined;
   }

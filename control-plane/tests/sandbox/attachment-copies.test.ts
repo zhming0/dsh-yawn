@@ -103,6 +103,12 @@ describe("attachmentSandboxPath", () => {
     expect(attachmentSandboxPath("/workspace", NOTES)).toBe(SANDBOX_PATH);
   });
 
+  it("uses the platform path separator for a Windows workspace", () => {
+    expect(
+      attachmentSandboxPath("C:\\dsh-yawn\\repository", NOTES, "windows"),
+    ).toBe("C:\\dsh-yawn\\repository\\.dsh-attachments\\cd\\notes.md");
+  });
+
   it("reduces a path-like name to its leaf", () => {
     expect(
       attachmentSandboxPath("/workspace", {
@@ -235,6 +241,7 @@ describe("SandboxFileSystem attachment mapping", () => {
       needsSandbox: () => needsSandbox,
       clientForCurrentAgent,
       rootSessionIdForCurrentAgent: () => "session-one",
+      platformForAgent: () => "linux",
     });
     const agent = { id: "session-one" };
     ctx.provide("agents", {
@@ -319,6 +326,7 @@ describe("SandboxFileSystem attachment mapping", () => {
       rootSessionIdForCurrentAgent: () => {
         throw new Error("no initiator");
       },
+      platformForAgent: () => "linux",
     });
     ctx.provide("agents", {
       currentInitiator: () => undefined,

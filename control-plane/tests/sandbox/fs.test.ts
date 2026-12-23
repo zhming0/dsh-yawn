@@ -156,6 +156,20 @@ async function rejectionOf(promise: Promise<unknown>): Promise<unknown> {
   );
 }
 
+describe("SandboxFileSystem containment", () => {
+  it("keeps root containment semantics for general filesystem paths", () => {
+    const { fs } = makeFileSystem(new Map());
+    expect(fs.contains(target("/"), target("/tmp"))).toBe(true);
+    expect(fs.contains(target("/"), target("/"))).toBe(true);
+    expect(
+      fs.contains(
+        target("/workspace/repository"),
+        target("/workspace/repository-other"),
+      ),
+    ).toBe(false);
+  });
+});
+
 describe("SandboxFileSystem mutations", () => {
   it("applies a patch to LF-normalized text and restores CRLF", async () => {
     const files = fileMap(

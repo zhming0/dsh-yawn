@@ -100,6 +100,7 @@ function fakeSandbox(client: RunnerClient): SandboxManager {
   return {
     workspace: "/workspace",
     clientForCurrentAgent: async () => client,
+    platformForAgent: () => "linux",
   } as unknown as SandboxManager;
 }
 
@@ -335,6 +336,7 @@ function makeHarness(
   ctx.provide("sandboxManager", {
     workspace: "/workspace",
     clientForCurrentAgent: async () => ({}),
+    platformForAgent: () => "linux",
   });
   ctx.provide("profileContext", {
     home: "/data/.dsh",

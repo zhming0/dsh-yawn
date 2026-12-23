@@ -77,6 +77,7 @@ function fakeSandbox(client: RunnerClient): SandboxManager {
   return {
     workspace: "/workspace",
     clientForCurrentAgent: async () => client,
+    platformForAgent: () => "linux",
   } as unknown as SandboxManager;
 }
 

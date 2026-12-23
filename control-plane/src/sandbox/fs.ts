@@ -1,5 +1,5 @@
 import { readFile, realpath } from "node:fs/promises";
-import { posix, resolve as resolvePath } from "node:path";
+import { resolve as resolvePath } from "node:path";
 import { pathToFileURL } from "node:url";
 
 import { Code, ConnectError } from "@connectrpc/connect";
@@ -29,7 +29,8 @@ import {
   type FileAttachmentRef,
 } from "./attachment-copies.js";
 import type { RunnerClient } from "../core/runner-client.js";
-import { SandboxNotStartedError } from "../core/types.js";
+import { sandboxPathOps } from "../core/sandbox-paths.js";
+import { SandboxNotStartedError, type SandboxPlatform } from "../core/types.js";
 import { FileType } from "../gen/dsh/yawn/v1/runner_pb.js";
 import { pathInSandbox } from "./sandbox-path.js";
 
@@ -48,6 +49,12 @@ export class SandboxFileSystem extends FileSystem {
       sessionKey: () => ctx.sandboxManager.rootSessionIdForCurrentAgent(),
       client: () => ctx.sandboxManager.clientForCurrentAgent(),
       hostPath: (ref) => attachmentsOf(ctx)?.fileHostPath(ref),
+      platform: () => {
+        const agent = ctx.agents.currentInitiator();
+        return agent === undefined
+          ? "linux"
+          : ctx.sandboxManager.platformForAgent(agent);
+      },
       readBytes: (hostPath, signal) =>
         readFile(hostPath, signal === undefined ? {} : { signal }),
       warn: (message) =>
@@ -56,6 +63,13 @@ export class SandboxFileSystem extends FileSystem {
     ctx.on("llm/stream", (options, next) =>
       this.copyAttachmentsThenStream(options, next),
     );
+  }
+
+  private platform(): SandboxPlatform {
+    const initiator = this.ctx.agents.currentInitiator();
+    return initiator === undefined
+      ? "linux"
+      : this.ctx.sandboxManager.platformForAgent(initiator);
   }
 
   async resolve(
@@ -75,7 +89,7 @@ export class SandboxFileSystem extends FileSystem {
       return this.resolveHostPath(path, options);
     }
     const sessionWorkspace = initiator.session.header.cwd;
-    const platform = this.ctx.sandboxManager.platformForAgent(initiator);
+    const platform = this.platform();
     const client = await this.runner(options?.signal);
     // A queued release can replace the sandbox before the runner answers;
     // resolve the workspace against the runner this request actually got.
@@ -152,15 +166,16 @@ export class SandboxFileSystem extends FileSystem {
   }
 
   contains(parent: FsTarget, child: FsTarget): boolean {
-    const relative = posix.relative(
+    const paths = sandboxPathOps(this.platform());
+    const relative = paths.relative(
       this.processPath(parent),
       this.processPath(child),
     );
     return (
       relative === "" ||
       (relative !== ".." &&
-        !relative.startsWith("../") &&
-        !posix.isAbsolute(relative))
+        !relative.startsWith(`..${paths.sep}`) &&
+        !paths.isAbsolute(relative))
     );
   }
 
@@ -266,7 +281,10 @@ export class SandboxFileSystem extends FileSystem {
         type: fsType(entry.type),
         target: {
           targetKey: FsTargetKey(entry.canonicalPath),
-          displayPath: posix.join(target.displayPath, entry.name),
+          displayPath: sandboxPathOps(this.platform()).join(
+            target.displayPath,
+            entry.name,
+          ),
         },
         version: FsVersion(entry.version),
         ...(entry.type === FileType.REGULAR
