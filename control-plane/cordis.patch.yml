@@ -139,6 +139,24 @@
 - id: cua-runtime
   disabled: true
 
+# dsh 0.3.0 mounts Agent Teams: a shared task board for subagents in one root
+# session, with the Team service and task tools in the base bundle and the
+# shared-tasks panel in the Web bundle. Teammates share the root session's
+# sandbox, so the board adds advisory task ownership and write scopes but no
+# filesystem isolation. This deployment uses ordinary subagents for in-turn
+# delegation and separate top-level sessions through `session-tools` for
+# isolated parallel work, so disable the service, its task tools, and its Web
+# UI together. The tool row requires the Team service; `ui-agent-team` is
+# Web-only, like directory-picker.
+- id: agent-team
+  disabled: true
+
+- id: tool-agent-team
+  disabled: true
+
+- id: ui-agent-team
+  disabled: true
+
 # The Web right sidebar's Files and Preview tabs, and the deliverables cards
 # under each turn, read through `workspace-files`, which serves the browser
 # from plain HTTP requests outside any agent turn. This package's filesystem
