@@ -10,7 +10,7 @@ heading. The normal upgrade procedure is in
 ([Kubernetes](docs/runners/kubernetes.md) and
 [Buildkite](docs/runners/buildkite.md)).
 
-## Unreleased
+## 2026.12.24-1125157
 
 ### Sandbox web previews removed
 
