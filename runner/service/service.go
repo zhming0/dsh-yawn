@@ -353,7 +353,7 @@ func (s *Service) WriteFile(_ context.Context, request *connect.Request[v1.Write
 			return nil, cerr(connect.CodeAlreadyExists, errors.New("file exists"))
 		}
 	case *v1.WriteFileRequest_ExpectedVersion:
-		if !exists || version(info) != guard.ExpectedVersion {
+		if !exists || version(request.Msg.Path, info) != guard.ExpectedVersion {
 			return nil, cerr(connect.CodeFailedPrecondition, errors.New("version mismatch"))
 		}
 	}
@@ -374,7 +374,7 @@ func (s *Service) WriteFile(_ context.Context, request *connect.Request[v1.Write
 	if err != nil {
 		return nil, cerr(connect.CodeInternal, err)
 	}
-	return connect.NewResponse(&v1.WriteFileResponse{Created: !exists, HadBefore: exists, Before: before, Version: version(newInfo)}), nil
+	return connect.NewResponse(&v1.WriteFileResponse{Created: !exists, HadBefore: exists, Before: before, Version: version(request.Msg.Path, newInfo)}), nil
 }
 func (s *Service) EditFile(_ context.Context, request *connect.Request[v1.EditFileRequest]) (*connect.Response[v1.EditFileResponse], error) {
 	unlock := s.lock(request.Msg.Path)
@@ -387,7 +387,7 @@ func (s *Service) EditFile(_ context.Context, request *connect.Request[v1.EditFi
 	if err != nil {
 		return nil, cerr(connect.CodeNotFound, err)
 	}
-	if request.Msg.ExpectedVersion != "" && request.Msg.ExpectedVersion != version(info) {
+	if request.Msg.ExpectedVersion != "" && request.Msg.ExpectedVersion != version(request.Msg.Path, info) {
 		return nil, cerr(connect.CodeFailedPrecondition, errors.New("version mismatch"))
 	}
 	if request.Msg.OldString == "" {
@@ -412,7 +412,7 @@ func (s *Service) EditFile(_ context.Context, request *connect.Request[v1.EditFi
 	if err != nil {
 		return nil, cerr(connect.CodeInternal, err)
 	}
-	return connect.NewResponse(&v1.EditFileResponse{Before: before, After: after, Version: version(newInfo)}), nil
+	return connect.NewResponse(&v1.EditFileResponse{Before: before, After: after, Version: version(request.Msg.Path, newInfo)}), nil
 }
 
 // DeleteFile removes one regular file after its version guard, if any, is
@@ -431,7 +431,7 @@ func (s *Service) DeleteFile(_ context.Context, request *connect.Request[v1.Dele
 	if !info.Mode().IsRegular() {
 		return nil, cerr(connect.CodeInvalidArgument, errors.New("not a regular file"))
 	}
-	if request.Msg.ExpectedVersion != "" && request.Msg.ExpectedVersion != version(info) {
+	if request.Msg.ExpectedVersion != "" && request.Msg.ExpectedVersion != version(request.Msg.Path, info) {
 		return nil, cerr(connect.CodeFailedPrecondition, errors.New("version mismatch"))
 	}
 	if err := os.Remove(request.Msg.Path); err != nil {
@@ -451,7 +451,7 @@ func (s *Service) Stat(_ context.Context, request *connect.Request[v1.StatReques
 	if err != nil {
 		return nil, cerr(connect.CodePermissionDenied, err)
 	}
-	return connect.NewResponse(&v1.StatResponse{Exists: true, Type: fileType(info), Size: info.Size(), Version: version(info), Mode: uint32(info.Mode().Perm())}), nil
+	return connect.NewResponse(&v1.StatResponse{Exists: true, Type: fileType(info), Size: info.Size(), Version: version(request.Msg.Path, info), Mode: uint32(info.Mode().Perm())}), nil
 }
 func (s *Service) List(_ context.Context, request *connect.Request[v1.ListRequest]) (*connect.Response[v1.ListResponse], error) {
 	entries, err := os.ReadDir(request.Msg.Path)
@@ -469,7 +469,7 @@ func (s *Service) List(_ context.Context, request *connect.Request[v1.ListReques
 		if err != nil {
 			canonical, _ = filepath.Abs(path)
 		}
-		response.Entries = append(response.Entries, &v1.ListEntry{Name: entry.Name(), CanonicalPath: canonical, Type: fileType(info), Size: info.Size(), Version: version(info)})
+		response.Entries = append(response.Entries, &v1.ListEntry{Name: entry.Name(), CanonicalPath: canonical, Type: fileType(info), Size: info.Size(), Version: version(path, info)})
 	}
 	return connect.NewResponse(response), nil
 }

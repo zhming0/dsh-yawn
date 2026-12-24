@@ -170,7 +170,7 @@ func (s *Service) Setup(ctx context.Context, request *connect.Request[v1.SetupRe
 	if err := os.MkdirAll(s.stateDir, 0755); err != nil {
 		return nil, cerr(connect.CodeInternal, err)
 	}
-	if err := s.run(ctx, workspace, "git", "config", "--global", "--replace-all", "credential.helper", "!dsh-yawn-runner git-credential"); err != nil {
+	if err := s.run(ctx, workspace, "git", "config", "--global", "--replace-all", "credential.helper", credentialHelperCommand()); err != nil {
 		return nil, cerr(connect.CodeInternal, err)
 	}
 
