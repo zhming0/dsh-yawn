@@ -34,8 +34,18 @@ live under the user's home: the state directory is `~/.dsh-yawn`, the default
 workspace is `~/dsh-yawn/repository`, and the default credential socket is
 `$DSH_YAWN_STATE_DIR/credentials.sock` (or `~/.dsh-yawn/credentials.sock`).
 
+On native Windows the state directory is `%USERPROFILE%\.dsh-yawn`, the
+default workspace is `C:\dsh-yawn\repository`, and the credential endpoint is
+`%USERPROFILE%\.dsh-yawn\credentials.sock`. Credentials use an AF_UNIX
+socket on Windows 10 1803+ and Windows Server 2019+, so the OS must provide
+AF_UNIX. Windows Git credential helpers are configured with the absolute runner
+executable path because Git launches `!` helpers through its POSIX shell.
+
 Setup defaults to `/workspace/repository`, preserves an already initialized
-workspace, and runs the repository's `.agents/setup` hook once per machine. The
+workspace, and runs the repository's `.agents/setup` hook once per machine. On
+Windows the hook precedence is `.agents/setup.ps1` (run by `powershell.exe`),
+then `.agents/setup.cmd` or `.agents/setup.bat` (run by `cmd.exe /c`), then
+`.agents/setup.exe`; `.agents/setup` itself is not run natively. The
 completion marker is `/var/lib/dsh-yawn/setup-done`, on the machine's own
 filesystem and not on the workspace volume, so a rebuilt machine runs setup
 again while a machine that stayed alive does not. The entry in `Setup`'s

@@ -105,9 +105,6 @@ func fileType(info os.FileInfo) v1.FileType {
 	}
 	return v1.FileType_FILE_TYPE_OTHER
 }
-func executableFile(info os.FileInfo) bool {
-	return !info.IsDir() && info.Mode()&0111 != 0
-}
 func stat(path string, follow bool) (os.FileInfo, error) {
 	if follow {
 		return os.Stat(path)
@@ -124,11 +121,11 @@ func (s *Service) environment(extra map[string]string) []string {
 	environment := safeBase()
 	s.mu.RLock()
 	for name, value := range s.secrets {
-		environment[name] = value
+		mergeEnvironmentValue(environment, name, value)
 	}
 	s.mu.RUnlock()
 	for name, value := range extra {
-		environment[name] = value
+		mergeEnvironmentValue(environment, name, value)
 	}
 	result := make([]string, 0, len(environment))
 	for name, value := range environment {
@@ -230,24 +227,14 @@ func (s *Service) ResolveExecutable(_ context.Context, request *connect.Request[
 	if command == "" {
 		return nil, cerr(connect.CodeInvalidArgument, errors.New("command required"))
 	}
-	if strings.ContainsRune(command, os.PathSeparator) {
-		path, err := filepath.Abs(command)
-		if err != nil {
-			return nil, cerr(connect.CodeInvalidArgument, err)
-		}
-		if info, err := os.Stat(path); err != nil || !executableFile(info) {
-			return nil, cerr(connect.CodeNotFound, errors.New("executable not found"))
-		}
-		return connect.NewResponse(&v1.ResolveExecutableResponse{Path: path}), nil
+	resolved, err := resolveExecutable(command, s.environment(request.Msg.Env))
+	if errors.Is(err, errExecutableNotFound) {
+		return nil, cerr(connect.CodeNotFound, err)
 	}
-	for _, directory := range filepath.SplitList(env.Value(s.environment(request.Msg.Env), "PATH")) {
-		path := filepath.Join(directory, command)
-		if info, err := os.Stat(path); err == nil && executableFile(info) {
-			path, _ = filepath.Abs(path)
-			return connect.NewResponse(&v1.ResolveExecutableResponse{Path: path}), nil
-		}
+	if err != nil {
+		return nil, cerr(connect.CodeInvalidArgument, err)
 	}
-	return nil, cerr(connect.CodeNotFound, errors.New("executable not found"))
+	return connect.NewResponse(&v1.ResolveExecutableResponse{Path: resolved}), nil
 }
 func resolve(path, cwd string) (string, string, error) {
 	if path == "" {
