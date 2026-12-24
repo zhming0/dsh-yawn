@@ -93,11 +93,7 @@ export function SandboxStatusTab({
           </p>
         ) : null
       ) : (
-        <SandboxFacts
-          sandbox={view.sandbox}
-          live={view.live}
-          previewDomain={view.previewDomain}
-        />
+        <SandboxFacts sandbox={view.sandbox} live={view.live} />
       )}
     </ViewPage>
   );
@@ -106,11 +102,9 @@ export function SandboxStatusTab({
 function SandboxFacts({
   sandbox,
   live,
-  previewDomain,
 }: {
   sandbox: SandboxHostFacts;
   live: SandboxLiveFacts | undefined;
-  previewDomain?: string | undefined;
 }) {
   const { state } = sandbox;
   return (
@@ -140,30 +134,6 @@ function SandboxFacts({
             {new Date(sandbox.expiresAt).toLocaleString()}
           </Row>
         )}
-        <Row label="Web preview">
-          {sandbox.previewHost !== undefined ? (
-            <span>
-              <a
-                href={`${location.protocol}//${sandbox.previewHost}`}
-                target="_blank"
-                rel="noopener noreferrer"
-              >
-                {`${location.protocol}//${sandbox.previewHost}`}
-              </a>
-              <br />
-              <span style={{ fontSize: 12, color: captionColor }}>
-                Opens this sandbox&apos;s HTTP servers in a browser tab. The
-                address survives a hibernate and wake.
-              </span>
-            </span>
-          ) : (
-            <span style={{ fontSize: 13, color: captionColor }}>
-              {previewDomain === undefined
-                ? "Not configured (set preview.domain in the sandbox-manager settings)"
-                : "No sandbox ID yet"}
-            </span>
-          )}
-        </Row>
       </Section>
 
       <Section title="Machine">
@@ -176,40 +146,6 @@ function SandboxFacts({
         ) : (
           <>
             <Row label="Hostname">{live.hostname}</Row>
-            <Row label="Listening ports">
-              {live.listeningPorts.length === 0
-                ? "None"
-                : live.listeningPorts.map((port, index) => {
-                    const host = withPreviewPort(
-                      sandbox.previewHost ?? "",
-                      String(port),
-                    );
-                    return (
-                      <span key={port}>
-                        {index > 0 && ", "}
-                        {host === undefined ? (
-                          String(port)
-                        ) : (
-                          <a
-                            href={`${location.protocol}//${host}`}
-                            target="_blank"
-                            rel="noopener noreferrer"
-                          >
-                            {port}
-                          </a>
-                        )}
-                      </span>
-                    );
-                  })}
-              {live.listeningPorts.length > 0 ? (
-                <>
-                  <br />
-                  <span style={{ fontSize: 12, color: captionColor }}>
-                    Each opens in its own preview tab.
-                  </span>
-                </>
-              ) : null}
-            </Row>
             <Row label="System">
               {[live.osName, live.kernelVersion, live.architecture]
                 .filter((part) => part !== "")
@@ -275,26 +211,6 @@ function Row({ label, children }: { label: string; children: ReactNode }) {
 }
 
 const captionColor = "var(--dsw-alias-label-caption)";
-
-/**
- * Swap the port segment of a preview host. The shape is the control plane's
- * (`<sandboxId>-p<port>.<domain>`, see src/previews/preview.ts); only the first
- * label's trailing marker is touched, and anything that does not parse
- * leaves the host alone.
- */
-function withPreviewPort(host: string, port: string): string | undefined {
-  const trimmed = port.trim();
-  const number = Number(trimmed);
-  if (
-    !/^\d{1,5}$/.test(trimmed) ||
-    number < 1 ||
-    number > 65_535 ||
-    !/^[a-z0-9-]+-p\d{1,5}\./.test(host)
-  ) {
-    return undefined;
-  }
-  return host.replace(/-p\d{1,5}\./, `-p${trimmed}.`);
-}
 
 function stateDot(state: SandboxHostFacts["state"]): StateDotState {
   return state === "running" ? "ongoing" : "idle";

@@ -2,12 +2,9 @@ package service
 
 import (
 	"context"
-	"net"
 	"os"
 	"path/filepath"
 	"runtime"
-	"slices"
-	"strconv"
 	"strings"
 	"time"
 
@@ -50,95 +47,11 @@ func (s *Service) SandboxStatus(_ context.Context, _ *connect.Request[v1.Sandbox
 		FilesystemDiskUsedBytes:  filesystemUsed,
 		FilesystemDiskTotalBytes: filesystemTotal,
 		UptimeSeconds:            int64(time.Since(s.startedAt).Seconds()),
-		ListeningPorts:           listeningPorts(),
 	}), nil
 }
 
-// The parse is a fact; dropping the runner's own listener is a policy the
-// caller decides, which is what makes it testable without a real /proc.
-func withoutPort(ports []int32, excluded int) []int32 {
-	kept := make([]int32, 0, len(ports))
-	for _, port := range ports {
-		if int(port) != excluded {
-			kept = append(kept, port)
-		}
-	}
-	return kept
-}
-
 // DefaultHealthAddress is the health listener's address when ADDR is unset.
-// SandboxStatus reads it too, so the runner's own port stays out of the
-// listening ports it reports.
 const DefaultHealthAddress = ":8080"
-
-// The port the health listener binds, from the same ADDR the process reads.
-func healthPort() int {
-	address := os.Getenv("ADDR")
-	if address == "" {
-		address = DefaultHealthAddress
-	}
-	_, port, err := net.SplitHostPort(address)
-	if err != nil {
-		return 0
-	}
-	value, err := strconv.Atoi(port)
-	if err != nil {
-		return 0
-	}
-	return value
-}
-
-// Parse the LISTEN rows of /proc/net/tcp and /proc/net/tcp6, ascending and
-// deduplicated. Any machine that does not answer with the expected shape
-// contributes nothing rather than an error: this is a hint for the Preview
-// tab, not a fact the session depends on.
-func parseListeningPorts(sources ...[]byte) []int32 {
-	var ports []int32
-	for _, raw := range sources {
-		for line := range strings.SplitSeq(string(raw), "\n") {
-			fields := strings.Fields(line)
-			// sl local_address rem_address st ...
-			if len(fields) < 4 || fields[3] != "0A" {
-				continue
-			}
-			_, portHex, ok := strings.Cut(fields[1], ":")
-			if !ok {
-				continue
-			}
-			port, err := strconv.ParseInt(portHex, 16, 32)
-			if err != nil || port < 1 || port > 65535 {
-				continue
-			}
-			ports = append(ports, int32(port))
-		}
-	}
-	slices.Sort(ports)
-	return slices.Compact(ports)
-}
-
-// Parse the LISTEN rows of `netstat -an -p tcp` on macOS. Local addresses
-// carry the port after a dot, including IPv6, and netstat separates the state
-// into the final column. The helper is shared with tests on other platforms.
-func parseDarwinListeningPorts(raw string) []int32 {
-	var ports []int32
-	for line := range strings.SplitSeq(raw, "\n") {
-		fields := strings.Fields(line)
-		if len(fields) < 6 || fields[5] != "LISTEN" {
-			continue
-		}
-		dot := strings.LastIndexByte(fields[3], '.')
-		if dot < 0 || dot == len(fields[3])-1 {
-			continue
-		}
-		port, err := strconv.ParseInt(fields[3][dot+1:], 10, 32)
-		if err != nil || port < 1 || port > 65535 {
-			continue
-		}
-		ports = append(ports, int32(port))
-	}
-	slices.Sort(ports)
-	return slices.Compact(ports)
-}
 
 func hostname() string {
 	name, err := os.Hostname()

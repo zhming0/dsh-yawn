@@ -38,7 +38,7 @@ export const SANDBOX_ENVIRONMENT_SECTION = "environment:sandbox";
  * even though the GUI URL is unreachable from it.
  */
 const HOST_SENTENCES =
-  'There is no DeepSeek Harness source checkout inside the sandbox; the DeepSeek Harness web UI runs on the host machine and is unreachable from here. When the user says "this page", "this GUI", or "this app", they mean that web UI. {{preview}}';
+  'There is no DeepSeek Harness source checkout inside the sandbox; the DeepSeek Harness web UI runs on the host machine and is unreachable from here. When the user says "this page", "this GUI", or "this app", they mean that web UI.';
 
 /**
  * Build the environment section for a platform and whether the session has a
@@ -162,7 +162,6 @@ export function installSandboxContext(
   systemPrompt: SystemPromptLike,
   workspace: () => string,
   capabilities: () => BackendCapabilities | undefined,
-  previewOrigin: () => string | undefined,
   withRepository = true,
   workspaceRoot: () => string = () => dirname(workspace()),
   platform: () => SandboxPlatform | undefined = () => "linux",
@@ -188,19 +187,6 @@ export function installSandboxContext(
       workdirRetention(capabilities(), workspaceRoot()),
     );
   }
-  systemPrompt.variable("preview", () => previewSentence(previewOrigin()));
-}
-
-/**
- * The previews sentence, expanded per assembly. Without an origin — previews
- * unconfigured, or no sandbox yet — it is empty, so the prompt never promises
- * an address it cannot name.
- */
-function previewSentence(origin: string | undefined): string {
-  if (origin === undefined) {
-    return "";
-  }
-  return `HTTP servers you leave running on a sandbox port are served to the user's browser at ${origin}, with PORT replaced by the port the server listens on: start such servers detached so they outlive the command, and give the user that address to open.`;
 }
 
 export const name = "sandbox-context";
@@ -217,7 +203,6 @@ export function apply(ctx: Context): void {
           scope.systemPrompt,
           () => ctx.sandboxManager.workspaceForAgent(agent),
           () => ctx.sandboxManager.sandboxCapabilitiesFor(agent),
-          () => ctx.sandboxManager.previewOriginFor(agent),
           !ctx.sandboxManager.inScratchWorkspace(agent),
           () => ctx.sandboxManager.retentionRootForAgent(agent),
           () => ctx.sandboxManager.platformForAgent(agent),

@@ -155,9 +155,7 @@ describe("runner tunnel", () => {
     });
     await tunnel.listen();
     try {
-      // The preview listener waits on whatever id a Host header names, so any
-      // client that can reach the preview port decides these keys. An id that
-      // never registers must leave nothing behind.
+      // An id that never registers must leave nothing behind.
       await expect(tunnel.waitFor("ghost-one", 10)).rejects.toThrow(
         "did not register",
       );

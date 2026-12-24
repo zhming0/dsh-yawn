@@ -13,17 +13,8 @@ import (
 )
 
 const (
-	darwinNetstatPath = "/usr/sbin/netstat"
-	darwinSwVersPath  = "/usr/bin/sw_vers"
+	darwinSwVersPath = "/usr/bin/sw_vers"
 )
-
-func listeningPorts() []int32 {
-	raw, err := commandOutput(darwinNetstatPath, "-an", "-p", "tcp")
-	if err != nil {
-		return nil
-	}
-	return withoutPort(parseDarwinListeningPorts(string(raw)), healthPort())
-}
 
 func osName() string {
 	name := commandOutputString(darwinSwVersPath, "-productName")

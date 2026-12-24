@@ -22,7 +22,6 @@ cross-cutting checks stay at the top level:
 | `src/media/`                               | image session routing and the video byte-range route                                      |
 | `src/workspaces/`                          | repository anchors, the Scratch Workspace, file index, and `@` references                 |
 | `src/instructions/`                        | UI-managed AGENTS.md layers                                                               |
-| `src/previews/`                            | sandbox preview listener and relay                                                        |
 | `src/auth/`                                | passcode and OIDC sign-in                                                                 |
 | `src/sessions/`                            | native tools for managing other sessions                                                  |
 | `src/core/`                                | shared types, session state, the runner tunnel client, and the message queue              |

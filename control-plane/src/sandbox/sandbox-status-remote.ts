@@ -20,14 +20,6 @@ export interface SandboxHostFacts {
   startedAt: string;
   /** Present once the sandbox has a deletion deadline: hibernated or checkpointed. */
   expiresAt?: string;
-  /**
-   * The host name serving this sandbox's previews,
-   * `<sandboxId>-p<port>.<domain>`, present when previews are configured and
-   * the sandbox still exists. It names a host, not a URL: the browser picks
-   * the scheme (its own), which keeps previews working behind any TLS
-   * termination.
-   */
-  previewHost?: string;
 }
 
 /**
@@ -48,8 +40,6 @@ export interface SandboxLiveFacts {
   filesystemDiskUsedBytes: number;
   filesystemDiskTotalBytes: number;
   uptimeSeconds: number;
-  /** The sandbox's listening TCP ports, the servers a session started. */
-  listeningPorts: number[];
 }
 
 /**
@@ -70,12 +60,6 @@ export interface SandboxStatusView {
    * so a hibernated session never claims to be starting.
    */
   phase?: SandboxPhase;
-  /**
-   * The configured preview domain. Present — with or without a sandbox —
-   * whenever previews are enabled, so the Preview tab can explain what is
-   * missing before anything is provisioned.
-   */
-  previewDomain?: string;
   /**
    * The session's preset mounts no file or shell tool, so no sandbox is ever
    * coming for it. Present only while the session has none; the tab then says
@@ -102,8 +86,7 @@ const hostFactsSchema: TypertSchema<SandboxHostFacts> = {
         value.state !== "checkpointed") ||
       typeof value.repositoryUrl !== "string" ||
       typeof value.startedAt !== "string" ||
-      !isOptionalString(value.expiresAt) ||
-      !isOptionalString(value.previewHost)
+      !isOptionalString(value.expiresAt)
     ) {
       throw new TypeError("expected sandbox host facts");
     }
@@ -125,9 +108,7 @@ const liveFactsSchema: TypertSchema<SandboxLiveFacts> = {
       !isNonNegativeNumber(value.workspaceDiskTotalBytes) ||
       !isNonNegativeNumber(value.filesystemDiskUsedBytes) ||
       !isNonNegativeNumber(value.filesystemDiskTotalBytes) ||
-      !isNonNegativeNumber(value.uptimeSeconds) ||
-      !Array.isArray(value.listeningPorts) ||
-      !value.listeningPorts.every(isPort)
+      !isNonNegativeNumber(value.uptimeSeconds)
     ) {
       throw new TypeError("expected sandbox live facts");
     }
@@ -143,15 +124,6 @@ function isNonNegativeNumber(value: unknown): value is number {
   return typeof value === "number" && Number.isFinite(value) && value >= 0;
 }
 
-function isPort(value: unknown): value is number {
-  return (
-    typeof value === "number" &&
-    Number.isInteger(value) &&
-    value >= 1 &&
-    value <= 65_535
-  );
-}
-
 const viewSchema: TypertSchema<SandboxStatusView> = {
   parse(value: unknown): SandboxStatusView {
     const view = value as SandboxStatusView | null;
@@ -160,8 +132,6 @@ const viewSchema: TypertSchema<SandboxStatusView> = {
       (view.phase !== undefined &&
         view.phase !== "starting" &&
         view.phase !== "setup") ||
-      (view.previewDomain !== undefined &&
-        typeof view.previewDomain !== "string") ||
       (view.withoutSandbox !== undefined &&
         typeof view.withoutSandbox !== "boolean")
     ) {

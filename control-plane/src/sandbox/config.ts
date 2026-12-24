@@ -115,17 +115,6 @@ export interface Config {
    * off one of these presets takes effect at its next prompt.
    */
   noSandboxPresets?: string[];
-  /**
-   * Previews: each sandbox port is served at its own origin,
-   * `<sandboxId>-p<port>.<domain>`. Without a domain the preview listener
-   * does not start and the Preview tab explains what is missing.
-   */
-  preview?: {
-    /** A bare host, no scheme, such as `sandbox.example.com`. */
-    domain?: string;
-    port?: number;
-    bind?: string;
-  };
 }
 
 export interface ResolvedConfig {
@@ -144,7 +133,6 @@ export interface ResolvedConfig {
   readyTimeoutMs: number | undefined;
   tunnel: { port: number; bind: string };
   noSandboxPresets: string[];
-  preview: { domain: string | undefined; port: number; bind: string };
 }
 
 /**
@@ -273,11 +261,6 @@ export const configSchema = z.object({
   noSandboxPresets: z
     .array(z.string())
     .default([...DEFAULT_NO_SANDBOX_PRESETS]),
-  preview: z.object({
-    domain: z.string(),
-    port: z.natural().min(1).max(65_535).default(8082),
-    bind: z.string().default("0.0.0.0"),
-  }),
 });
 
 /**
@@ -379,8 +362,7 @@ function withDeploymentBase(
  * `controlPlaneUrl` that is not a WebSocket URL) can be saved. The boot
  * resolver degrades that slice instead of throwing; see
  * {@link resolveDegradingRuntime}. Boot-authored fields (state directories,
- * the tunnel, the preview domain) stay strict — an image that ships them
- * broken must fail loudly.
+ * the tunnel) stay strict — an image that ships them broken must fail loudly.
  */
 export function resolveBootConfig(
   config: Config,
@@ -487,34 +469,11 @@ function assembleConfig(
     noSandboxPresets: config.noSandboxPresets ?? [
       ...DEFAULT_NO_SANDBOX_PRESETS,
     ],
-    preview: {
-      domain: checkPreviewDomain(config.preview?.domain),
-      port: config.preview?.port ?? 8082,
-      bind: config.preview?.bind ?? "0.0.0.0",
-    },
   };
   if (!resolved.workspace.startsWith("/")) {
     throw new Error("workspace must be an absolute path");
   }
   return resolved;
-}
-
-/**
- * The preview domain is baked into host names both sides match exactly, so a
- * scheme, a path, or an uppercase spelling must fail the boot rather than
- * silently never match. An empty or absent domain disables previews.
- */
-function checkPreviewDomain(domain: string | undefined): string | undefined {
-  if (domain === undefined || domain.trim() === "") {
-    return undefined;
-  }
-  const lowered = domain.trim().toLowerCase();
-  if (!/^[a-z0-9.-]+$/.test(lowered) || lowered.includes("..")) {
-    throw new Error(
-      `preview domain ${domain} must be a bare host, such as sandbox.example.com`,
-    );
-  }
-  return lowered;
 }
 
 /** One timer with the degrading fallback: the schema rejects negatives at

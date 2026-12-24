@@ -10,6 +10,17 @@ heading. The normal upgrade procedure is in
 ([Kubernetes](docs/runners/kubernetes.md) and
 [Buildkite](docs/runners/buildkite.md)).
 
+## Unreleased
+
+### Sandbox web previews removed
+
+The sandbox preview feature is removed, including the `preview.domain`,
+`preview.port`, and `preview.bind` settings, the preview listener and relay,
+the runner's HTTP proxy RPC, and the Sandbox tab's preview and listening-port
+links. Remove any `preview` section from the sandbox-manager row configuration.
+To show a result from a sandbox, record a video or take a screenshot and share
+it in the conversation.
+
 ## 2026.12.23-1120048
 
 ### Buildkite runners use job OIDC tokens

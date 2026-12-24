@@ -52,7 +52,6 @@ in a sandbox of its own. Hence the name: you can lay back and yawn :)
   instructions, notifications, MCP servers, and plugins, applied without a
   restart.
 - In every session: a Sandbox tab, a file browser, and a terminal.
-- Previews: a dev server in a sandbox gets its own URL.
 
 ## Requirements
 

@@ -263,38 +263,6 @@ channel; this scenario proves the whole path from a session.
    `docker exec <container> ls -l /opt/dsh-yawn/ptc-runtime-node/process.js`
    must show the bootstrap the image ships.
 
-### Sandbox web previews
-
-For changes to the preview listener, the relay, or the preview surfaces. Give
-the `sandbox-manager` row a `preview.domain`; the listener routes by the `Host`
-header alone, so nothing needs to resolve it. `preview.localhost` works well,
-because browsers resolve `*.localhost` to loopback. The listener's port is the
-`preview.port` setting, default 8082.
-
-Preview links carry no port, since a deployment serves the UI and previews on
-one front door, and the address given to the model is always `https://`. On a
-development host, either bind the listener to port 80 (`preview.port: 80`) or
-launch Chrome with `--host-resolver-rules='MAP *.localhost 127.0.0.1:8082'`,
-and swap the scheme of the model's address by hand.
-
-1. Ask the model to start a detached web server in the sandbox on a fixed
-   port. The Sandbox tab must list the port under "Listening ports" as a link
-   that opens the page in a browser tab; the "Web preview" row links the
-   sandbox's base address.
-2. The model's reply should carry the preview URL; the sandbox environment
-   prompt names the address pattern once the sandbox exists.
-3. The opened page is a normal top-level tab: absolute-path assets load, and
-   `localStorage` works from its console.
-4. From the host, `curl -H "Host: <sandboxId>-p<port>.<preview.domain>"
-http://127.0.0.1:<preview.port>/` must return the same page;
-   `curl -H "Host: other.example.com" …` must return 404, and a hibernated
-   sandbox must answer 503 with the wake hint.
-5. With `preview.domain` removed, the Sandbox tab must say previews are not
-   configured.
-6. A preview page that keeps making requests past the idle delay must keep
-   the sandbox awake. Once the requests stop, it hibernates after the idle
-   delay.
-
 ### Web plugin management
 
 For changes to the Plugins page, the bundle patch, or `dsh-yawn-seed`. Step 3
