@@ -1,4 +1,4 @@
-//go:build !unix
+//go:build !unix && !windows
 
 package service
 
@@ -26,4 +26,8 @@ func platformEnvironmentKeep() []string {
 		"https_proxy",
 		"no_proxy",
 	}
+}
+
+func environmentKey(name string) string {
+	return name
 }

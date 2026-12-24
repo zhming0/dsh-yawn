@@ -9,7 +9,8 @@ import (
 // Value returns the value env declares for name, or "" when it declares none.
 func Value(env []string, name string) string {
 	for _, entry := range env {
-		if value, ok := strings.CutPrefix(entry, name+"="); ok {
+		entryName, value, ok := strings.Cut(entry, "=")
+		if ok && namesEqual(entryName, name) {
 			return value
 		}
 	}

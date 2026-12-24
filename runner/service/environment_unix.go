@@ -26,3 +26,7 @@ func platformEnvironmentKeep() []string {
 		"no_proxy",
 	}
 }
+
+func environmentKey(name string) string {
+	return name
+}
