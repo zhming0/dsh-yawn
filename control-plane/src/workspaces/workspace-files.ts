@@ -25,10 +25,9 @@
  * instance, so the stock prototype methods and their remote markers, which
  * the gateway reads, are untouched; disposing the row removes them.
  *
- * Path translation needs no changes here: the scope's `workspaceRoot` is the
- * session cwd on the host, and `SandboxFileSystem.resolve` already maps the
- * session cwd onto the sandbox workspace for the agent it runs as. Every path
- * the browser gets back is a sandbox path.
+ * Path translation needs no changes here: every call runs as the session's
+ * agent, and `SandboxFileSystem.resolve` already maps the session cwd onto the
+ * sandbox workspace. Every path the browser gets back is a sandbox path.
  *
  * @module @zhming0/dsh-yawn/workspace-files
  */
@@ -40,6 +39,7 @@ import type {
   WorkspaceFileScope,
   WorkspaceFileWatchFrame,
   WorkspaceFiles,
+  WorkspaceLocation,
 } from "@deepseek-ai/dsh-api-workspace-files";
 
 import { originalService, replaceProperty } from "../core/property.js";
@@ -58,13 +58,14 @@ type RequestMethod = (typeof REQUEST_METHODS)[number];
 type ScopedRequest = (
   this: WorkspaceFiles,
   workspaceFileScope: WorkspaceFileScope,
+  location: WorkspaceLocation,
   ...rest: unknown[]
 ) => Promise<unknown>;
 
 type ScopedChanges = (
   this: WorkspaceFiles,
   workspaceFileScope: WorkspaceFileScope,
-  path: string,
+  location: WorkspaceLocation,
   signal: AbortSignal,
 ) => AsyncIterable<WorkspaceFileWatchFrame>;
 
@@ -102,10 +103,14 @@ export function scopeToSession(
 
   for (const method of REQUEST_METHODS) {
     const stock = Reflect.get(files, method) as ScopedRequest;
-    const scoped: ScopedRequest = async function (workspaceFileScope, ...rest) {
+    const scoped: ScopedRequest = async function (
+      workspaceFileScope,
+      location,
+      ...rest
+    ) {
       const agent = await agentFor(workspaceFileScope);
       return agents.withInitiator(agent, () =>
-        stock.call(this, workspaceFileScope, ...rest),
+        stock.call(this, workspaceFileScope, location, ...rest),
       );
     };
     replace(method, scoped);
@@ -118,11 +123,16 @@ export function scopeToSession(
   const stockChanges = Reflect.get(files, "changes") as ScopedChanges;
   const scopedChanges: ScopedChanges = async function* (
     workspaceFileScope,
-    path,
+    location,
     signal,
   ) {
     const agent = await agentFor(workspaceFileScope);
-    const frames = stockChanges.call(this, workspaceFileScope, path, signal);
+    const frames = stockChanges.call(
+      this,
+      workspaceFileScope,
+      location,
+      signal,
+    );
     const inner = frames[Symbol.asyncIterator]();
     try {
       for (;;) {

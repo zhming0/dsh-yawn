@@ -301,8 +301,9 @@ describe("against the pinned dsh-system-prompt service", () => {
     const systemPrompt = new SystemPrompt(ctx, {
       personaPrefix: createVolatile(""),
       personaSuffix: createVolatile(""),
-      includeHarnessIdentity: false,
-      includeRuntimeContext: false,
+      includeHarnessIdentity: createVolatile(false),
+      includeRuntimeContext: createVolatile(false),
+      toolOrder: createVolatile<string[] | null | undefined>(undefined),
     });
     installSandboxContext(
       systemPrompt,

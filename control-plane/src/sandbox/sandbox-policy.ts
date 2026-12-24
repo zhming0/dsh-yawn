@@ -38,7 +38,13 @@ import type { Session } from "@deepseek-ai/dsh-session";
 /** The stock service's public surface, so the stand-in cannot drift from it. */
 type SandboxPolicyContract = Pick<
   SandboxPolicyService,
-  "defaultMode" | "workspaceRoot" | "resolve" | "overrideOf"
+  | "defaultMode"
+  | "workspaceRoot"
+  | "additionalWritableRoots"
+  | "resolve"
+  | "overrideOf"
+  | "registerWritableRoot"
+  | "registerExecutionMode"
 >;
 
 /**
@@ -54,6 +60,8 @@ export class SandboxPolicy extends Service implements SandboxPolicyContract {
    * anywhere inside it, so there is no narrower mode to report.
    */
   readonly defaultMode: SandboxMode = "danger-full-access";
+  /** Extra writable roots are unnecessary inside the container boundary. */
+  readonly additionalWritableRoots: readonly string[] | undefined = undefined;
 
   constructor(ctx: Context) {
     super(ctx, "sandboxPolicy");
@@ -84,6 +92,16 @@ export class SandboxPolicy extends Service implements SandboxPolicyContract {
   /** Sessions carry no mode override here; there is no switch to record one. */
   overrideOf(_session: Session): SandboxMode | undefined {
     return undefined;
+  }
+
+  /** Every process already has full access inside the container. */
+  registerExecutionMode(_token: symbol, _mode: SandboxMode): () => void {
+    return () => {};
+  }
+
+  /** Every directory in the container is already writable. */
+  registerWritableRoot(_session: Session, _directory: string): () => void {
+    return () => {};
   }
 }
 

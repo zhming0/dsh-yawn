@@ -18,7 +18,8 @@ const CLEARED_INSTRUCTIONS =
   "<system-reminder>\nUI-managed AGENTS.md instructions were cleared. Earlier UI-managed AGENTS.md instruction baselines no longer apply. Checked-in AGENTS.md instructions remain active.\n</system-reminder>";
 
 interface WorkspaceRegistryLike {
-  list(): Array<{ path: string; title: string }>;
+  list(): Array<{ defaultEnvironmentId: string; title: string }>;
+  readonly environments: { mainDirectory(id: string): string };
 }
 
 interface ManagedInstructionDependencies {
@@ -139,7 +140,12 @@ export class ManagedInstructions {
     }
     const scopes = await workspaceScopes(
       this.dependencies.stateDir,
-      registry.list(),
+      registry.list().map((workspace) => ({
+        title: workspace.title,
+        path: registry.environments.mainDirectory(
+          workspace.defaultEnvironmentId,
+        ),
+      })),
     );
     return scopes.map((scope) => ({
       ...scope,

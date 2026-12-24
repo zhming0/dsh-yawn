@@ -1,4 +1,4 @@
-import type { ContextFormed } from "@deepseek-ai/dsh-llm";
+import type { ContextFormed } from "@deepseek-ai/dsh-llm/types";
 
 /**
  * The message-source kind this package produces. dsh 0.1.7 replaced the
@@ -8,7 +8,7 @@ import type { ContextFormed } from "@deepseek-ai/dsh-llm";
  */
 export const YAWN_MESSAGE_SOURCE = "dsh-yawn" as const;
 
-declare module "@deepseek-ai/dsh-llm" {
+declare module "@deepseek-ai/dsh-llm/types" {
   interface MessageSourceMap {
     [YAWN_MESSAGE_SOURCE]: { kind: typeof YAWN_MESSAGE_SOURCE } & ContextFormed;
   }

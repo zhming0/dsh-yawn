@@ -39,7 +39,10 @@
 import type { Context } from "@deepseek-ai/cordis";
 import type { Agent } from "@deepseek-ai/dsh-agent";
 import type { Session } from "@deepseek-ai/dsh-session";
-import type { WorkingDirectoryService } from "@deepseek-ai/dsh-working-directory";
+import type {
+  WorkingDirectoryHost,
+  WorkingDirectoryService,
+} from "@deepseek-ai/dsh-working-directory";
 
 import type { SandboxPlatform } from "../core/types.js";
 import { originalService, replaceProperty } from "../core/property.js";
@@ -58,6 +61,7 @@ type StockSet = (
   agent: Agent,
   path: string,
   signal?: AbortSignal,
+  host?: WorkingDirectoryHost | null,
 ) => Promise<string>;
 
 /**
@@ -105,9 +109,10 @@ export function useSandboxFrame(
       agent: Agent,
       path: string,
       signal?: AbortSignal,
+      host?: WorkingDirectoryHost | null,
     ): Promise<string> {
       return agents.withInitiator(agent, () =>
-        stockSet.call(this, agent, path, signal),
+        stockSet.call(this, agent, path, signal, host),
       );
     },
   };

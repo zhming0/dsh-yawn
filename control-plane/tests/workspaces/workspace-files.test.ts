@@ -6,6 +6,7 @@ import type { Agent } from "@deepseek-ai/dsh-agent";
 import type { SessionId } from "@deepseek-ai/dsh-session";
 import {
   WorkspaceFiles,
+  type WorkspaceLocation,
   type WorkspaceFileScope,
 } from "@deepseek-ai/dsh-api-workspace-files";
 import { RemoteError, remoteMethods } from "@deepseek-ai/dsh-typert-protocol";
@@ -54,13 +55,13 @@ function makeFakeFs(
     files.has(path) ? "file" : directories.has(path) ? "directory" : undefined;
   const watchers: { path: string; changed: (error?: Error) => void }[] = [];
   const fs = {
-    resolve: async (path: string, options: { cwd?: string }) => {
+    resolve: async (path: string, options?: { cwd?: string }) => {
       observe();
-      return { path: absolute(path, options.cwd ?? SANDBOX_ROOT) };
+      return { path: absolute(path, options?.cwd ?? SANDBOX_ROOT) };
     },
-    lstat: async (path: string, options: { cwd: string }) => {
+    lstat: async (path: string, options?: { cwd?: string }) => {
       observe();
-      const type = typeOf(absolute(path, options.cwd));
+      const type = typeOf(absolute(path, options?.cwd ?? SANDBOX_ROOT));
       return type === undefined ? undefined : { type };
     },
     stat: async (target: Target) => {
@@ -190,14 +191,16 @@ function makeService(files: Map<string, string>) {
   const undo = scopeToSession(service, agents, sessionController);
   const scope: WorkspaceFileScope = {
     sessionId: "session-one" as SessionId,
-    workspaceRoot: HOST_CWD,
+    roots: [{ host: { kind: "local" }, rootDir: HOST_CWD }],
   };
+  const location = (path: string): WorkspaceLocation => ({ path });
   return {
     ctx,
     service,
     undo,
     agent,
     scope,
+    location,
     initiators,
     resolveCalls,
     watchers,
@@ -210,14 +213,15 @@ function signal() {
 
 describe("scopeToSession", () => {
   it("lists the session cwd as its sandbox directory, acting as the session agent", async () => {
-    const { service, scope, agent, initiators, resolveCalls } = makeService(
-      new Map([
-        [`${SANDBOX_ROOT}/README.md`, "# hi\n"],
-        [`${SANDBOX_ROOT}/src/index.ts`, "export {};\n"],
-      ]),
-    );
+    const { service, scope, location, agent, initiators, resolveCalls } =
+      makeService(
+        new Map([
+          [`${SANDBOX_ROOT}/README.md`, "# hi\n"],
+          [`${SANDBOX_ROOT}/src/index.ts`, "export {};\n"],
+        ]),
+      );
 
-    const listing = await service.list(scope, ".", signal());
+    const listing = await service.list(scope, location(SANDBOX_ROOT), signal());
 
     expect(listing).toEqual({
       path: "",
@@ -233,13 +237,13 @@ describe("scopeToSession", () => {
   });
 
   it("reads a page of a file and reports its sandbox path", async () => {
-    const { service, scope } = makeService(
+    const { service, scope, location } = makeService(
       new Map([[`${SANDBOX_ROOT}/notes.txt`, "one\ntwo\nthree\n"]]),
     );
 
     const page = await service.read(
       scope,
-      "notes.txt",
+      location(`${SANDBOX_ROOT}/notes.txt`),
       { offset: 2, limit: 1 },
       signal(),
     );
@@ -254,14 +258,14 @@ describe("scopeToSession", () => {
   });
 
   it("refuses a session the controller cannot resolve with its own error", async () => {
-    const { service, initiators } = makeService(new Map());
+    const { service, location, initiators } = makeService(new Map());
     const unknown: WorkspaceFileScope = {
       sessionId: "session-gone" as SessionId,
-      workspaceRoot: HOST_CWD,
+      roots: [{ host: { kind: "local" }, rootDir: HOST_CWD }],
     };
 
     const failure = await service
-      .stat(unknown, "README.md", signal())
+      .stat(unknown, location(`${SANDBOX_ROOT}/README.md`), signal())
       .then(() => undefined)
       .catch((error: unknown) => error);
 
@@ -271,11 +275,14 @@ describe("scopeToSession", () => {
   });
 
   it("follows target watches inside the workspace as the session agent", async () => {
-    const { service, scope, agent, initiators, watchers } = makeService(
-      new Map([[`${SANDBOX_ROOT}/out.txt`, "produced"]]),
-    );
+    const { service, scope, location, agent, initiators, watchers } =
+      makeService(new Map([[`${SANDBOX_ROOT}/out.txt`, "produced"]]));
     const controller = new AbortController();
-    const changes = service.changes(scope, "out.txt", controller.signal);
+    const changes = service.changes(
+      scope,
+      location(`${SANDBOX_ROOT}/out.txt`),
+      controller.signal,
+    );
     const frames = changes[Symbol.asyncIterator]();
 
     const ready = await frames.next();
@@ -305,7 +312,7 @@ describe("scopeToSession", () => {
   });
 
   it("leaves the stock prototype and its remote markers alone, and undoes cleanly", async () => {
-    const { service, undo, scope } = makeService(new Map());
+    const { service, undo, scope, location } = makeService(new Map());
 
     const wrapped = ["read", "readBytes", "stat", "list", "search", "changes"];
     for (const method of wrapped) {
@@ -321,7 +328,7 @@ describe("scopeToSession", () => {
       Object.getOwnPropertyDescriptor(WorkspaceFiles.prototype, "read")?.value,
     );
     expect(source.slice(source.indexOf("(") + 1, source.indexOf(")"))).toBe(
-      "workspaceFileScope, path, range, signal",
+      "workspaceFileScope, location, range, signal",
     );
 
     undo();
@@ -329,8 +336,8 @@ describe("scopeToSession", () => {
       expect(Object.hasOwn(service, method)).toBe(false);
     }
     // Back to the stock behaviour: no initiator, so the filesystem refuses.
-    await expect(service.stat(scope, "README.md", signal())).rejects.toThrow(
-      "no initiating Agent",
-    );
+    await expect(
+      service.stat(scope, location(`${SANDBOX_ROOT}/README.md`), signal()),
+    ).rejects.toThrow("no initiating Agent");
   });
 });
