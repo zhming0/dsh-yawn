@@ -59,7 +59,7 @@ export async function apply(ctx: Context) {
 
   registerSettingsIcons(ctx);
 
-  ctx.inject(["remote.sandboxManager"], (remoteCtx) => {
+  ctx.inject(["remote:sandboxManager"], (remoteCtx) => {
     const sandboxManager = remoteCtx.remote.sandboxManager;
     const injectedSecrets = () => ({
       getSecrets: () => rpc(() => sandboxManager.getSecrets()),
@@ -236,7 +236,7 @@ export async function apply(ctx: Context) {
     );
   });
 
-  ctx.inject(["remote.sandboxManager"], (remoteCtx) => {
+  ctx.inject(["remote:sandboxManager"], (remoteCtx) => {
     const sandboxManager = remoteCtx.remote.sandboxManager;
     const createWorkspaceAnchor = (repositoryUrl: string) =>
       rpc(() => sandboxManager.createRepositoryWorkspace(repositoryUrl));
@@ -266,13 +266,13 @@ export async function apply(ctx: Context) {
   });
 
   // The stock settings controller's namespaces are traced services: a consumer
-  // must name `remote.settings` and `remote.credentials` in its own inject.
+  // must name `remote:settings` and `remote:credentials` in its own inject.
   // The Sandboxes page talks to them directly rather than through the stock
   // browser mirror, which keeps settings writes process-local on every
   // non-loopback page — every page of a deployed control plane. Credential
   // writes are write-only and land in the host document, never in a sandbox.
   ctx.inject(
-    ["remote.settings", "remote.credentials", "remote.sandboxManager"],
+    ["remote:settings", "remote:credentials", "remote:sandboxManager"],
     (settingsCtx) => {
       const settings = settingsCtx.remote.settings;
       const credentials = settingsCtx.remote.credentials;

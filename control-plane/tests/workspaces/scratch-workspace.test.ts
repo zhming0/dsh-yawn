@@ -23,8 +23,24 @@ class FakeController {
 }
 
 class FakeRegistry {
-  readonly workspaces = new Map<string, { path: string; title: string }>();
+  readonly workspaces = new Map<
+    string,
+    { path: string; title: string; defaultEnvironmentId: string }
+  >();
   creates = 0;
+  private next = 0;
+
+  readonly environments = {
+    mainDirectory: (id: string): string => {
+      const workspace = [...this.workspaces.values()].find(
+        (entry) => entry.defaultEnvironmentId === id,
+      );
+      if (workspace === undefined) {
+        throw new Error(`unknown environment ${id}`);
+      }
+      return workspace.path;
+    },
+  };
 
   async create(path: string, title?: string) {
     this.creates += 1;
@@ -33,8 +49,13 @@ class FakeRegistry {
         return workspace;
       }
     }
-    const workspace = { path, title: title ?? path };
-    this.workspaces.set(`id-${this.workspaces.size}`, workspace);
+    const workspace = {
+      path,
+      title: title ?? path,
+      defaultEnvironmentId: `environment-${this.next}`,
+    };
+    this.workspaces.set(`id-${this.next}`, workspace);
+    this.next += 1;
     return workspace;
   }
 
@@ -81,15 +102,27 @@ it("registers the directory once the registry is up, keeping a renamed title", a
   await until(() => registry.workspaces.size === 1);
 
   expect((await stat(path)).isDirectory()).toBe(true);
-  expect([...registry.workspaces.values()]).toEqual([
-    { path, title: SCRATCH_WORKSPACE_TITLE },
-  ]);
+  expect(
+    [...registry.workspaces.values()].map(({ path, title }) => ({
+      path,
+      title,
+    })),
+  ).toEqual([{ path, title: SCRATCH_WORKSPACE_TITLE }]);
 
   // A later boot registers the same path again, which keeps its record.
-  registry.workspaces.set("id-0", { path, title: "Notes" });
+  registry.workspaces.set("id-0", {
+    path,
+    title: "Notes",
+    defaultEnvironmentId: "environment-0",
+  });
   mount(registry);
   await until(() => registry.creates === 2);
-  expect([...registry.workspaces.values()]).toEqual([{ path, title: "Notes" }]);
+  expect(
+    [...registry.workspaces.values()].map(({ path, title }) => ({
+      path,
+      title,
+    })),
+  ).toEqual([{ path, title: "Notes" }]);
 });
 
 it("refuses to delete it and deletes any other Workspace", async () => {

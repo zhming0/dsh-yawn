@@ -154,9 +154,22 @@ host memory, so the first request after a host restart copies again.
 
 In the Web profile, the package replaces directory picking with a repository
 URL dialog. It creates an owner-only host anchor, registers it as a dsh
-Workspace named `owner/repo`, and returns that path through dsh's normal picker
-contract. dsh therefore sets the immutable session `cwd` before creation and
-groups its history normally, while repository files remain inside the sandbox.
+Workspace named `owner/repo`, and returns the main folder of its default
+environment through dsh's normal picker contract (dsh 0.4 stores Workspace
+directories in that environment rather than on the Workspace record). dsh
+therefore sets the immutable session `cwd` before creation and groups its
+history normally, while repository files remain inside the sandbox.
+
+The repository URL flow fills the hero and sidebar add-workspace holes but not
+dsh 0.4's `workspace.dialogs.directoryFlow` hole, so the Edit workspace dialog
+renames a Workspace without offering **Add folder**. A sandbox has one cloned
+main folder, and the session-environment plugin's other folders would be host
+paths the sandbox cannot see; leaving the hole empty keeps a Workspace to that
+one folder. The bundle keeps dsh's `session-environment` row, which records
+the followed environment in `environment/change` on a Workspace Session's
+first turn. The sandbox policy stand-in keeps its newest methods
+(`registerWritableRoot` and `registerExecutionMode`) as no-ops because the
+container is already the file boundary.
 
 The Web profile also replaces dsh's stock `@` file discovery
 (`file-reference-local`). The stock row walks the session `cwd` on the host

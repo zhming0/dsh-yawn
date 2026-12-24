@@ -45,7 +45,8 @@ export function scratchWorkspacePath(stateDir: string): string {
 /** The registry methods used here; dsh-workspace owns the full type. */
 interface ScratchRegistry {
   create(path: string, title?: string): Promise<unknown>;
-  get(id: string): { path: string } | undefined;
+  get(id: string): { defaultEnvironmentId: string } | undefined;
+  readonly environments: { mainDirectory(id: string): string };
 }
 
 type DeleteWorkspace = (request: { workspaceId: string }) => Promise<unknown>;
@@ -80,7 +81,13 @@ export function apply(ctx: Context): void {
       const controller = originalService(controllerCtx.workspaceController);
       const stock = Reflect.get(controller, "delete") as DeleteWorkspace;
       const guarded: DeleteWorkspace = async function (this: unknown, request) {
-        if (registry.get(request.workspaceId)?.path === path) {
+        const workspace = registry.get(request.workspaceId);
+        if (
+          workspace !== undefined &&
+          registry.environments.mainDirectory(
+            workspace.defaultEnvironmentId,
+          ) === path
+        ) {
           throw new RemoteError(
             "gateway/bad-request",
             "The Scratch workspace can't be deleted.",

@@ -59,7 +59,7 @@ const MAX_TRACKED_PEERS = 1024;
 const MAX_FORM_BYTES = 4096;
 
 export const name = "sandbox-passcode-auth";
-export const inject = ["webServer", "connection", "connection.authentication"];
+export const inject = ["webServer", "connection", "connection:authentication"];
 
 export interface PasscodeAuthConfig extends AuthConfig {
   /** Overrides the environment variable. Tests use this. */

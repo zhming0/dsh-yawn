@@ -54,6 +54,18 @@
 - id: ui-account-notifications
   disabled: true
 
+# dsh 0.4 mounts product analytics on the Web surface by default. Its host
+# plugin injects the account service this bundle disables, so it would stay
+# pending and log a boot warning; leaving it on would also collect interaction
+# and environment records for the DeepSeek product collector. Keep both the
+# analytics plugin and its exporter off, as they were on Web before 0.4.
+# Web-only, like ui-permission.
+- id: product-analytics
+  disabled: true
+
+- id: desktop-product-telemetry
+  disabled: true
+
 # dsh 0.2.3 ships a second, global MCP fleet: `mcp-manager` mounts servers
 # from its own Settings config and from plugins that register them. This
 # deployment already mounts one MCP fleet from its own store, with per-session

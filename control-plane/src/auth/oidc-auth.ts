@@ -76,7 +76,7 @@ export type OidcLibrary = Pick<
 >;
 
 export const name = "sandbox-oidc-auth";
-export const inject = ["webServer", "connection", "connection.authentication"];
+export const inject = ["webServer", "connection", "connection:authentication"];
 
 export interface OidcAuthConfig extends AuthConfig {
   issuer?: string | undefined;
