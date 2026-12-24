@@ -14,6 +14,7 @@ RUNNER_IMAGE="ghcr.io/zhming0/dsh-yawn-runner"
 RUNNER_BIN_DIR="$(mktemp -d)"
 trap 'rm -rf "$RUNNER_BIN_DIR"' EXIT
 RUNNER_DARWIN="dsh-yawn-runner-darwin-arm64"
+RUNNER_WINDOWS="dsh-yawn-runner-windows-amd64.exe"
 
 # The release skill prepends a short highlight to this note. Keep the template
 # factual and short: the upgrading guide, images, and the pool pin. GitHub's
@@ -62,6 +63,18 @@ chmod +x dsh-yawn-runner-darwin-arm64
 
 See the [Buildkite macOS pipeline
 step](https://github.com/zhming0/dsh-yawn/blob/__TAG__/docs/runners/buildkite.md#hosted-macos-agents).
+
+## 🪟 Windows runner (amd64)
+
+```powershell
+curl.exe -fsSL -O https://github.com/zhming0/dsh-yawn/releases/download/__VERSION__/dsh-yawn-runner-windows-amd64.exe
+curl.exe -fsSL -O https://github.com/zhming0/dsh-yawn/releases/download/__VERSION__/dsh-yawn-runner-windows-amd64.exe.sha256
+$expected = (Get-Content dsh-yawn-runner-windows-amd64.exe.sha256).Split()[0].ToLower()
+if ((Get-FileHash dsh-yawn-runner-windows-amd64.exe -Algorithm SHA256).Hash.ToLower() -ne $expected) { throw 'runner checksum mismatch' }
+```
+
+See the [Buildkite Windows pipeline
+step](https://github.com/zhming0/dsh-yawn/blob/__TAG__/docs/runners/buildkite.md#hosted-windows-agents).
 EOF
 )"
 
@@ -79,13 +92,16 @@ GENERATED="$(gh api --method POST "repos/zhming0/dsh-yawn/releases/generate-note
 CHANGES="$(printf '%s\n' "$GENERATED" | sed '/^\*\*Full Changelog\*\*:/,$d')"
 FULL_CHANGELOG="$(printf '%s\n' "$GENERATED" | sed -n '/^\*\*Full Changelog\*\*:/,$p')"
 
-echo "+++ :golang: Building the Darwin runner binary"
+echo "+++ :golang: Building the Darwin and Windows runner binaries"
 (
   cd runner
   CGO_ENABLED=0 GOOS=darwin GOARCH=arm64 go build -trimpath -ldflags='-s -w' \
     -o "$RUNNER_BIN_DIR/$RUNNER_DARWIN" ./cmd/dsh-yawn-runner
+  CGO_ENABLED=0 GOOS=windows GOARCH=amd64 go build -trimpath -ldflags='-s -w' \
+    -o "$RUNNER_BIN_DIR/$RUNNER_WINDOWS" ./cmd/dsh-yawn-runner
 )
 (cd "$RUNNER_BIN_DIR" && sha256sum "$RUNNER_DARWIN" > "$RUNNER_DARWIN.sha256")
+(cd "$RUNNER_BIN_DIR" && sha256sum "$RUNNER_WINDOWS" > "$RUNNER_WINDOWS.sha256")
 
 echo "+++ :github: Creating GitHub release"
 # --target creates the tag at the commit the build started from, which is what
@@ -93,6 +109,8 @@ echo "+++ :github: Creating GitHub release"
 gh release create "$TAG" \
   "$RUNNER_BIN_DIR/$RUNNER_DARWIN" \
   "$RUNNER_BIN_DIR/$RUNNER_DARWIN.sha256" \
+  "$RUNNER_BIN_DIR/$RUNNER_WINDOWS" \
+  "$RUNNER_BIN_DIR/$RUNNER_WINDOWS.sha256" \
   --target "$RELEASE_COMMIT" --title "$TAG" --notes "${CHANGES}
 
 ${NOTES}

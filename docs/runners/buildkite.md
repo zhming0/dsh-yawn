@@ -1,9 +1,9 @@
 # Runner on a Buildkite agent
 
 This backend runs each sandbox as one build on a Buildkite pipeline you own.
-The control plane triggers the build; the agent runs the runner container; the
-runner connects back over the tunnel and authenticates with a short-lived
-Buildkite job OIDC token. Choose it when sessions should run outside the
+The control plane triggers the build; the agent runs the runner; the runner
+connects back over the tunnel and authenticates with a short-lived Buildkite
+job OIDC token. Choose it when sessions should run outside the
 cluster.
 
 This is a supported backend, alongside Kubernetes agent-sandbox and Docker. The
@@ -26,6 +26,9 @@ Install the [control plane](../control-plane.md) first.
   the self-hosted Docker example mounts the host's binary into the container.
 - For macOS sandboxes: a hosted macOS queue (arm64), with `git`, `bash`, and
   `rg` (ripgrep) on `PATH`.
+- For Windows sandboxes: a Windows queue (amd64) with PowerShell 5.1+, Git,
+  and `rg` (ripgrep) on `PATH`. Hosted Windows images include PowerShell and
+  Git; install `rg` in the pipeline step when the agent does not provide it.
 - A tunnel address the agents can reach. Agents are not on the control-plane
   host, so an in-cluster address will not work.
 - The control plane must be able to reach `https://agent.buildkite.com` to
@@ -93,8 +96,9 @@ Variables meant for the shell use `$$` so Buildkite pipeline interpolation leave
 Only Buildkite profiles can choose a platform; Docker and Kubernetes run
 Linux. An explicit `platform: linux` on those profiles is accepted and dropped
 when the form saves the profile. A Buildkite profile with `platform: macos` defaults to
-`/tmp/dsh-yawn/repository` because macOS `/` is read-only. Mark the platform so
-the model receives macOS instructions:
+`/tmp/dsh-yawn/repository` because macOS `/` is read-only, and one with
+`platform: windows` defaults to `C:\dsh-yawn\repository`. Mark the platform so
+the model receives the right shell and environment instructions:
 
 ```yaml
 profiles:
@@ -109,6 +113,46 @@ profiles:
 Hosted agents are single-use, so the workspace does not need to be shared
 between sessions. Interactive terminals and PTC are Linux-only; macOS refuses
 both.
+
+### Hosted Windows agents
+
+Windows agents run the native PowerShell runner binary. The agent's default
+shell is batch, so the pipeline step invokes `powershell` explicitly. The step
+also installs `rg` when the agent does not already have it (the hosted Windows
+image has Chocolatey):
+
+```yaml
+steps:
+  - label: dsh sandbox
+    command: |
+      powershell -NoLogo -NoProfile -ExecutionPolicy Bypass -Command "$$ErrorActionPreference = 'Stop'; $$version = $$env:DSH_YAWN_RUNNER_VERSION; $$dir = Join-Path $$env:TEMP ('dsh-yawn-runner-' + [guid]::NewGuid().ToString('N')); New-Item -ItemType Directory -Path $$dir | Out-Null; $$base = 'https://github.com/zhming0/dsh-yawn/releases/download/' + $$version + '/'; Invoke-WebRequest -UseBasicParsing -Uri ($$base + 'dsh-yawn-runner-windows-amd64.exe') -OutFile (Join-Path $$dir 'dsh-yawn-runner.exe'); Invoke-WebRequest -UseBasicParsing -Uri ($$base + 'dsh-yawn-runner-windows-amd64.exe.sha256') -OutFile (Join-Path $$dir 'runner.sha256'); $$expected = (Get-Content (Join-Path $$dir 'runner.sha256')).Split()[0].ToLower(); $$actual = (Get-FileHash (Join-Path $$dir 'dsh-yawn-runner.exe') -Algorithm SHA256).Hash.ToLower(); if ($$actual -ne $$expected) { throw 'runner checksum mismatch' }; if (-not (Get-Command rg -ErrorAction SilentlyContinue)) { choco install ripgrep -y | Out-Null; if ($$LASTEXITCODE -ne 0) { throw 'ripgrep install failed' }; $$env:PATH = (Join-Path $$env:ProgramData 'chocolatey\bin') + ';' + $$env:PATH }; if (-not (Get-Command rg -ErrorAction SilentlyContinue)) { throw 'rg not found on PATH' }; $$env:PATH = $$dir + ';' + $$env:PATH; $$env:DSH_YAWN_STATE_DIR = Join-Path $$HOME '.dsh-yawn'; $$env:CREDENTIAL_SOCKET = Join-Path $$env:DSH_YAWN_STATE_DIR 'credentials.sock'; & (Join-Path $$dir 'dsh-yawn-runner.exe')"
+    checkout:
+      skip: true
+    timeout_in_minutes: 240
+    agents:
+      queue: your-windows-queue
+```
+
+Set `queue` to your Windows queue. The step downloads the runner and its
+checksum from the release named by `DSH_YAWN_RUNNER_VERSION`; never pin a
+version in the pipeline. Shell commands inside the sandbox run in Windows
+PowerShell, and the setup hook is `.agents/setup.ps1` (`.cmd`, `.bat`, and
+`.exe` are also accepted).
+
+A Windows profile defaults to `C:\dsh-yawn\repository`; override `workspace`
+if that directory is not writable on a self-hosted agent:
+
+```yaml
+profiles:
+  windows:
+    backend: buildkite
+    organization: acme
+    pipeline: dsh-yawn-windows
+    controlPlaneUrl: wss://dsh.example.com/tunnel
+    platform: windows
+```
+
+Interactive terminals and PTC are Linux-only; Windows refuses both.
 
 For self-hosted agents, use Docker instead:
 
@@ -245,13 +289,15 @@ A Buildkite job cannot pause, so this backend checkpoints instead of
 hibernating. The control plane commits the working tree, saves the commits
 `origin` does not have and the artifacts folder beside the workspace in its
 own state directory, and cancels the build. The next prompt starts a new build, which
-clones the repository, runs `.agents/setup`, and gets both back, with the
-checkpoint commit undone so changes are uncommitted again.
+clones the repository, runs `.agents/setup` (`.agents/setup.ps1` on Windows),
+and gets both back, with the checkpoint commit undone so changes are
+uncommitted again.
 
 Kept: the branch, its commits, every tracked or untracked file, and the
 artifacts folder up to 64 MiB. Lost: ignored files, installed tools and
 packages, other local branches, stashes, and which changes were staged. Put
-what the session needs into `.agents/setup` so the next build recreates it.
+what the session needs into `.agents/setup` (or `.agents/setup.ps1`) so the
+next build recreates it.
 A session in the Scratch Workspace has no repository, so only its artifacts
 folder is kept; the rest of its working directory is lost.
 The full rules are in
