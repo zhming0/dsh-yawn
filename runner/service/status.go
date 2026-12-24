@@ -4,6 +4,7 @@ import (
 	"context"
 	"net"
 	"os"
+	"path/filepath"
 	"runtime"
 	"slices"
 	"strconv"
@@ -31,7 +32,11 @@ func (s *Service) workspacePath() string {
 // adds the lifecycle facts it owns around this response.
 func (s *Service) SandboxStatus(_ context.Context, _ *connect.Request[v1.SandboxStatusRequest]) (*connect.Response[v1.SandboxStatusResponse], error) {
 	workspaceUsed, workspaceTotal := diskUsage(s.workspacePath())
-	filesystemUsed, filesystemTotal := diskUsage("/")
+	filesystemRoot := "/"
+	if runtime.GOOS == "windows" {
+		filesystemRoot = filepath.VolumeName(s.workspacePath()) + `\`
+	}
+	filesystemUsed, filesystemTotal := diskUsage(filesystemRoot)
 	return connect.NewResponse(&v1.SandboxStatusResponse{
 		SandboxId:                s.sandboxID,
 		Hostname:                 hostname(),
