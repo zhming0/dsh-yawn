@@ -278,4 +278,7 @@ contribution — start a disposable control plane with `node scripts/dev.mjs
 start` and assert from the session's sandbox, as that page describes.
 
 Update the relevant README or `docs/` page when behavior, configuration,
-security boundaries, setup, or supported limits change.
+security boundaries, setup, or supported limits change. Record breaking changes
+and their migration steps in [`UPGRADING.md`](UPGRADING.md) under a new
+`## Unreleased` section; reference pages link there instead of keeping their own
+upgrade guides.

@@ -189,5 +189,7 @@ tool changes, follow `docs/e2e-testing.md` and drive a real session with
 browser gate.
 
 Update `control-plane/ARCHITECTURE.md` and `README.md` for every behavior you
-changed, and `mise.toml`/Dockerfiles for any tool pin you moved. Keep the
-upgrade in one commit and open one PR.
+changed, and `mise.toml`/Dockerfiles for any tool pin you moved. If the upgrade
+changes a profile or setting users must migrate, add a section under
+`## Unreleased` in `UPGRADING.md`. Keep the upgrade in one commit and open one
+PR.

@@ -10,11 +10,13 @@ Releases are cut from `main` by the `dsh-yawn` Buildkite pipeline (org `zhming0`
 ## Cut the release
 
 1. Open the latest passing `main` build at https://buildkite.com/zhming0/dsh-yawn.
-2. Unblock `:rocket: Release` (UI, API, or Buildkite MCP: `list_builds` → `list_jobs` → `unblock_job`). Unblocking uploads `.buildkite/pipeline.release.yml`.
-3. Wait for the release pipeline to finish.
-4. Get the version from the new GitHub release.
+2. Check the changes since the last release. If any requires an install or configuration change, make sure `UPGRADING.md` on `main` has a section for it under `## Unreleased`; the release tag includes only what is already on `main`.
+3. Unblock `:rocket: Release` (UI, API, or Buildkite MCP: `list_builds` → `list_jobs` → `unblock_job`). Unblocking uploads `.buildkite/pipeline.release.yml`.
+4. Wait for the release pipeline to finish.
+5. Get the version from the new GitHub release.
+6. If `UPGRADING.md` has an `## Unreleased` section, rename that heading to `## <version>` and open a PR on `main`. Merge it before the next release. The release note links to the change heading, so the tag's copy still works.
 
-The release commits nothing, so `main` does not change. Do not tag or create the GitHub release by hand; the pipeline owns both.
+The release pipeline commits nothing, so `main` does not change during the release. Do not tag or create the GitHub release by hand; the pipeline owns both. The version heading is the separate follow-up PR above.
 
 ## Write the release note
 
@@ -26,7 +28,7 @@ Write highlights about the release, not its pull requests. Add a bullet when the
 - adds a capability or changes behavior users will reach for;
 - fixes several things in one area — name the area, not each fix.
 
-A breaking change always gets an `[!IMPORTANT]` block that says what to do.
+Breaking changes and their migration steps live in `UPGRADING.md`. A breaking change always gets an `[!IMPORTANT]` block in the release note that says what to do and links to its `UPGRADING.md` section at the release tag. The generated note also links to `UPGRADING.md` as a whole.
 
 Skip highlights when the release only has refactors, CI, docs, or routine dependency bumps. A single small fix is not a highlight, however visible: it is already in `## What's Changed`.
 
@@ -43,7 +45,7 @@ Use `[!IMPORTANT]` instead for a breaking change:
 
 > [!IMPORTANT]
 > **⚠️ Breaking**
-> - 🔐 `oidc.enabled` is removed; set `auth.mode: oidc` instead.
+> - 🔐 `oidc.enabled` is removed; set `auth.mode: oidc` instead. [Upgrade guide](https://github.com/zhming0/dsh-yawn/blob/<version>/UPGRADING.md#built-in-sign-in-replaces-the-launch-token)
 
 To prepend it to the pipeline's note:
 

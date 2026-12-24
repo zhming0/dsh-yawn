@@ -16,9 +16,13 @@ trap 'rm -rf "$RUNNER_BIN_DIR"' EXIT
 RUNNER_DARWIN="dsh-yawn-runner-darwin-arm64"
 
 # The release skill prepends a short highlight to this note. Keep the template
-# factual and short: images and the pool pin. GitHub's generated change list
-# goes above it, and the full-changelog link stays last.
+# factual and short: the upgrading guide, images, and the pool pin. GitHub's
+# generated change list goes above it, and the full-changelog link stays last.
 NOTES="$(cat <<'EOF'
+## ⬆️ Upgrading
+
+Breaking changes and migration steps: [UPGRADING.md](https://github.com/zhming0/dsh-yawn/blob/__TAG__/UPGRADING.md)
+
 ## 📦 Images
 
 ```sh

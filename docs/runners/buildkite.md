@@ -207,59 +207,6 @@ sends it to a build or a runner. Every build uses branch `main`; if the pipeline
 limits its build branches, include `main`. Then run a session: the control
 plane creates a build, an agent picks it up, and the runner registers.
 
-## Upgrading from registration-token runners
-
-Older releases wrote the control plane's shared registration token into a
-Buildkite cluster secret and mapped it into the job. The shared token is still
-accepted for Docker and Kubernetes runners, so stopping the Buildkite secret
-write does not by itself revoke the copy an old pipeline job can read. Finish
-the migration on every control plane and Buildkite pipeline:
-
-1. Update each Buildkite pipeline step to the OIDC shape above: replace its
-   `secrets:` mapping with the standard Buildkite job environment and agent
-   binary. The runner requests OIDC tokens itself; a self-hosted Docker step
-   must forward `BUILDKITE_AGENT_ACCESS_TOKEN`, `BUILDKITE_JOB_ID`, and
-   `BUILDKITE_AGENT_ENDPOINT` and make `buildkite-agent` available in the
-   container.
-2. Delete the legacy Buildkite cluster secrets: `DSH_YAWN_REGISTRATION_TOKEN`
-   and any custom key an old profile named with `secretKey`. Remove `secretKey`
-   from profile configuration. The control plane resolves the profile's
-   organization and pipeline UUIDs from the Buildkite API with the profile
-   token and caches them. If the existing API token predates the resolver
-   scopes, grant `read_organizations` and `read_pipelines`; otherwise the
-   pre-provision identity check fails without creating a build. If a profile
-   pins `image` to an older runner image, clear the override or update it to an
-   OIDC-capable runner image matching the control-plane release.
-3. Before rotating, stop runners that hold the old token:
-   - Checkpoint every active Buildkite session: let it go idle so the control
-     plane saves its checkpoint, then cancel any legacy build still running in
-     Buildkite. An old runner whose shared token stops working retries forever
-     while its build still reports `running`, so each prompt would keep trying
-     to reattach to it instead of starting a new OIDC build.
-   - Hibernate every active Kubernetes session. The restart drops its tunnel
-     while the pod keeps the old token and still reports healthy, so the
-     control plane would otherwise try to reattach to a runner that cannot
-     register. Hibernation keeps the workspace volume, and waking later starts
-     a new pod that reads the new Secret.
-   - Back up any uncommitted work in active or hibernated Docker sessions.
-     Docker keeps the workspace in the container's writable layer, so removing
-     the container loses anything not copied out.
-4. Rotate the control plane's shared registration token by deleting
-   `stateDir/registration-token` and restarting it, as described under
-   [Registration token](../../control-plane/README.md#registration-token). This
-   invalidates every copied shared token.
-5. Recover runners that held the old shared token. Recycle Kubernetes warm-pool
-   sandboxes as the rotation section describes; hibernated Kubernetes sessions
-   recreate their pod with the new Secret when they wake. Before removing any
-   Docker sandbox created before rotation, copy its workspace, home, and
-   artifacts directories out with `docker cp`; after the session starts its
-   replacement sandbox, copy them back. Cancel any remaining legacy Buildkite
-   builds; checkpointed Buildkite sessions start a new OIDC build on their next
-   prompt. Plain `docker cp` back creates root-owned files, so restore
-   ownership for the sandbox user before use, for example with
-   `docker exec --user root <container> chown -R 1000:1000 <restored paths>`,
-   and check that the sandbox user can write there.
-
 ## Reaching the tunnel
 
 An HTTP Ingress that passes WebSocket upgrades can carry the tunnel as one
@@ -345,4 +292,5 @@ agents:
 ## Next
 
 [`credentials.md`](../credentials.md) gives sessions their credentials, starting
-with `GITHUB_TOKEN`.
+with `GITHUB_TOKEN`. Breaking changes and migration steps are in
+[UPGRADING.md](../../UPGRADING.md).

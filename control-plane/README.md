@@ -815,7 +815,7 @@ reattach instead of starting a new pod. A Docker sandbox's workspace lives in
 its container writable layer, so back up any uncommitted work and remove old
 containers before resuming their sessions. Checkpoint active Buildkite sessions
 and cancel their builds before rotating, as
-[Upgrading from registration-token runners](../docs/runners/buildkite.md#upgrading-from-registration-token-runners)
+[Buildkite runners use job OIDC tokens](../UPGRADING.md#buildkite-runners-use-job-oidc-tokens)
 describes. On the Helm chart:
 
 ```sh

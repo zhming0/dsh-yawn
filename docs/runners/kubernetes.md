@@ -41,9 +41,9 @@ kubectl wait --for=condition=Established \
 kubectl -n agent-sandbox-system wait --for=condition=Available deployment --all --timeout=180s
 ```
 
-If you are upgrading from v0.5.x, follow the
-[agent-sandbox migration guide](https://github.com/kubernetes-sigs/agent-sandbox/blob/v1.0.2/docs/api-migration-guide.md)
-first.
+If you are upgrading from agent-sandbox v0.5.x, see the
+[agent-sandbox v0.5 migration](../../UPGRADING.md#kubernetes-runner-agent-sandbox-v05-migration)
+in the upgrade guide first.
 
 ## Apply the sandbox pool
 
