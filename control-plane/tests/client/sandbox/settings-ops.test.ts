@@ -72,6 +72,7 @@ describe("profile fields", () => {
       { value: "", label: "Default (Linux)" },
       { value: "linux", label: "Linux" },
       { value: "macos", label: "macOS" },
+      { value: "windows", label: "Windows" },
     ]);
   });
 });

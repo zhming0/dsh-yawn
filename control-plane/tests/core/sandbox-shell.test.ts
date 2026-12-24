@@ -18,9 +18,18 @@ describe("sandbox shell argv", () => {
     }
   });
 
-  it("fails loudly for a platform without a shell integration", () => {
-    expect(() => sandboxShellArgv("windows", "echo hi")).toThrow(
-      "unsupported sandbox platform: windows",
-    );
+  it("runs Windows scripts in Windows PowerShell with UTF-8 output", () => {
+    const argv = sandboxShellArgv("windows", "Get-ChildItem");
+    expect(argv.slice(0, -1)).toEqual([
+      "powershell.exe",
+      "-NoLogo",
+      "-NoProfile",
+      "-NonInteractive",
+      "-ExecutionPolicy",
+      "Bypass",
+      "-Command",
+    ]);
+    expect(argv.at(-1)).toContain("System.Text.UTF8Encoding $false");
+    expect(argv.at(-1)?.endsWith("Get-ChildItem")).toBe(true);
   });
 });

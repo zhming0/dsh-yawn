@@ -6,6 +6,7 @@ import { createUserMessage } from "@deepseek-ai/dsh-llm";
 import { artifactsDirectory } from "../artifacts.js";
 import type { Checkpoint } from "../checkpoint.js";
 import { hasRepository, type RunningRecord } from "../../core/types.js";
+import { platformCopy, type SandboxPlatformCopy } from "../platform-copy.js";
 import type { LifecycleHooks } from "./sandbox-lifecycle.js";
 
 /** One sandbox notice: the model-facing text and its one-line transcript account. */
@@ -20,22 +21,28 @@ interface SandboxNotice {
  * that built a new machine, or a wake that reused the old one. The environment
  * section carries the rule — the artifacts folder survives every sleep, and a
  * rebuilt machine runs the repository's setup again — so a note states what
- * happened this time, names `.agents/setup` as the thing that put the
+ * happened this time, names the platform setup hook as the thing that put the
  * repository's tools back, and only a restore that had to leave the folder
  * behind names an exception to that rule.
  */
-const RESTORE_NOTICE: SandboxNotice = {
-  text: "This sandbox was recreated. Your Git changes and commits are back. The repository's setup (`.agents/setup`) ran before the restore, so re-run project steps if your restored changes affect them. Anything you installed yourself, ignored files, and everything else outside the repository are gone. Previously staged changes are now unstaged.",
-  summary: "Sandbox restored from a checkpoint",
-};
-const RESTORE_NOTICE_ARTIFACTS_DROPPED = (
-  artifacts: string,
+const restoreNotice = (
+  copy: SandboxPlatformCopy,
+  artifacts?: string,
 ): SandboxNotice => ({
-  text: `This sandbox was recreated. Your Git changes and commits are back, but the artifacts folder could not be brought back, so the files in ${artifacts} are gone. The repository's setup (\`.agents/setup\`) ran before the restore, so re-run project steps if your restored changes affect them. Anything you installed yourself, ignored files, and everything else outside the repository are gone. Previously staged changes are now unstaged.`,
-  summary: "Sandbox restored from a checkpoint without artifacts",
+  text:
+    artifacts === undefined
+      ? `This sandbox was recreated. Your Git changes and commits are back. The repository's setup (\`${copy.setupHook}\`) ran before the restore, so re-run project steps if your restored changes affect them. Anything you installed yourself, ignored files, and everything else outside the repository are gone. Previously staged changes are now unstaged.`
+      : `This sandbox was recreated. Your Git changes and commits are back, but the artifacts folder could not be brought back, so the files in ${artifacts} are gone. The repository's setup (\`${copy.setupHook}\`) ran before the restore, so re-run project steps if your restored changes affect them. Anything you installed yourself, ignored files, and everything else outside the repository are gone. Previously staged changes are now unstaged.`,
+  summary:
+    artifacts === undefined
+      ? "Sandbox restored from a checkpoint"
+      : "Sandbox restored from a checkpoint without artifacts",
 });
-const wakeNotice = (workspaceRoot: string): SandboxNotice => ({
-  text: `This sandbox was suspended and woke on a newly created machine. Files under ${workspaceRoot} survived, including your home directory, but running processes, /tmp, and anything you installed yourself outside ${workspaceRoot} are gone. The repository's setup (\`.agents/setup\`) ran again on this machine; re-create anything else you need before continuing.`,
+const wakeNotice = (
+  workspaceRoot: string,
+  copy: SandboxPlatformCopy,
+): SandboxNotice => ({
+  text: `This sandbox was suspended and woke on a newly created machine. Files under ${workspaceRoot} survived, including your home directory, but running processes, ${copy.tempDirectory}, and anything you installed yourself outside ${workspaceRoot} are gone. The repository's setup (\`${copy.setupHook}\`) ran again on this machine; re-create anything else you need before continuing.`,
   summary: "Sandbox woke from hibernation",
 });
 const WAKE_NOTICE_KEPT_FILESYSTEM: SandboxNotice = {
@@ -58,8 +65,12 @@ const NO_REPOSITORY_RESTORE_NOTICE_ARTIFACTS_DROPPED = (
   text: `This sandbox was recreated on a new machine, and the artifacts folder could not be brought back, so the files in ${artifacts} are gone. Your working directory, anything you installed yourself, and everything else are gone too.`,
   summary: "Sandbox restored from a checkpoint without artifacts",
 });
-const noRepositoryWakeNotice = (workspaceRoot: string): SandboxNotice => ({
-  text: `This sandbox was suspended and woke on a newly created machine. Files under ${workspaceRoot} survived, including your home directory, but running processes, /tmp, and anything you installed yourself outside ${workspaceRoot} are gone. Re-create anything else you need before continuing.`,
+
+const noRepositoryWakeNotice = (
+  workspaceRoot: string,
+  copy: SandboxPlatformCopy,
+): SandboxNotice => ({
+  text: `This sandbox was suspended and woke on a newly created machine. Files under ${workspaceRoot} survived, including your home directory, but running processes, ${copy.tempDirectory}, and anything you installed yourself outside ${workspaceRoot} are gone. Re-create anything else you need before continuing.`,
   summary: "Sandbox woke from hibernation",
 });
 
@@ -127,11 +138,10 @@ export class SandboxNotices implements LifecycleHooks {
       record.platform ?? "linux",
     );
     const dropped = checkpoint.artifactsDropped === true;
+    const copy = platformCopy(record.platform ?? "linux");
     let notice: SandboxNotice;
     if (hasRepository(record)) {
-      notice = dropped
-        ? RESTORE_NOTICE_ARTIFACTS_DROPPED(artifacts)
-        : RESTORE_NOTICE;
+      notice = dropped ? restoreNotice(copy, artifacts) : restoreNotice(copy);
     } else {
       notice = dropped
         ? NO_REPOSITORY_RESTORE_NOTICE_ARTIFACTS_DROPPED(artifacts)
@@ -151,11 +161,12 @@ export class SandboxNotices implements LifecycleHooks {
     keepsFilesystem: boolean;
   }): Promise<void> {
     const workspaceRoot = this.deps.workspaceRoot(sessionId);
+    const copy = platformCopy(record.platform ?? "linux");
     const notice = keepsFilesystem
       ? WAKE_NOTICE_KEPT_FILESYSTEM
       : hasRepository(record)
-        ? wakeNotice(workspaceRoot)
-        : noRepositoryWakeNotice(workspaceRoot);
+        ? wakeNotice(workspaceRoot, copy)
+        : noRepositoryWakeNotice(workspaceRoot, copy);
     this.pending.set(sessionId, notice);
   }
 

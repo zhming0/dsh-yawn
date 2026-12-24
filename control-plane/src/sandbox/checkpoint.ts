@@ -142,6 +142,147 @@ if is_checkpoint_commit; then
 fi
 `;
 
+const WINDOWS_IS_CHECKPOINT_COMMIT = `function Get-GitProbeOutput {
+  param([string[]]$GitArgs)
+  $ErrorActionPreference = 'Continue'
+  $output = & git @GitArgs 2>$null
+  return @{ Code = $LASTEXITCODE; Output = $output }
+}
+function Test-CheckpointCommit {
+  $probe = Get-GitProbeOutput -GitArgs @('log', '-1', '--format=%ae %s')
+  return ($probe.Code -eq 0 -and (($probe.Output -join ' ').Trim() -eq 'dsh@localhost ${COMMIT_MESSAGE}'))
+}`;
+
+/** PowerShell equivalent of SAVE_SCRIPT for native Windows sandboxes. */
+export const WINDOWS_SAVE_SCRIPT = `$ErrorActionPreference = 'Stop'
+[Console]::OutputEncoding = New-Object System.Text.UTF8Encoding $false
+${WINDOWS_IS_CHECKPOINT_COMMIT}
+$branchProbe = Get-GitProbeOutput -GitArgs @('symbolic-ref', '--quiet', '--short', 'HEAD')
+$branch = ''
+if ($branchProbe.Code -eq 0 -and $null -ne $branchProbe.Output) { $branch = ($branchProbe.Output -join ' ').Trim() }
+if (Test-CheckpointCommit) {
+  $null = & git reset -q HEAD~1
+  if ($LASTEXITCODE -ne 0) { throw "git reset failed" }
+}
+$null = & git add --all
+if ($LASTEXITCODE -ne 0) { throw "git add failed" }
+$null = & git diff --cached --quiet
+$diffCode = $LASTEXITCODE
+if ($diffCode -eq 1) {
+  $null = & git -c user.name=dsh -c user.email=dsh@localhost commit -q -m '${COMMIT_MESSAGE}'
+  if ($LASTEXITCODE -ne 0) { throw "git commit failed" }
+} elseif ($diffCode -ne 0) {
+  throw "git diff failed"
+}
+$headOutput = & git rev-parse HEAD
+if ($LASTEXITCODE -ne 0) { throw "git rev-parse failed" }
+$head = ($headOutput -join ' ').Trim()
+$baseProbe = Get-GitProbeOutput -GitArgs @('merge-base', 'HEAD', 'origin/HEAD')
+$base = ''
+if ($baseProbe.Code -eq 0 -and $null -ne $baseProbe.Output) { $base = ($baseProbe.Output -join ' ').Trim() }
+$bundle = Join-Path ([IO.Path]::GetTempPath()) ('dsh-yawn-checkpoint-' + [guid]::NewGuid().ToString('N') + '.bundle')
+try {
+  if ([string]::IsNullOrEmpty($base)) {
+    $null = & git bundle create -q $bundle HEAD
+    if ($LASTEXITCODE -ne 0) { throw "git bundle failed" }
+  } elseif ($base -ne $head) {
+    $null = & git bundle create -q $bundle ($base + '..HEAD')
+    if ($LASTEXITCODE -ne 0) { throw "git bundle failed" }
+  }
+  $stdout = [Console]::OpenStandardOutput()
+  $newline = [string][char]10
+  $header = [Text.Encoding]::UTF8.GetBytes($branch + $newline + $head + $newline)
+  $stdout.Write($header, 0, $header.Length)
+  if (Test-Path -LiteralPath $bundle) {
+    $stream = [IO.File]::OpenRead($bundle)
+    try { $stream.CopyTo($stdout) } finally { $stream.Dispose() }
+  }
+  $stdout.Flush()
+} finally {
+  if (Test-Path -LiteralPath $bundle) { Remove-Item -LiteralPath $bundle -Force -ErrorAction SilentlyContinue }
+}
+`;
+
+/** PowerShell equivalent of SAVE_ARTIFACTS_SCRIPT for native Windows. */
+export const WINDOWS_SAVE_ARTIFACTS_SCRIPT = `$ErrorActionPreference = 'Stop'
+$stdout = [Console]::OpenStandardOutput()
+$newline = [string][char]10
+$directory = $env:DSH_YAWN_ARTIFACTS_DIR
+$nonEmpty = $false
+if (Test-Path -LiteralPath $directory -PathType Container) {
+  $entry = Get-ChildItem -LiteralPath $directory -Force | Select-Object -First 1
+  $nonEmpty = $null -ne $entry
+}
+if (-not $nonEmpty) {
+  $header = [Text.Encoding]::ASCII.GetBytes('0' + $newline)
+  $stdout.Write($header, 0, $header.Length)
+  $stdout.Flush()
+  exit 0
+}
+$tar = Join-Path ([IO.Path]::GetTempPath()) ('dsh-yawn-artifacts-' + [guid]::NewGuid().ToString('N') + '.tar')
+try {
+  $null = & tar.exe -C $directory -cf $tar .
+  if ($LASTEXITCODE -ne 0) { throw "tar failed" }
+  $header = [Text.Encoding]::ASCII.GetBytes('1' + $newline)
+  $stdout.Write($header, 0, $header.Length)
+  $stream = [IO.File]::OpenRead($tar)
+  try { $stream.CopyTo($stdout) } finally { $stream.Dispose() }
+  $stdout.Flush()
+} finally {
+  if (Test-Path -LiteralPath $tar) { Remove-Item -LiteralPath $tar -Force -ErrorAction SilentlyContinue }
+}
+`;
+
+/** PowerShell equivalent of RESTORE_ARTIFACTS_SCRIPT for native Windows. */
+export const WINDOWS_RESTORE_ARTIFACTS_SCRIPT = `$ErrorActionPreference = 'Stop'
+$directory = $env:DSH_YAWN_ARTIFACTS_DIR
+$null = New-Item -ItemType Directory -Force -Path $directory
+$tar = Join-Path ([IO.Path]::GetTempPath()) ('dsh-yawn-artifacts-' + [guid]::NewGuid().ToString('N') + '.tar')
+try {
+  $stdin = [Console]::OpenStandardInput()
+  $stream = [IO.File]::Open($tar, [IO.FileMode]::Create, [IO.FileAccess]::Write, [IO.FileShare]::None)
+  try { $stdin.CopyTo($stream) } finally { $stream.Dispose() }
+  $null = & tar.exe -xf $tar -C $directory
+  if ($LASTEXITCODE -ne 0) { throw "tar failed" }
+} finally {
+  if (Test-Path -LiteralPath $tar) { Remove-Item -LiteralPath $tar -Force -ErrorAction SilentlyContinue }
+}
+`;
+
+/** PowerShell equivalent of RESTORE_SCRIPT for native Windows sandboxes. */
+export const WINDOWS_RESTORE_SCRIPT = `$ErrorActionPreference = 'Stop'
+[Console]::OutputEncoding = New-Object System.Text.UTF8Encoding $false
+${WINDOWS_IS_CHECKPOINT_COMMIT}
+$bundle = Join-Path ([IO.Path]::GetTempPath()) ('dsh-yawn-checkpoint-' + [guid]::NewGuid().ToString('N') + '.bundle')
+try {
+  if ($env:DSH_YAWN_CHECKPOINT_HAS_BUNDLE -eq '1') {
+    $stdin = [Console]::OpenStandardInput()
+    $stream = [IO.File]::Open($bundle, [IO.FileMode]::Create, [IO.FileAccess]::Write, [IO.FileShare]::None)
+    try { $stdin.CopyTo($stream) } finally { $stream.Dispose() }
+    $null = & git bundle unbundle $bundle
+    if ($LASTEXITCODE -ne 0) { throw "git bundle unbundle failed" }
+  }
+  $commit = $env:DSH_YAWN_CHECKPOINT_COMMIT
+  $null = & git cat-file -e ($commit + '^{commit}')
+  if ($LASTEXITCODE -ne 0) { throw "checkpoint commit not found" }
+  $branch = $env:DSH_YAWN_CHECKPOINT_BRANCH
+  if (-not [string]::IsNullOrEmpty($branch)) {
+    $null = & git checkout -q -B $branch $commit
+    if ($LASTEXITCODE -ne 0) { throw "git checkout failed" }
+    $null = Get-GitProbeOutput -GitArgs @('branch', '-q', ('--set-upstream-to=origin/' + $branch))
+  } else {
+    $null = & git checkout -q --detach $commit
+    if ($LASTEXITCODE -ne 0) { throw "git checkout failed" }
+  }
+  if (Test-CheckpointCommit) {
+    $null = & git reset -q HEAD~1
+    if ($LASTEXITCODE -ne 0) { throw "git reset failed" }
+  }
+} finally {
+  if (Test-Path -LiteralPath $bundle) { Remove-Item -LiteralPath $bundle -Force -ErrorAction SilentlyContinue }
+}
+`;
+
 /** The scripts one platform uses to save and restore a checkpoint. */
 export interface CheckpointScripts {
   readonly save: string;
@@ -157,6 +298,13 @@ const POSIX_CHECKPOINT_SCRIPTS: CheckpointScripts = {
   restoreArtifacts: RESTORE_ARTIFACTS_SCRIPT,
 };
 
+const WINDOWS_CHECKPOINT_SCRIPTS: CheckpointScripts = {
+  save: WINDOWS_SAVE_SCRIPT,
+  saveArtifacts: WINDOWS_SAVE_ARTIFACTS_SCRIPT,
+  restore: WINDOWS_RESTORE_SCRIPT,
+  restoreArtifacts: WINDOWS_RESTORE_ARTIFACTS_SCRIPT,
+};
+
 /** Select the checkpoint scripts for a sandbox platform. */
 export function checkpointScripts(
   platform: SandboxPlatform,
@@ -166,7 +314,7 @@ export function checkpointScripts(
     case "macos":
       return POSIX_CHECKPOINT_SCRIPTS;
     case "windows":
-      throw new Error("checkpoint scripts for windows are not implemented");
+      return WINDOWS_CHECKPOINT_SCRIPTS;
   }
 }
 

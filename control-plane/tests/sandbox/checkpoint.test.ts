@@ -127,9 +127,12 @@ describe("checkpoint", () => {
         restoreArtifacts: RESTORE_ARTIFACTS_SCRIPT,
       });
     }
-    expect(() => checkpointScripts("windows")).toThrow(
-      "checkpoint scripts for windows are not implemented",
-    );
+    const windows = checkpointScripts("windows");
+    expect(windows.save).toContain("git bundle create");
+    expect(windows.save).toContain("OpenStandardOutput");
+    expect(windows.saveArtifacts).toContain("tar.exe");
+    expect(windows.restore).toContain("git bundle unbundle");
+    expect(windows.restoreArtifacts).toContain("OpenStandardInput");
   });
 
   it("refuses a repository checkpoint that lost its commit", async () => {
