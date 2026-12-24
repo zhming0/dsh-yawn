@@ -57,12 +57,6 @@ import type { McpServerView, McpTestResult } from "../../mcp/mcp-remote.js";
 import { McpServerStore, type McpServerEntry } from "../../mcp/mcp-store.js";
 import type { SessionHiddenServers } from "../../mcp/mcp-tool-exclusion.js";
 import { yawnHost } from "../../remote-contributions.js";
-import {
-  PLACEHOLDER_PREVIEW_PORT,
-  previewHost,
-  previewLabel,
-} from "../../previews/preview.js";
-import { PreviewServer } from "../../previews/preview-server.js";
 import { loadRegistrationToken } from "../../credentials/registration-token.js";
 import { errorMessage } from "../../core/errors.js";
 import type { RunnerClient } from "../../core/runner-client.js";
@@ -192,8 +186,6 @@ export class SandboxManager extends TypertRemoteService {
   /** The tunnel credential the control plane generates and hands to runners. */
   private readonly registrationToken: string;
   private readonly ownedTunnel: TunnelServer | undefined;
-  /** Started only when a preview domain is configured; see ResolvedConfig. */
-  private readonly ownedPreview: PreviewServer | undefined;
   private readonly instructions: ManagedInstructions;
   private readonly mcpStore: McpServerStore;
   private readonly mcpPool: McpPool;
@@ -318,19 +310,6 @@ export class SandboxManager extends TypertRemoteService {
     } else {
       this.gateway = dependencies.gateway;
     }
-    // Previews are configured by domain; without one there is no listener and
-    // the Preview tab explains what is missing. The listener is deliberately
-    // not the tunnel port: sandboxes can reach that one by design.
-    if (this.config.preview.domain !== undefined) {
-      this.ownedPreview = new PreviewServer({
-        domain: this.config.preview.domain,
-        port: this.config.preview.port,
-        bind: this.config.preview.bind,
-        gateway: this.gateway,
-        log,
-        onPreviewHit: (sandboxId) => this.markPreviewed(sandboxId),
-      });
-    }
     this.workspaceRegistry = dependencies.workspaceRegistry;
     this.credentialsOverride = dependencies.credentials;
     // The holder seeds its warning state from boot's, so the same degraded
@@ -373,20 +352,12 @@ export class SandboxManager extends TypertRemoteService {
     });
     // The status read gets the store, the profile map, and a runner lookup —
     // deliberately not the engine, so it cannot provision or wake.
-    const previewDomain = this.config.preview.domain;
     this.status = new SandboxStatus({
       store,
       profiles: () => this.runtime.profiles,
       runnerFor: (sessionId) => attachment.clientFor(sessionId),
       turnLive: (sessionId) => this.idle.isTurnLive(sessionId),
       withoutSandbox: (sessionId) => this.withoutSandbox(sessionId),
-      ...(previewDomain === undefined
-        ? {}
-        : {
-            previewDomain,
-            previewHost: (sandboxId: string) =>
-              previewHost(previewDomain, sandboxId, PLACEHOLDER_PREVIEW_PORT),
-          }),
     });
     this.registry = new ProfileRegistry(
       this.config.profiles,
@@ -614,7 +585,6 @@ export class SandboxManager extends TypertRemoteService {
     ctx.effect(() => () => {
       this.idle.dispose();
       void this.ownedTunnel?.close();
-      void this.ownedPreview?.close();
       void this.mcpPool.dispose();
     });
   }
@@ -624,7 +594,6 @@ export class SandboxManager extends TypertRemoteService {
     await Promise.all([
       this.broker.initialize(),
       this.ownedTunnel?.listen(),
-      this.ownedPreview?.listen(),
       this.instructions.initialize(),
       this.mcpStore.initialize(),
     ]);
@@ -931,29 +900,6 @@ export class SandboxManager extends TypertRemoteService {
     return profile === undefined
       ? undefined
       : this.registry.backendOf(profile.name)?.capabilities;
-  }
-
-  /**
-   * The address pattern this sandbox's HTTP servers are served at, for the
-   * sandbox environment prompt: `https://<label>.<domain>/` with PORT where
-   * the server's port goes. Undefined while previews are unconfigured or the
-   * session has no sandbox yet; the prompt resolves it on each assembly, so
-   * the sentence appears from the first prompt after provisioning.
-   */
-  previewOriginFor(agent: Agent): string | undefined {
-    const domain = this.config.preview.domain;
-    if (domain === undefined) {
-      return undefined;
-    }
-    const record = this.engine.record(this.rootSessionId(agent));
-    if (
-      record === undefined ||
-      !("sandboxId" in record) ||
-      record.sandboxId === undefined
-    ) {
-      return undefined;
-    }
-    return `https://${previewLabel(record.sandboxId, "PORT")}.${domain}/`;
   }
 
   /** Create and register the host Workspace selected by repository URL in Web. */
@@ -1348,34 +1294,6 @@ export class SandboxManager extends TypertRemoteService {
         }
       }),
     );
-  }
-
-  /**
-   * The preview listener's bound port, or undefined when previews are not
-   * configured. The listener binds port 0 in tests, so this is how they reach
-   * it; operations get the same number for a health check.
-   */
-  previewPort(): number | undefined {
-    return this.ownedPreview?.port();
-  }
-
-  /**
-   * A previewed sandbox is being looked at, which is activity: an armed idle
-   * countdown is cancelled and re-armed, so a sandbox does not hibernate
-   * under its viewer.
-   */
-  private markPreviewed(sandboxId: string): void {
-    for (const record of this.engine.records()) {
-      if (
-        record.state === "running" &&
-        "sandboxId" in record &&
-        record.sandboxId === sandboxId
-      ) {
-        this.idle.markActive(record.sessionId);
-        this.idle.schedule(record.sessionId);
-        return;
-      }
-    }
   }
 
   /**

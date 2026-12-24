@@ -10,7 +10,7 @@ import type { Message } from "@bufbuild/protobuf";
  * Describes the file dsh/yawn/v1/runner.proto.
  */
 export const file_dsh_yawn_v1_runner: GenFile = /*@__PURE__*/
-  fileDesc("Chhkc2gveWF3bi92MS9ydW5uZXIucHJvdG8SC2RzaC55YXduLnYxIg8KDUhlYWx0aFJlcXVlc3QiPAoOSGVhbHRoUmVzcG9uc2USEgoKc2FuZGJveF9pZBgBIAEoCRIWCg5zZXR1cF9jb21wbGV0ZRgCIAEoCCIWChRTYW5kYm94U3RhdHVzUmVxdWVzdCLsAgoVU2FuZGJveFN0YXR1c1Jlc3BvbnNlEhIKCnNhbmRib3hfaWQYASABKAkSEAoIaG9zdG5hbWUYAiABKAkSDwoHb3NfbmFtZRgDIAEoCRIWCg5rZXJuZWxfdmVyc2lvbhgEIAEoCRIUCgxhcmNoaXRlY3R1cmUYBSABKAkSEQoJY3B1X2NvdW50GAYgASgFEhoKEm1lbW9yeV90b3RhbF9ieXRlcxgHIAEoAxIhChl3b3Jrc3BhY2VfZGlza191c2VkX2J5dGVzGAggASgDEiIKGndvcmtzcGFjZV9kaXNrX3RvdGFsX2J5dGVzGAkgASgDEiIKGmZpbGVzeXN0ZW1fZGlza191c2VkX2J5dGVzGAogASgDEiMKG2ZpbGVzeXN0ZW1fZGlza190b3RhbF9ieXRlcxgLIAEoAxIWCg51cHRpbWVfc2Vjb25kcxgMIAEoAxIXCg9saXN0ZW5pbmdfcG9ydHMYDSADKAUikwEKC0V4ZWNSZXF1ZXN0EgwKBGFyZ3YYASADKAkSCwoDY3dkGAIgASgJEi4KA2VudhgDIAMoCzIhLmRzaC55YXduLnYxLkV4ZWNSZXF1ZXN0LkVudkVudHJ5Eg0KBXN0ZGluGAQgASgMGioKCEVudkVudHJ5EgsKA2tleRgBIAEoCRINCgV2YWx1ZRgCIAEoCToCOAEikwEKDEV4ZWNSZXNwb25zZRIrCgdzdGFydGVkGAEgASgLMhguZHNoLnlhd24udjEuRXhlY1N0YXJ0ZWRIABIQCgZzdGRvdXQYAiABKAxIABIQCgZzdGRlcnIYAyABKAxIABIpCgZleGl0ZWQYBCABKAsyFy5kc2gueWF3bi52MS5FeGVjRXhpdGVkSABCBwoFZXZlbnQiGgoLRXhlY1N0YXJ0ZWQSCwoDcGlkGAEgASgDIi8KCkV4ZWNFeGl0ZWQSEQoJZXhpdF9jb2RlGAEgASgFEg4KBnNpZ25hbBgCIAEoCSKUAQoYUmVzb2x2ZUV4ZWN1dGFibGVSZXF1ZXN0Eg8KB2NvbW1hbmQYASABKAkSOwoDZW52GAIgAygLMi4uZHNoLnlhd24udjEuUmVzb2x2ZUV4ZWN1dGFibGVSZXF1ZXN0LkVudkVudHJ5GioKCEVudkVudHJ5EgsKA2tleRgBIAEoCRINCgV2YWx1ZRgCIAEoCToCOAEiKQoZUmVzb2x2ZUV4ZWN1dGFibGVSZXNwb25zZRIMCgRwYXRoGAEgASgJIi8KElJlc29sdmVQYXRoUmVxdWVzdBIMCgRwYXRoGAEgASgJEgsKA2N3ZBgCIAEoCSJDChNSZXNvbHZlUGF0aFJlc3BvbnNlEhYKDmNhbm9uaWNhbF9wYXRoGAEgASgJEhQKDGRpc3BsYXlfcGF0aBgCIAEoCSIyCg9SZWFkRmlsZVJlcXVlc3QSDAoEcGF0aBgBIAEoCRIRCgltYXhfYnl0ZXMYAiABKAMiIwoQUmVhZEZpbGVSZXNwb25zZRIPCgdjb250ZW50GAEgASgMIkQKFFJlYWRGaWxlUmFuZ2VSZXF1ZXN0EgwKBHBhdGgYASABKAkSDgoGb2Zmc2V0GAIgASgDEg4KBmxlbmd0aBgDIAEoAyIoChVSZWFkRmlsZVJhbmdlUmVzcG9uc2USDwoHY29udGVudBgBIAEoDCKAAQoQV3JpdGVGaWxlUmVxdWVzdBIMCgRwYXRoGAEgASgJEg8KB2NvbnRlbnQYAiABKAwSGgoQY3JlYXRlX2lmX2Fic2VudBgDIAEoCEgAEhoKEGV4cGVjdGVkX3ZlcnNpb24YBCABKAlIABIMCgRtb2RlGAUgASgNQgcKBWd1YXJkIlkKEVdyaXRlRmlsZVJlc3BvbnNlEg8KB2NyZWF0ZWQYASABKAgSEgoKaGFkX2JlZm9yZRgCIAEoCBIOCgZiZWZvcmUYAyABKAwSDwoHdmVyc2lvbhgEIAEoCSJ2Cg9FZGl0RmlsZVJlcXVlc3QSDAoEcGF0aBgBIAEoCRISCgpvbGRfc3RyaW5nGAIgASgJEhIKCm5ld19zdHJpbmcYAyABKAkSEwoLcmVwbGFjZV9hbGwYBCABKAgSGAoQZXhwZWN0ZWRfdmVyc2lvbhgFIAEoCSJCChBFZGl0RmlsZVJlc3BvbnNlEg4KBmJlZm9yZRgBIAEoDBINCgVhZnRlchgCIAEoDBIPCgd2ZXJzaW9uGAMgASgJIjsKEURlbGV0ZUZpbGVSZXF1ZXN0EgwKBHBhdGgYASABKAkSGAoQZXhwZWN0ZWRfdmVyc2lvbhgCIAEoCSIUChJEZWxldGVGaWxlUmVzcG9uc2UiNAoLU3RhdFJlcXVlc3QSDAoEcGF0aBgBIAEoCRIXCg9mb2xsb3dfc3ltbGlua3MYAiABKAgicAoMU3RhdFJlc3BvbnNlEg4KBmV4aXN0cxgBIAEoCBIjCgR0eXBlGAIgASgOMhUuZHNoLnlhd24udjEuRmlsZVR5cGUSDAoEc2l6ZRgDIAEoAxIPCgd2ZXJzaW9uGAQgASgJEgwKBG1vZGUYBSABKA0iGwoLTGlzdFJlcXVlc3QSDAoEcGF0aBgBIAEoCSJ1CglMaXN0RW50cnkSDAoEbmFtZRgBIAEoCRIWCg5jYW5vbmljYWxfcGF0aBgCIAEoCRIjCgR0eXBlGAMgASgOMhUuZHNoLnlhd24udjEuRmlsZVR5cGUSDAoEc2l6ZRgEIAEoAxIPCgd2ZXJzaW9uGAUgASgJIjcKDExpc3RSZXNwb25zZRInCgdlbnRyaWVzGAEgAygLMhYuZHNoLnlhd24udjEuTGlzdEVudHJ5Ik4KC1RyZWVSZXF1ZXN0EgwKBHBhdGgYASABKAkSHAoUZXhjbHVkZWRfZGlyZWN0b3JpZXMYAiADKAkSEwoLbWF4X2VudHJpZXMYAyABKAMiRwoJVHJlZUVudHJ5EhUKDXJlbGF0aXZlX3BhdGgYASABKAkSIwoEdHlwZRgCIAEoDjIVLmRzaC55YXduLnYxLkZpbGVUeXBlIkoKDFRyZWVSZXNwb25zZRInCgdlbnRyaWVzGAEgAygLMhYuZHNoLnlhd24udjEuVHJlZUVudHJ5EhEKCXRydW5jYXRlZBgCIAEoCCKBAQoRU2V0U2VjcmV0c1JlcXVlc3QSPAoHc2VjcmV0cxgBIAMoCzIrLmRzaC55YXduLnYxLlNldFNlY3JldHNSZXF1ZXN0LlNlY3JldHNFbnRyeRouCgxTZWNyZXRzRW50cnkSCwoDa2V5GAEgASgJEg0KBXZhbHVlGAIgASgJOgI4ASIUChJTZXRTZWNyZXRzUmVzcG9uc2UiQQoNR2l0Q3JlZGVudGlhbBIMCgRob3N0GAEgASgJEhAKCHVzZXJuYW1lGAIgASgJEhAKCHBhc3N3b3JkGAMgASgJIksKGFNldEdpdENyZWRlbnRpYWxzUmVxdWVzdBIvCgtjcmVkZW50aWFscxgBIAMoCzIaLmRzaC55YXduLnYxLkdpdENyZWRlbnRpYWwiGwoZU2V0R2l0Q3JlZGVudGlhbHNSZXNwb25zZSJLCgxTZXR1cFJlcXVlc3QSFgoOcmVwb3NpdG9yeV91cmwYASABKAkSEAoIcmV2aXNpb24YAiABKAkSEQoJd29ya3NwYWNlGAMgASgJIhwKDVNldHVwUmVzcG9uc2USCwoDcmFuGAEgASgIIl0KEEh0dHBQcm94eVJlcXVlc3QSMQoEaGVhZBgBIAEoCzIhLmRzaC55YXduLnYxLkh0dHBQcm94eVJlcXVlc3RIZWFkSAASDgoEYm9keRgCIAEoDEgAQgYKBHBhcnQicwoUSHR0cFByb3h5UmVxdWVzdEhlYWQSDgoGbWV0aG9kGAEgASgJEg4KBnRhcmdldBgCIAEoCRIMCgRwb3J0GAMgASgFEi0KB2hlYWRlcnMYBCADKAsyHC5kc2gueWF3bi52MS5IdHRwUHJveHlIZWFkZXIiLgoPSHR0cFByb3h5SGVhZGVyEgwKBG5hbWUYASABKAkSDQoFdmFsdWUYAiABKAkiXwoRSHR0cFByb3h5UmVzcG9uc2USMgoEaGVhZBgBIAEoCzIiLmRzaC55YXduLnYxLkh0dHBQcm94eVJlc3BvbnNlSGVhZEgAEg4KBGJvZHkYAiABKAxIAEIGCgRwYXJ0IlYKFUh0dHBQcm94eVJlc3BvbnNlSGVhZBIOCgZzdGF0dXMYASABKAUSLQoHaGVhZGVycxgCIAMoCzIcLmRzaC55YXduLnYxLkh0dHBQcm94eUhlYWRlciqBAQoIRmlsZVR5cGUSGQoVRklMRV9UWVBFX1VOU1BFQ0lGSUVEEAASFQoRRklMRV9UWVBFX1JFR1VMQVIQARIXChNGSUxFX1RZUEVfRElSRUNUT1JZEAISFQoRRklMRV9UWVBFX1NZTUxJTksQAxITCg9GSUxFX1RZUEVfT1RIRVIQBDKeCgoNUnVubmVyU2VydmljZRJBCgZIZWFsdGgSGi5kc2gueWF3bi52MS5IZWFsdGhSZXF1ZXN0GhsuZHNoLnlhd24udjEuSGVhbHRoUmVzcG9uc2USVgoNU2FuZGJveFN0YXR1cxIhLmRzaC55YXduLnYxLlNhbmRib3hTdGF0dXNSZXF1ZXN0GiIuZHNoLnlhd24udjEuU2FuZGJveFN0YXR1c1Jlc3BvbnNlEj0KBEV4ZWMSGC5kc2gueWF3bi52MS5FeGVjUmVxdWVzdBoZLmRzaC55YXduLnYxLkV4ZWNSZXNwb25zZTABEmIKEVJlc29sdmVFeGVjdXRhYmxlEiUuZHNoLnlhd24udjEuUmVzb2x2ZUV4ZWN1dGFibGVSZXF1ZXN0GiYuZHNoLnlhd24udjEuUmVzb2x2ZUV4ZWN1dGFibGVSZXNwb25zZRJQCgtSZXNvbHZlUGF0aBIfLmRzaC55YXduLnYxLlJlc29sdmVQYXRoUmVxdWVzdBogLmRzaC55YXduLnYxLlJlc29sdmVQYXRoUmVzcG9uc2USRwoIUmVhZEZpbGUSHC5kc2gueWF3bi52MS5SZWFkRmlsZVJlcXVlc3QaHS5kc2gueWF3bi52MS5SZWFkRmlsZVJlc3BvbnNlElYKDVJlYWRGaWxlUmFuZ2USIS5kc2gueWF3bi52MS5SZWFkRmlsZVJhbmdlUmVxdWVzdBoiLmRzaC55YXduLnYxLlJlYWRGaWxlUmFuZ2VSZXNwb25zZRJKCglXcml0ZUZpbGUSHS5kc2gueWF3bi52MS5Xcml0ZUZpbGVSZXF1ZXN0Gh4uZHNoLnlhd24udjEuV3JpdGVGaWxlUmVzcG9uc2USRwoIRWRpdEZpbGUSHC5kc2gueWF3bi52MS5FZGl0RmlsZVJlcXVlc3QaHS5kc2gueWF3bi52MS5FZGl0RmlsZVJlc3BvbnNlEk0KCkRlbGV0ZUZpbGUSHi5kc2gueWF3bi52MS5EZWxldGVGaWxlUmVxdWVzdBofLmRzaC55YXduLnYxLkRlbGV0ZUZpbGVSZXNwb25zZRI7CgRTdGF0EhguZHNoLnlhd24udjEuU3RhdFJlcXVlc3QaGS5kc2gueWF3bi52MS5TdGF0UmVzcG9uc2USOwoETGlzdBIYLmRzaC55YXduLnYxLkxpc3RSZXF1ZXN0GhkuZHNoLnlhd24udjEuTGlzdFJlc3BvbnNlEjsKBFRyZWUSGC5kc2gueWF3bi52MS5UcmVlUmVxdWVzdBoZLmRzaC55YXduLnYxLlRyZWVSZXNwb25zZRJNCgpTZXRTZWNyZXRzEh4uZHNoLnlhd24udjEuU2V0U2VjcmV0c1JlcXVlc3QaHy5kc2gueWF3bi52MS5TZXRTZWNyZXRzUmVzcG9uc2USYgoRU2V0R2l0Q3JlZGVudGlhbHMSJS5kc2gueWF3bi52MS5TZXRHaXRDcmVkZW50aWFsc1JlcXVlc3QaJi5kc2gueWF3bi52MS5TZXRHaXRDcmVkZW50aWFsc1Jlc3BvbnNlEj4KBVNldHVwEhkuZHNoLnlhd24udjEuU2V0dXBSZXF1ZXN0GhouZHNoLnlhd24udjEuU2V0dXBSZXNwb25zZRJOCglIdHRwUHJveHkSHS5kc2gueWF3bi52MS5IdHRwUHJveHlSZXF1ZXN0Gh4uZHNoLnlhd24udjEuSHR0cFByb3h5UmVzcG9uc2UoATABQjtaOWdpdGh1Yi5jb20vemhtaW5nMC9kc2gteWF3bi9ydW5uZXIvZ2VuL2RzaC95YXduL3YxO3lhd252MWIGcHJvdG8z");
+  fileDesc("Chhkc2gveWF3bi92MS9ydW5uZXIucHJvdG8SC2RzaC55YXduLnYxIg8KDUhlYWx0aFJlcXVlc3QiPAoOSGVhbHRoUmVzcG9uc2USEgoKc2FuZGJveF9pZBgBIAEoCRIWCg5zZXR1cF9jb21wbGV0ZRgCIAEoCCIWChRTYW5kYm94U3RhdHVzUmVxdWVzdCLTAgoVU2FuZGJveFN0YXR1c1Jlc3BvbnNlEhIKCnNhbmRib3hfaWQYASABKAkSEAoIaG9zdG5hbWUYAiABKAkSDwoHb3NfbmFtZRgDIAEoCRIWCg5rZXJuZWxfdmVyc2lvbhgEIAEoCRIUCgxhcmNoaXRlY3R1cmUYBSABKAkSEQoJY3B1X2NvdW50GAYgASgFEhoKEm1lbW9yeV90b3RhbF9ieXRlcxgHIAEoAxIhChl3b3Jrc3BhY2VfZGlza191c2VkX2J5dGVzGAggASgDEiIKGndvcmtzcGFjZV9kaXNrX3RvdGFsX2J5dGVzGAkgASgDEiIKGmZpbGVzeXN0ZW1fZGlza191c2VkX2J5dGVzGAogASgDEiMKG2ZpbGVzeXN0ZW1fZGlza190b3RhbF9ieXRlcxgLIAEoAxIWCg51cHRpbWVfc2Vjb25kcxgMIAEoAyKTAQoLRXhlY1JlcXVlc3QSDAoEYXJndhgBIAMoCRILCgNjd2QYAiABKAkSLgoDZW52GAMgAygLMiEuZHNoLnlhd24udjEuRXhlY1JlcXVlc3QuRW52RW50cnkSDQoFc3RkaW4YBCABKAwaKgoIRW52RW50cnkSCwoDa2V5GAEgASgJEg0KBXZhbHVlGAIgASgJOgI4ASKTAQoMRXhlY1Jlc3BvbnNlEisKB3N0YXJ0ZWQYASABKAsyGC5kc2gueWF3bi52MS5FeGVjU3RhcnRlZEgAEhAKBnN0ZG91dBgCIAEoDEgAEhAKBnN0ZGVychgDIAEoDEgAEikKBmV4aXRlZBgEIAEoCzIXLmRzaC55YXduLnYxLkV4ZWNFeGl0ZWRIAEIHCgVldmVudCIaCgtFeGVjU3RhcnRlZBILCgNwaWQYASABKAMiLwoKRXhlY0V4aXRlZBIRCglleGl0X2NvZGUYASABKAUSDgoGc2lnbmFsGAIgASgJIpQBChhSZXNvbHZlRXhlY3V0YWJsZVJlcXVlc3QSDwoHY29tbWFuZBgBIAEoCRI7CgNlbnYYAiADKAsyLi5kc2gueWF3bi52MS5SZXNvbHZlRXhlY3V0YWJsZVJlcXVlc3QuRW52RW50cnkaKgoIRW52RW50cnkSCwoDa2V5GAEgASgJEg0KBXZhbHVlGAIgASgJOgI4ASIpChlSZXNvbHZlRXhlY3V0YWJsZVJlc3BvbnNlEgwKBHBhdGgYASABKAkiLwoSUmVzb2x2ZVBhdGhSZXF1ZXN0EgwKBHBhdGgYASABKAkSCwoDY3dkGAIgASgJIkMKE1Jlc29sdmVQYXRoUmVzcG9uc2USFgoOY2Fub25pY2FsX3BhdGgYASABKAkSFAoMZGlzcGxheV9wYXRoGAIgASgJIjIKD1JlYWRGaWxlUmVxdWVzdBIMCgRwYXRoGAEgASgJEhEKCW1heF9ieXRlcxgCIAEoAyIjChBSZWFkRmlsZVJlc3BvbnNlEg8KB2NvbnRlbnQYASABKAwiRAoUUmVhZEZpbGVSYW5nZVJlcXVlc3QSDAoEcGF0aBgBIAEoCRIOCgZvZmZzZXQYAiABKAMSDgoGbGVuZ3RoGAMgASgDIigKFVJlYWRGaWxlUmFuZ2VSZXNwb25zZRIPCgdjb250ZW50GAEgASgMIoABChBXcml0ZUZpbGVSZXF1ZXN0EgwKBHBhdGgYASABKAkSDwoHY29udGVudBgCIAEoDBIaChBjcmVhdGVfaWZfYWJzZW50GAMgASgISAASGgoQZXhwZWN0ZWRfdmVyc2lvbhgEIAEoCUgAEgwKBG1vZGUYBSABKA1CBwoFZ3VhcmQiWQoRV3JpdGVGaWxlUmVzcG9uc2USDwoHY3JlYXRlZBgBIAEoCBISCgpoYWRfYmVmb3JlGAIgASgIEg4KBmJlZm9yZRgDIAEoDBIPCgd2ZXJzaW9uGAQgASgJInYKD0VkaXRGaWxlUmVxdWVzdBIMCgRwYXRoGAEgASgJEhIKCm9sZF9zdHJpbmcYAiABKAkSEgoKbmV3X3N0cmluZxgDIAEoCRITCgtyZXBsYWNlX2FsbBgEIAEoCBIYChBleHBlY3RlZF92ZXJzaW9uGAUgASgJIkIKEEVkaXRGaWxlUmVzcG9uc2USDgoGYmVmb3JlGAEgASgMEg0KBWFmdGVyGAIgASgMEg8KB3ZlcnNpb24YAyABKAkiOwoRRGVsZXRlRmlsZVJlcXVlc3QSDAoEcGF0aBgBIAEoCRIYChBleHBlY3RlZF92ZXJzaW9uGAIgASgJIhQKEkRlbGV0ZUZpbGVSZXNwb25zZSI0CgtTdGF0UmVxdWVzdBIMCgRwYXRoGAEgASgJEhcKD2ZvbGxvd19zeW1saW5rcxgCIAEoCCJwCgxTdGF0UmVzcG9uc2USDgoGZXhpc3RzGAEgASgIEiMKBHR5cGUYAiABKA4yFS5kc2gueWF3bi52MS5GaWxlVHlwZRIMCgRzaXplGAMgASgDEg8KB3ZlcnNpb24YBCABKAkSDAoEbW9kZRgFIAEoDSIbCgtMaXN0UmVxdWVzdBIMCgRwYXRoGAEgASgJInUKCUxpc3RFbnRyeRIMCgRuYW1lGAEgASgJEhYKDmNhbm9uaWNhbF9wYXRoGAIgASgJEiMKBHR5cGUYAyABKA4yFS5kc2gueWF3bi52MS5GaWxlVHlwZRIMCgRzaXplGAQgASgDEg8KB3ZlcnNpb24YBSABKAkiNwoMTGlzdFJlc3BvbnNlEicKB2VudHJpZXMYASADKAsyFi5kc2gueWF3bi52MS5MaXN0RW50cnkiTgoLVHJlZVJlcXVlc3QSDAoEcGF0aBgBIAEoCRIcChRleGNsdWRlZF9kaXJlY3RvcmllcxgCIAMoCRITCgttYXhfZW50cmllcxgDIAEoAyJHCglUcmVlRW50cnkSFQoNcmVsYXRpdmVfcGF0aBgBIAEoCRIjCgR0eXBlGAIgASgOMhUuZHNoLnlhd24udjEuRmlsZVR5cGUiSgoMVHJlZVJlc3BvbnNlEicKB2VudHJpZXMYASADKAsyFi5kc2gueWF3bi52MS5UcmVlRW50cnkSEQoJdHJ1bmNhdGVkGAIgASgIIoEBChFTZXRTZWNyZXRzUmVxdWVzdBI8CgdzZWNyZXRzGAEgAygLMisuZHNoLnlhd24udjEuU2V0U2VjcmV0c1JlcXVlc3QuU2VjcmV0c0VudHJ5Gi4KDFNlY3JldHNFbnRyeRILCgNrZXkYASABKAkSDQoFdmFsdWUYAiABKAk6AjgBIhQKElNldFNlY3JldHNSZXNwb25zZSJBCg1HaXRDcmVkZW50aWFsEgwKBGhvc3QYASABKAkSEAoIdXNlcm5hbWUYAiABKAkSEAoIcGFzc3dvcmQYAyABKAkiSwoYU2V0R2l0Q3JlZGVudGlhbHNSZXF1ZXN0Ei8KC2NyZWRlbnRpYWxzGAEgAygLMhouZHNoLnlhd24udjEuR2l0Q3JlZGVudGlhbCIbChlTZXRHaXRDcmVkZW50aWFsc1Jlc3BvbnNlIksKDFNldHVwUmVxdWVzdBIWCg5yZXBvc2l0b3J5X3VybBgBIAEoCRIQCghyZXZpc2lvbhgCIAEoCRIRCgl3b3Jrc3BhY2UYAyABKAkiHAoNU2V0dXBSZXNwb25zZRILCgNyYW4YASABKAgqgQEKCEZpbGVUeXBlEhkKFUZJTEVfVFlQRV9VTlNQRUNJRklFRBAAEhUKEUZJTEVfVFlQRV9SRUdVTEFSEAESFwoTRklMRV9UWVBFX0RJUkVDVE9SWRACEhUKEUZJTEVfVFlQRV9TWU1MSU5LEAMSEwoPRklMRV9UWVBFX09USEVSEAQyzgkKDVJ1bm5lclNlcnZpY2USQQoGSGVhbHRoEhouZHNoLnlhd24udjEuSGVhbHRoUmVxdWVzdBobLmRzaC55YXduLnYxLkhlYWx0aFJlc3BvbnNlElYKDVNhbmRib3hTdGF0dXMSIS5kc2gueWF3bi52MS5TYW5kYm94U3RhdHVzUmVxdWVzdBoiLmRzaC55YXduLnYxLlNhbmRib3hTdGF0dXNSZXNwb25zZRI9CgRFeGVjEhguZHNoLnlhd24udjEuRXhlY1JlcXVlc3QaGS5kc2gueWF3bi52MS5FeGVjUmVzcG9uc2UwARJiChFSZXNvbHZlRXhlY3V0YWJsZRIlLmRzaC55YXduLnYxLlJlc29sdmVFeGVjdXRhYmxlUmVxdWVzdBomLmRzaC55YXduLnYxLlJlc29sdmVFeGVjdXRhYmxlUmVzcG9uc2USUAoLUmVzb2x2ZVBhdGgSHy5kc2gueWF3bi52MS5SZXNvbHZlUGF0aFJlcXVlc3QaIC5kc2gueWF3bi52MS5SZXNvbHZlUGF0aFJlc3BvbnNlEkcKCFJlYWRGaWxlEhwuZHNoLnlhd24udjEuUmVhZEZpbGVSZXF1ZXN0Gh0uZHNoLnlhd24udjEuUmVhZEZpbGVSZXNwb25zZRJWCg1SZWFkRmlsZVJhbmdlEiEuZHNoLnlhd24udjEuUmVhZEZpbGVSYW5nZVJlcXVlc3QaIi5kc2gueWF3bi52MS5SZWFkRmlsZVJhbmdlUmVzcG9uc2USSgoJV3JpdGVGaWxlEh0uZHNoLnlhd24udjEuV3JpdGVGaWxlUmVxdWVzdBoeLmRzaC55YXduLnYxLldyaXRlRmlsZVJlc3BvbnNlEkcKCEVkaXRGaWxlEhwuZHNoLnlhd24udjEuRWRpdEZpbGVSZXF1ZXN0Gh0uZHNoLnlhd24udjEuRWRpdEZpbGVSZXNwb25zZRJNCgpEZWxldGVGaWxlEh4uZHNoLnlhd24udjEuRGVsZXRlRmlsZVJlcXVlc3QaHy5kc2gueWF3bi52MS5EZWxldGVGaWxlUmVzcG9uc2USOwoEU3RhdBIYLmRzaC55YXduLnYxLlN0YXRSZXF1ZXN0GhkuZHNoLnlhd24udjEuU3RhdFJlc3BvbnNlEjsKBExpc3QSGC5kc2gueWF3bi52MS5MaXN0UmVxdWVzdBoZLmRzaC55YXduLnYxLkxpc3RSZXNwb25zZRI7CgRUcmVlEhguZHNoLnlhd24udjEuVHJlZVJlcXVlc3QaGS5kc2gueWF3bi52MS5UcmVlUmVzcG9uc2USTQoKU2V0U2VjcmV0cxIeLmRzaC55YXduLnYxLlNldFNlY3JldHNSZXF1ZXN0Gh8uZHNoLnlhd24udjEuU2V0U2VjcmV0c1Jlc3BvbnNlEmIKEVNldEdpdENyZWRlbnRpYWxzEiUuZHNoLnlhd24udjEuU2V0R2l0Q3JlZGVudGlhbHNSZXF1ZXN0GiYuZHNoLnlhd24udjEuU2V0R2l0Q3JlZGVudGlhbHNSZXNwb25zZRI+CgVTZXR1cBIZLmRzaC55YXduLnYxLlNldHVwUmVxdWVzdBoaLmRzaC55YXduLnYxLlNldHVwUmVzcG9uc2VCO1o5Z2l0aHViLmNvbS96aG1pbmcwL2RzaC15YXduL3J1bm5lci9nZW4vZHNoL3lhd24vdjE7eWF3bnYxYgZwcm90bzM");
 
 /**
  * @generated from message dsh.yawn.v1.HealthRequest
@@ -137,16 +137,6 @@ export type SandboxStatusResponse = Message<"dsh.yawn.v1.SandboxStatusResponse">
    * @generated from field: int64 uptime_seconds = 12;
    */
   uptimeSeconds: bigint;
-
-  /**
-   * TCP ports with a listening socket in the sandbox's network namespace,
-   * ascending. The runner's own health listener is not one of them. A server
-   * the session started shows up here, which is how a preview finds its port
-   * without anyone being told it.
-   *
-   * @generated from field: repeated int32 listening_ports = 13;
-   */
-  listeningPorts: number[];
 };
 
 /**
@@ -968,151 +958,6 @@ export const SetupResponseSchema: GenMessage<SetupResponse> = /*@__PURE__*/
   messageDesc(file_dsh_yawn_v1_runner, 36);
 
 /**
- * One request the control plane relays from a browser to a server listening
- * on the sandbox's loopback. The first message on the stream must be the
- * head; every later message is body bytes. Headers are plain pairs so
- * repeatable ones (Set-Cookie) survive; both sides strip hop-by-hop headers
- * and the Host header, because the loopback address is the runner's business.
- *
- * @generated from message dsh.yawn.v1.HttpProxyRequest
- */
-export type HttpProxyRequest = Message<"dsh.yawn.v1.HttpProxyRequest"> & {
-  /**
-   * @generated from oneof dsh.yawn.v1.HttpProxyRequest.part
-   */
-  part: {
-    /**
-     * @generated from field: dsh.yawn.v1.HttpProxyRequestHead head = 1;
-     */
-    value: HttpProxyRequestHead;
-    case: "head";
-  } | {
-    /**
-     * @generated from field: bytes body = 2;
-     */
-    value: Uint8Array;
-    case: "body";
-  } | { case: undefined; value?: undefined };
-};
-
-/**
- * Describes the message dsh.yawn.v1.HttpProxyRequest.
- * Use `create(HttpProxyRequestSchema)` to create a new message.
- */
-export const HttpProxyRequestSchema: GenMessage<HttpProxyRequest> = /*@__PURE__*/
-  messageDesc(file_dsh_yawn_v1_runner, 37);
-
-/**
- * @generated from message dsh.yawn.v1.HttpProxyRequestHead
- */
-export type HttpProxyRequestHead = Message<"dsh.yawn.v1.HttpProxyRequestHead"> & {
-  /**
-   * @generated from field: string method = 1;
-   */
-  method: string;
-
-  /**
-   * The request target as the browser sent it: path and query only. A
-   * target without a leading slash is rejected.
-   *
-   * @generated from field: string target = 2;
-   */
-  target: string;
-
-  /**
-   * The loopback port the sandbox server listens on.
-   *
-   * @generated from field: int32 port = 3;
-   */
-  port: number;
-
-  /**
-   * @generated from field: repeated dsh.yawn.v1.HttpProxyHeader headers = 4;
-   */
-  headers: HttpProxyHeader[];
-};
-
-/**
- * Describes the message dsh.yawn.v1.HttpProxyRequestHead.
- * Use `create(HttpProxyRequestHeadSchema)` to create a new message.
- */
-export const HttpProxyRequestHeadSchema: GenMessage<HttpProxyRequestHead> = /*@__PURE__*/
-  messageDesc(file_dsh_yawn_v1_runner, 38);
-
-/**
- * @generated from message dsh.yawn.v1.HttpProxyHeader
- */
-export type HttpProxyHeader = Message<"dsh.yawn.v1.HttpProxyHeader"> & {
-  /**
-   * @generated from field: string name = 1;
-   */
-  name: string;
-
-  /**
-   * @generated from field: string value = 2;
-   */
-  value: string;
-};
-
-/**
- * Describes the message dsh.yawn.v1.HttpProxyHeader.
- * Use `create(HttpProxyHeaderSchema)` to create a new message.
- */
-export const HttpProxyHeaderSchema: GenMessage<HttpProxyHeader> = /*@__PURE__*/
-  messageDesc(file_dsh_yawn_v1_runner, 39);
-
-/**
- * @generated from message dsh.yawn.v1.HttpProxyResponse
- */
-export type HttpProxyResponse = Message<"dsh.yawn.v1.HttpProxyResponse"> & {
-  /**
-   * @generated from oneof dsh.yawn.v1.HttpProxyResponse.part
-   */
-  part: {
-    /**
-     * @generated from field: dsh.yawn.v1.HttpProxyResponseHead head = 1;
-     */
-    value: HttpProxyResponseHead;
-    case: "head";
-  } | {
-    /**
-     * @generated from field: bytes body = 2;
-     */
-    value: Uint8Array;
-    case: "body";
-  } | { case: undefined; value?: undefined };
-};
-
-/**
- * Describes the message dsh.yawn.v1.HttpProxyResponse.
- * Use `create(HttpProxyResponseSchema)` to create a new message.
- */
-export const HttpProxyResponseSchema: GenMessage<HttpProxyResponse> = /*@__PURE__*/
-  messageDesc(file_dsh_yawn_v1_runner, 40);
-
-/**
- * @generated from message dsh.yawn.v1.HttpProxyResponseHead
- */
-export type HttpProxyResponseHead = Message<"dsh.yawn.v1.HttpProxyResponseHead"> & {
-  /**
-   * @generated from field: int32 status = 1;
-   */
-  status: number;
-
-  /**
-   * @generated from field: repeated dsh.yawn.v1.HttpProxyHeader headers = 2;
-   */
-  headers: HttpProxyHeader[];
-};
-
-/**
- * Describes the message dsh.yawn.v1.HttpProxyResponseHead.
- * Use `create(HttpProxyResponseHeadSchema)` to create a new message.
- */
-export const HttpProxyResponseHeadSchema: GenMessage<HttpProxyResponseHead> = /*@__PURE__*/
-  messageDesc(file_dsh_yawn_v1_runner, 41);
-
-/**
  * @generated from enum dsh.yawn.v1.FileType
  */
 export enum FileType {
@@ -1279,17 +1124,6 @@ export const RunnerService: GenService<{
     methodKind: "unary";
     input: typeof SetupRequestSchema;
     output: typeof SetupResponseSchema;
-  },
-  /**
-   * One browser request relayed to a server inside the sandbox. Each side
-   * sends its head message first, then body chunks; see the message docs.
-   *
-   * @generated from rpc dsh.yawn.v1.RunnerService.HttpProxy
-   */
-  httpProxy: {
-    methodKind: "bidi_streaming";
-    input: typeof HttpProxyRequestSchema;
-    output: typeof HttpProxyResponseSchema;
   },
 }> = /*@__PURE__*/
   serviceDesc(file_dsh_yawn_v1_runner, 0);

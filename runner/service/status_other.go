@@ -6,8 +6,6 @@ import "runtime"
 
 // These fallbacks keep non-Linux builds compiling until the platform support
 // lands. Unsupported machine facts report unavailable.
-func listeningPorts() []int32 { return nil }
-
 func osName() string { return "" }
 
 func kernelVersion() string { return "" }

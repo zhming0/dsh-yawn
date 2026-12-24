@@ -29,13 +29,12 @@ func TestDarwinMachineFacts(t *testing.T) {
 func TestDarwinStatusIgnoresPathExecutables(t *testing.T) {
 	directory := t.TempDir()
 	marker := filepath.Join(directory, "invoked")
-	for _, name := range []string{"netstat", "sw_vers"} {
+	for _, name := range []string{"sw_vers"} {
 		path := filepath.Join(directory, name)
 		script := "#!/bin/sh\nprintf invoked > " + marker + "\nexit 1\n"
 		writeFile(t, path, script, 0o700)
 	}
 	t.Setenv("PATH", directory)
-	_ = listeningPorts()
 	_ = osName()
 	if _, err := os.Stat(marker); err == nil {
 		t.Fatal("status invoked an executable from PATH")

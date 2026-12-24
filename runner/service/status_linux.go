@@ -11,20 +11,6 @@ import (
 	"syscall"
 )
 
-// Ports the sandbox has a listening TCP socket on, which is where a server the
-// session started shows up. The runner's own health listener answers from the
-// same namespace; it is infrastructure, not a preview candidate, so it is
-// left out.
-func listeningPorts() []int32 {
-	var sources [][]byte
-	for _, path := range []string{"/proc/net/tcp", "/proc/net/tcp6"} {
-		if raw, err := os.ReadFile(path); err == nil {
-			sources = append(sources, raw)
-		}
-	}
-	return withoutPort(parseListeningPorts(sources...), healthPort())
-}
-
 // The Linux distribution from os-release, so a Debian runner image and a
 // Fedora one do not both read as "linux".
 func osName() string {

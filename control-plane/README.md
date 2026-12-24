@@ -300,9 +300,6 @@ starting, so the settings can still be corrected.
 | `stateDir`         | boot | `~/.dsh-yawn`           | Records, secret store, registration token, instructions, MCP servers, Workspace anchors, and resolved Buildkite UUIDs |
 | `tunnel.port`      | boot | `8081`                  | Port the host listens on for runner tunnels (see Tunnel)                                                              |
 | `tunnel.bind`      | boot | `0.0.0.0`               | Address the tunnel listener binds to                                                                                  |
-| `preview.domain`   | boot | none                    | Domain serving previews (see Previews); unset disables them                                                           |
-| `preview.port`     | boot | `8082`                  | Port the preview listener binds to                                                                                    |
-| `preview.bind`     | boot | `0.0.0.0`               | Address the preview listener binds to                                                                                 |
 
 Each profile carries the settings of its own backend. Profiles do not share
 settings with each other, so two Kubernetes profiles in one namespace both
@@ -723,53 +720,6 @@ host's HTTP/2 pings every 30 seconds, but a maximum connection lifetime is
 not: when the proxy cuts the tunnel, the RPC in flight fails and the runner
 redials within seconds. Raise such limits to hours where the proxy has them.
 
-## Previews
-
-A server started inside a sandbox — a dev server, a docs build — is reachable
-from the browser at its own origin when `preview.domain` names a domain the
-control plane's preview listener answers for:
-
-```
-<sandboxId>-p<port>.<preview.domain>
-```
-
-One DNS label per sandbox and port, so one wildcard certificate covers every
-preview of an install, and each preview is a real origin: absolute-path
-assets, storage, cookies, and service workers all work, and nothing the page
-does can reach the Web UI's origin around it. The listener is deliberately
-not the tunnel port (sandboxes can reach that one) and not the Web UI's
-server (dsh's web server matches routes by path, so a subdomain request would
-land in the SPA fallback); it is a third listener, fronted by whatever fronts
-the UI. Since a preview URL carries no port, that front door has to serve the
-UI and `*.preview.domain` on the same scheme and default port — a browser
-asks for whatever the UI's own page used, so previews and the UI cannot sit
-on different ports behind it. Requests are relayed over each runner's
-registered tunnel — the runner dials `127.0.0.1:<port>` and never learns the
-public host name — and a preview request counts as session activity,
-re-arming the idle countdown, so a page that keeps making requests does not
-hibernate under its viewer. A page that loads once and then sits idle makes
-no further requests, and the sandbox hibernates as usual.
-
-**Do not publish the preview listener yet.** The relay forwards the browser's
-headers to the sandbox, cookies included, because the previewed app's own
-session has to work — but that also carries whatever authenticates the
-wildcard host into untrusted sandbox code. `preview.authCookieNames`, which
-drops configured auth-cookie names from the request before it enters the
-tunnel, is not implemented yet; keep previews on a development host until it
-lands. For the same reason, the listener binds `0.0.0.0` by default: on the
-Kubernetes backend the reference NetworkPolicy lets sandbox egress reach only
-the tunnel port, so a sandbox cannot dial it, but on the Docker development
-path the sandboxes share the host's network and can. Set `preview.bind` to
-`127.0.0.1` when the preview port is not meant to be reachable from the
-network.
-
-The Sandbox tab links the sandbox's listening ports (the runner reports them)
-and its preview address, each opening in a browser tab. The sandbox
-environment prompt tells the model the address pattern once its sandbox
-exists, so it can start a server detached and hand the user a clickable URL.
-Without a `preview.domain` the Sandbox tab's preview area says previews are
-not configured.
-
 ## Registration token
 
 Docker and Kubernetes runners authenticate their tunnels with a shared
@@ -854,9 +804,6 @@ kubectl -n dsh-yawn delete sandbox -l agents.x-k8s.io/warm-pool-sandbox
   the machine's totals, which overstates a container that is limited below
   them. A session restored from a checkpoint reports the fresh sandbox's start
   time, not the one it replaced.
-- Previews relay plain HTTP request/response exchanges; WebSocket upgrades
-  through a preview are not implemented yet, so dev-server hot reload does
-  not connect. See Previews above.
 - Turn notifications are a page feature: the page must stay open (a background
   tab is fine), the browser exposes the Notifications API only in a secure
   context (https, or localhost), and a frozen background tab can delay a
