@@ -185,7 +185,11 @@ const runtimeFields = () => ({
           image: z.string().default(DEFAULT_RUNNER_IMAGE),
           binary: z.string(),
           workspace: z.string(),
-          platform: z.union([z.const("linux"), z.const("macos")]),
+          platform: z.union([
+            z.const("linux"),
+            z.const("macos"),
+            z.const("windows"),
+          ]),
           controlPlaneUrl: z.string(),
           idleMs: z.number().min(1),
         }),
@@ -194,7 +198,11 @@ const runtimeFields = () => ({
           namespace: z.string().default("dsh-yawn"),
           warmPool: z.string().default("dsh-yawn-universal"),
           workspace: z.string(),
-          platform: z.union([z.const("linux"), z.const("macos")]),
+          platform: z.union([
+            z.const("linux"),
+            z.const("macos"),
+            z.const("windows"),
+          ]),
           // No schema default: an unset value falls back to the top-level
           // readyTimeoutMs, then to the backend's own default.
           readyTimeoutMs: z.number().min(1),
@@ -208,7 +216,11 @@ const runtimeFields = () => ({
           controlPlaneUrl: z.string().required(),
           image: z.string().default(DEFAULT_RUNNER_IMAGE),
           workspace: z.string(),
-          platform: z.union([z.const("linux"), z.const("macos")]),
+          platform: z.union([
+            z.const("linux"),
+            z.const("macos"),
+            z.const("windows"),
+          ]),
           readyTimeoutMs: z.number().min(1),
           idleMs: z.number().min(1),
           tokenCredential: z.string(),
@@ -597,6 +609,10 @@ function definedEntry<K extends string, V>(
   return value === undefined ? {} : ({ [key]: value } as Partial<Record<K, V>>);
 }
 
+function isFullyQualifiedWindowsPath(path: string): boolean {
+  return /^[A-Za-z]:[\\/]/.test(path) || /^\\\\[^\\/]+\\[^\\/]+/.test(path);
+}
+
 function profileWorkspace(
   profileName: string,
   backend: ProfileConfig["backend"],
@@ -615,13 +631,24 @@ function profileWorkspace(
     paths.normalize(workspace),
     platform,
   );
+  if (platform === "windows" && !isFullyQualifiedWindowsPath(trimmed)) {
+    profileError(
+      profileName,
+      "workspace must be fully qualified on Windows (drive or UNC)",
+    );
+  }
   if (isSandboxRoot(trimmed, platform)) {
     profileError(profileName, "workspace must not be the filesystem root");
   }
   if (backend === "kas" && !trimmed.startsWith("/workspace/")) {
     profileError(profileName, "kas workspace must be under /workspace");
   }
-  if (paths.join(paths.dirname(trimmed), "artifacts") === trimmed) {
+  const artifacts = paths.join(paths.dirname(trimmed), "artifacts");
+  const sameArtifacts =
+    platform === "windows"
+      ? artifacts.toLowerCase() === trimmed.toLowerCase()
+      : artifacts === trimmed;
+  if (sameArtifacts) {
     profileError(profileName, "workspace must not be the artifacts directory");
   }
   if (
@@ -667,9 +694,6 @@ function profilePlatform(
 ): { platform?: SandboxPlatform } {
   if (platform === undefined) {
     return {};
-  }
-  if (platform === "windows") {
-    profileError(profileName, "platform windows is not supported yet");
   }
   if (!backendSupportsPlatform(backend, platform)) {
     profileError(

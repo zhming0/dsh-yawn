@@ -4,12 +4,11 @@ import { SystemPrompt, renderPrompt } from "@deepseek-ai/dsh-system-prompt";
 import { describe, expect, it } from "vitest";
 
 import {
-  MACOS_NO_REPOSITORY_ENVIRONMENT_PROMPT,
-  MACOS_SANDBOX_ENVIRONMENT_PROMPT,
   NO_REPOSITORY_ENVIRONMENT_PROMPT,
   SANDBOX_ENVIRONMENT_PROMPT,
   SANDBOX_ENVIRONMENT_SECTION,
   installSandboxContext,
+  sandboxEnvironmentPrompt,
 } from "../../src/sandbox/sandbox-context.js";
 import type { BackendCapabilities } from "../../src/core/types.js";
 
@@ -141,6 +140,32 @@ describe("installSandboxContext", () => {
     );
   });
 
+  it("uses the native Windows prompt and PowerShell hook", () => {
+    const systemPrompt = makeSystemPromptStub();
+    installSandboxContext(
+      systemPrompt,
+      () => "C:\\dsh-yawn\\repository",
+      () => ({ supportsHibernate: false }),
+      () => undefined,
+      true,
+      () => "C:\\dsh-yawn",
+      () => "windows",
+    );
+    const prompt = sandboxEnvironmentPrompt("windows", true);
+    expect(textOf(systemPrompt.sections[0])).toBe(prompt);
+    expect(prompt).toContain("Windows PowerShell");
+    expect(prompt).toContain(".agents/setup.ps1");
+    expect(systemPrompt.variables.get("artifacts")?.({})).toBe(
+      "C:\\dsh-yawn\\artifacts",
+    );
+    expect(systemPrompt.variables.get("workspace_retention")?.({})).toContain(
+      "`.agents/setup.ps1`",
+    );
+    expect(sandboxEnvironmentPrompt("windows", false)).toContain(
+      "Windows PowerShell",
+    );
+  });
+
   it("references the workspace variables from the section text", () => {
     expect(SANDBOX_ENVIRONMENT_PROMPT).toContain("{{cwd}}");
     expect(SANDBOX_ENVIRONMENT_PROMPT).toContain("{{workspace_retention}}");
@@ -260,11 +285,14 @@ describe("installSandboxContext", () => {
       () => "macos",
     );
     const text = textOf(systemPrompt.sections[0]) ?? "";
-    expect(text).toBe(MACOS_SANDBOX_ENVIRONMENT_PROMPT);
+    expect(text).toBe(sandboxEnvironmentPrompt("macos", true));
     expect(text).toContain("natively on macOS");
     expect(text).not.toContain("The sandbox user has passwordless sudo");
     expect(text).not.toContain("mise use -g");
     expect(text).toContain("`.agents/setup`");
+    expect(systemPrompt.variables.get("workspace_retention")?.({})).toContain(
+      "`.agents/setup`",
+    );
     expect(systemPrompt.variables.get("cwd")?.({})).toBe(
       "/tmp/dsh-yawn/repository",
     );
@@ -285,7 +313,7 @@ describe("installSandboxContext", () => {
       () => "macos",
     );
     const text = textOf(systemPrompt.sections[0]) ?? "";
-    expect(text).toBe(MACOS_NO_REPOSITORY_ENVIRONMENT_PROMPT);
+    expect(text).toBe(sandboxEnvironmentPrompt("macos", false));
     expect(text).toContain("natively on macOS");
     expect(text).not.toMatch(/repository|checkout is mounted|\.agents\/setup/);
     expect(text).toContain("started empty");

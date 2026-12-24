@@ -89,6 +89,30 @@ describe("sandbox provider settings", () => {
       },
       "profile standard: workspace must not be the artifacts directory",
     );
+    expectRejected(
+      {
+        profiles: {
+          hosted: {
+            ...hostedProfile,
+            platform: "windows",
+            workspace: "C:\\dsh-yawn\\Artifacts",
+          },
+        },
+      },
+      "profile hosted: workspace must not be the artifacts directory",
+    );
+    expectRejected(
+      {
+        profiles: {
+          hosted: {
+            ...hostedProfile,
+            platform: "windows",
+            workspace: "/workspace/repository",
+          },
+        },
+      },
+      "profile hosted: workspace must be fully qualified on Windows (drive or UNC)",
+    );
     const rejectedDockerWorkspaces: Array<[string[], string]> = [
       [
         [
@@ -145,16 +169,20 @@ describe("sandbox provider settings", () => {
     );
   });
 
-  it("defaults a macOS profile to a writable workspace", () => {
+  it("defaults a non-Linux profile to a writable workspace", () => {
     const resolved = resolveBootConfig({
       workspace: "/srv/repository",
       profiles: {
         mac: { ...hostedProfile, platform: "macos" },
+        windows: { ...hostedProfile, platform: "windows" },
         linux: { ...hostedProfile, pipeline: "dsh-yawn-linux" },
         cluster: { backend: "kas" },
       },
     }).config;
     expect(resolved.profiles.mac?.workspace).toBe("/tmp/dsh-yawn/repository");
+    expect(resolved.profiles.windows?.workspace).toBe(
+      "C:\\dsh-yawn\\repository",
+    );
     expect(resolved.profiles.linux?.workspace).toBeUndefined();
     expect(resolved.profiles.cluster?.workspace).toBeUndefined();
     expect(resolved.workspace).toBe("/srv/repository");
@@ -181,13 +209,22 @@ describe("sandbox provider settings", () => {
       profiles: {
         hosted: { ...hostedProfile, platform: "windows" },
       },
+    }).config;
+    expect(windows.profiles.hosted).toMatchObject({
+      platform: "windows",
+      workspace: "C:\\dsh-yawn\\repository",
     });
-    expect(windows.warnings).toEqual([
-      expect.stringContaining(
-        "profile hosted: platform windows is not supported yet",
-      ),
-    ]);
-    expect(windows.config.profiles).toEqual({});
+    for (const backend of ["docker", "kas"] as const) {
+      const result = resolveBootConfig({
+        profiles: { local: { backend, platform: "windows" } },
+      });
+      expect(result.warnings).toEqual([
+        expect.stringContaining(
+          "profile local: platform windows is only supported by the buildkite backend",
+        ),
+      ]);
+      expect(result.config.profiles).toEqual({});
+    }
   });
 
   it("names chat as the preset that runs without a sandbox", () => {
