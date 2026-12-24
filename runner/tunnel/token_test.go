@@ -4,6 +4,7 @@ import (
 	"context"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 )
@@ -17,6 +18,9 @@ func TestStaticToken(t *testing.T) {
 }
 
 func TestBuildkiteOIDCTokenProvider(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("fake buildkite-agent is a Unix shell script")
+	}
 	dir := t.TempDir()
 	marker := filepath.Join(dir, "calls")
 	script := filepath.Join(dir, "buildkite-agent")
@@ -56,6 +60,9 @@ func TestBuildkiteOIDCTokenProvider(t *testing.T) {
 }
 
 func TestBuildkiteOIDCTokenProviderResolvesBinaryOnce(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("fake buildkite-agent is a Unix shell script")
+	}
 	dir := t.TempDir()
 	trustedDir := filepath.Join(dir, "trusted")
 	otherDir := filepath.Join(dir, "other")
@@ -90,6 +97,9 @@ func TestBuildkiteOIDCTokenProviderResolvesBinaryOnce(t *testing.T) {
 }
 
 func TestBuildkiteOIDCTokenProviderReportsFailure(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("fake buildkite-agent is a Unix shell script")
+	}
 	dir := t.TempDir()
 	script := filepath.Join(dir, "buildkite-agent")
 	if err := os.WriteFile(script, []byte("#!/bin/sh\necho secret-credential >&2\nexit 1\n"), 0o755); err != nil {
@@ -110,6 +120,9 @@ func TestBuildkiteOIDCTokenProviderReportsFailure(t *testing.T) {
 
 func TestEnvTokenProvider(t *testing.T) {
 	t.Run("prefers the Buildkite job OIDC provider", func(t *testing.T) {
+		if runtime.GOOS == "windows" {
+			t.Skip("fake buildkite-agent is a Unix shell script")
+		}
 		dir := t.TempDir()
 		script := filepath.Join(dir, "buildkite-agent")
 		if err := os.WriteFile(script, []byte("#!/bin/sh\nprintf token\\n\n"), 0o755); err != nil {
@@ -151,6 +164,9 @@ func TestEnvTokenProvider(t *testing.T) {
 		}
 	})
 	t.Run("fails startup when buildkite-agent is not executable by the runner", func(t *testing.T) {
+		if runtime.GOOS == "windows" {
+			t.Skip("Unix execute-bit semantics")
+		}
 		if os.Geteuid() == 0 {
 			t.Skip("root can execute a file with execute bits on another class")
 		}

@@ -10,7 +10,7 @@ import (
 	"syscall"
 )
 
-func version(info os.FileInfo) string {
+func version(_ string, info os.FileInfo) string {
 	stat, _ := info.Sys().(*syscall.Stat_t)
 	hash := sha256.New()
 	if stat == nil {

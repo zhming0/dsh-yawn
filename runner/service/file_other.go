@@ -9,7 +9,7 @@ import (
 	"os"
 )
 
-func version(info os.FileInfo) string {
+func version(_ string, info os.FileInfo) string {
 	hash := sha256.New()
 	// A hash never reports a write failure.
 	_, _ = fmt.Fprintf(hash, "%d:%d:%d", info.Size(), info.ModTime().UnixNano(), info.Mode())

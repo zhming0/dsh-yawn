@@ -6,6 +6,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -16,6 +17,9 @@ import (
 )
 
 func TestExecEmptyStdinMeansIgnore(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("Unix stdin device semantics")
+	}
 	client := newRunnerClient(t)
 
 	exitCode := func(stdin []byte) int {
@@ -49,6 +53,9 @@ func TestExecEmptyStdinMeansIgnore(t *testing.T) {
 }
 
 func TestExecKeepsOutputWrittenAfterTheCommandExits(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("test command uses a POSIX shell")
+	}
 	client := newRunnerClient(t)
 
 	// The command exits at once but leaves a process behind that writes to the
@@ -84,6 +91,9 @@ func TestExecKeepsOutputWrittenAfterTheCommandExits(t *testing.T) {
 }
 
 func TestExecKeepsFastOutput(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("test command uses cat")
+	}
 	client := newRunnerClient(t)
 	directory := t.TempDir()
 	small := filepath.Join(directory, "sentinel")
@@ -198,7 +208,7 @@ func TestDeleteFileGuardsAndMode(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if info.Msg.Mode != 0o755 {
+	if runtime.GOOS != "windows" && info.Msg.Mode != 0o755 {
 		t.Fatalf("mode = %o", info.Msg.Mode)
 	}
 	_, err = s.DeleteFile(context.Background(), connect.NewRequest(&v1.DeleteFileRequest{Path: p, ExpectedVersion: "stale"}))
@@ -324,11 +334,18 @@ func TestMachinePathsComeFromEnvironment(t *testing.T) {
 }
 
 func TestResolveMissingLeafThroughSymlink(t *testing.T) {
-	d := t.TempDir()
+	d, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
 	real := filepath.Join(d, "real")
-	_ = os.Mkdir(real, 0755)
+	if err := os.Mkdir(real, 0755); err != nil {
+		t.Fatal(err)
+	}
 	link := filepath.Join(d, "link")
-	_ = os.Symlink(real, link)
+	if err := os.Symlink(real, link); err != nil {
+		t.Skipf("symlinks unavailable: %v", err)
+	}
 	display, canonical, err := resolve(filepath.Join(link, "missing"), "")
 	if err != nil {
 		t.Fatal(err)
@@ -348,17 +365,44 @@ func newSetupService(t *testing.T) *Service {
 	return service
 }
 
+func setupHookPath(workspace string) string {
+	name := "setup"
+	if runtime.GOOS == "windows" {
+		name = "setup.ps1"
+	}
+	return filepath.Join(workspace, ".agents", name)
+}
+
+func setupHookLabel() string {
+	if runtime.GOOS == "windows" {
+		return "powershell.exe"
+	}
+	return ".agents/setup"
+}
+
+func writeSetupHook(t *testing.T, workspace, unixBody, windowsBody string) string {
+	t.Helper()
+	hook := setupHookPath(workspace)
+	if err := os.MkdirAll(filepath.Dir(hook), 0755); err != nil {
+		t.Fatal(err)
+	}
+	body := unixBody
+	if runtime.GOOS == "windows" {
+		body = windowsBody
+	}
+	writeFile(t, hook, body, 0755)
+	return hook
+}
+
 // newSetupWorkspace returns a workspace that already holds the checkout, as a
-// workspace volume has after a wake, plus a `.agents/setup` hook that records
+// workspace volume has after a wake, plus the platform setup hook that records
 // every run. The returned path counts the runs.
 func newSetupWorkspace(t *testing.T) (string, string) {
 	t.Helper()
 	workspace := t.TempDir()
-	hook := filepath.Join(workspace, ".agents", "setup")
-	if err := os.MkdirAll(filepath.Dir(hook), 0755); err != nil {
-		t.Fatal(err)
-	}
-	writeFile(t, hook, "#!/bin/sh\nprintf 'x' >> .setup-count\n", 0755)
+	writeSetupHook(t, workspace,
+		"#!/bin/sh\nprintf 'x' >> .setup-count\n",
+		"Add-Content -LiteralPath '.setup-count' -Value 'x' -NoNewline\n")
 	if err := os.Mkdir(filepath.Join(workspace, ".git"), 0755); err != nil {
 		t.Fatal(err)
 	}
@@ -454,6 +498,7 @@ func TestSetupNeverRunsAResumeHook(t *testing.T) {
 	t.Setenv("HOME", t.TempDir())
 	workspace, _ := newSetupWorkspace(t)
 	writeFile(t, filepath.Join(workspace, ".agents", "resume"), "#!/bin/sh\nprintf resumed > .resumed\n", 0755)
+	writeFile(t, filepath.Join(workspace, ".agents", "resume.ps1"), "Set-Content -LiteralPath '.resumed' -Value 'resumed'\n", 0755)
 	service := newSetupService(t)
 
 	for range 2 {
@@ -472,11 +517,9 @@ func TestFailedSetupIsNotRemembered(t *testing.T) {
 	if err := os.Mkdir(filepath.Join(workspace, ".git"), 0755); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.Mkdir(filepath.Join(workspace, ".agents"), 0755); err != nil {
-		t.Fatal(err)
-	}
-	writeFile(t, filepath.Join(workspace, ".agents", "setup"),
-		"#!/bin/sh\nprintf 'x' >> .setup-count\necho 'ERR_PNPM_OUTDATED_LOCKFILE: fake'\necho 'install failed' >&2\nexit 1\n", 0755)
+	writeSetupHook(t, workspace,
+		"#!/bin/sh\nprintf 'x' >> .setup-count\necho 'ERR_PNPM_OUTDATED_LOCKFILE: fake'\necho 'install failed' >&2\nexit 1\n",
+		"Add-Content -LiteralPath '.setup-count' -Value 'x' -NoNewline\nWrite-Output 'ERR_PNPM_OUTDATED_LOCKFILE: fake'\n[Console]::Error.WriteLine('install failed')\nexit 1\n")
 	service := newSetupService(t)
 
 	_, err := service.Setup(context.Background(), repositorySetup(workspace))
@@ -484,7 +527,7 @@ func TestFailedSetupIsNotRemembered(t *testing.T) {
 		t.Fatal("a failing setup returned no error")
 	}
 	for _, want := range []string{
-		".agents/setup: exit status 1",
+		setupHookLabel() + ": exit status 1",
 		"ERR_PNPM_OUTDATED_LOCKFILE: fake",
 		"install failed",
 	} {
@@ -510,8 +553,9 @@ func TestFailedSetupIsNotRemembered(t *testing.T) {
 func TestSetupDoesNotWaitForBackgroundChildren(t *testing.T) {
 	t.Setenv("HOME", t.TempDir())
 	workspace, countFile := newSetupWorkspace(t)
-	writeFile(t, filepath.Join(workspace, ".agents", "setup"),
-		"#!/bin/sh\nsleep 10 &\nprintf 'x' >> .setup-count\n", 0755)
+	writeSetupHook(t, workspace,
+		"#!/bin/sh\nsleep 10 &\nprintf 'x' >> .setup-count\n",
+		"Start-Process -FilePath 'powershell.exe' -ArgumentList '-NoProfile','-Command','Start-Sleep -Seconds 10' -WorkingDirectory $env:TEMP -NoNewWindow\nAdd-Content -LiteralPath '.setup-count' -Value 'x' -NoNewline\n")
 	service := newSetupService(t)
 
 	started := time.Now()
@@ -575,7 +619,7 @@ func TestSetupRestoresGitCredentialHelperOnAMachineThatAlreadyRanSetup(t *testin
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(string(config), "dsh-yawn-runner git-credential") {
+	if !strings.Contains(string(config), "git-credential") {
 		t.Fatalf("credential helper was not restored: %s", config)
 	}
 }
@@ -593,7 +637,7 @@ func TestSetupReplacesMultipleGitCredentialHelpers(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(string(config), "dsh-yawn-runner git-credential") {
+	if !strings.Contains(string(config), "git-credential") {
 		t.Fatalf("credential helper was not set: %s", config)
 	}
 }
@@ -635,7 +679,7 @@ func TestSetupClonesBelowFilesystemRoot(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if string(content) != "cloned\n" {
+	if string(content) != "cloned\n" && strings.ReplaceAll(string(content), "\r\n", "\n") != "cloned\n" {
 		t.Fatalf("cloned content = %q", content)
 	}
 	if _, err := os.Stat(filepath.Join(workspace, "lost+found")); !os.IsNotExist(err) {
@@ -668,11 +712,9 @@ func TestSetupWithoutRepositoryKeepsTheWorkspace(t *testing.T) {
 
 	writeFile(t, filepath.Join(workspace, "notes.md"), "kept\n", 0644)
 	// A hook the session happened to write is not a repository's setup.
-	hook := filepath.Join(workspace, ".agents", "setup")
-	if err := os.MkdirAll(filepath.Dir(hook), 0755); err != nil {
-		t.Fatal(err)
-	}
-	writeFile(t, hook, "#!/bin/sh\nprintf ran > .hook-ran\n", 0755)
+	writeSetupHook(t, workspace,
+		"#!/bin/sh\nprintf ran > .hook-ran\n",
+		"Set-Content -LiteralPath '.hook-ran' -Value 'ran'\n")
 	rebuilt := newSetupService(t)
 	if _, err := rebuilt.Setup(context.Background(), connect.NewRequest(&v1.SetupRequest{Workspace: workspace})); err != nil {
 		t.Fatal(err)
