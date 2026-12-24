@@ -22,6 +22,9 @@ Install the [control plane](../control-plane.md) first.
 - A pipeline whose job runs the runner. It does not need a cluster secret or a
   `secrets:` mapping.
 - Hosted Linux agents, or self-hosted agents that can run Docker.
+- For a Linux runner binary: an amd64 or arm64 agent with `git`, `bash`, and
+  `rg` (ripgrep) on `PATH`, and a `/workspace` directory the agent user can
+  write.
 - `buildkite-agent` available to the runner process. Hosted agents provide it;
   the self-hosted Docker example mounts the host's binary into the container.
 - For macOS sandboxes: a hosted macOS queue (arm64), with `git`, `bash`, and
@@ -35,6 +38,8 @@ Install the [control plane](../control-plane.md) first.
   verify runner OIDC tokens.
 
 ## Create the pipeline
+
+### Hosted Linux agents
 
 For hosted Linux agents, use this one command step. The control plane never
 uploads steps: the pipeline's own definition is the only place they are defined.
@@ -60,6 +65,56 @@ root; the command launches the runner as `sandbox` (UID 1000) with
 `HOME=/workspace/home`. Do not add `--login` or `--preserve-environment` to
 `runuser`: the command needs to keep the `DSH_YAWN_*` job variables and the
 standard `BUILDKITE_*` job credentials while resetting `HOME`.
+
+### Linux runner binary
+
+A Linux agent that cannot run the image can download the release binary
+instead. The control plane passes `DSH_YAWN_RUNNER_VERSION` with the build;
+never pin a version in the pipeline.
+
+```yaml
+steps:
+  - label: dsh sandbox
+    command: |
+      set -euo pipefail
+      case "$$(uname -m)" in
+        x86_64) arch=amd64 ;;
+        aarch64|arm64) arch=arm64 ;;
+        *) echo "unsupported architecture: $$(uname -m)" >&2; exit 1 ;;
+      esac
+      dir="$(mktemp -d)"
+      curl -fsSL -o "$$dir/dsh-yawn-runner-linux-$$arch" \
+        "https://github.com/zhming0/dsh-yawn/releases/download/$${DSH_YAWN_RUNNER_VERSION}/dsh-yawn-runner-linux-$$arch"
+      curl -fsSL -o "$$dir/dsh-yawn-runner-linux-$$arch.sha256" \
+        "https://github.com/zhming0/dsh-yawn/releases/download/$${DSH_YAWN_RUNNER_VERSION}/dsh-yawn-runner-linux-$$arch.sha256"
+      (cd "$$dir" && sha256sum -c "dsh-yawn-runner-linux-$$arch.sha256")
+      mv "$$dir/dsh-yawn-runner-linux-$$arch" "$$dir/dsh-yawn-runner"
+      chmod +x "$$dir/dsh-yawn-runner"
+      export PATH="$$dir:$$PATH"
+      export DSH_YAWN_STATE_DIR="$$HOME/.dsh-yawn"
+      export CREDENTIAL_SOCKET="$$DSH_YAWN_STATE_DIR/credentials.sock"
+      exec "$$dir/dsh-yawn-runner"
+    checkout:
+      skip: true
+    timeout_in_minutes: 240
+    agents:
+      queue: your-linux-queue
+```
+
+Variables meant for the shell use `$$` so Buildkite pipeline interpolation
+leaves them for the job. Set `queue` to your Linux queue. The runner always
+uses `/workspace` as its volume root and creates
+`/workspace/.dsh-yawn/apt-cache/partial` during setup, so the agent user must
+be able to write `/workspace`; on a self-hosted agent, provision it for that
+user before the first build, and keep any profile `workspace` override inside a
+directory the user can write.
+
+The binary runs as the agent's user on the agent's own filesystem. Use it only
+on disposable agents that start each job with a fresh `HOME`, `/workspace`, and
+profile workspace: the runner records setup completion under
+`DSH_YAWN_STATE_DIR` and serves Git credentials on a socket there, so a reused
+agent would skip setup or share the socket between jobs. On a shared
+self-hosted agent, use the Docker image instead.
 
 ### Hosted macOS agents
 

@@ -46,7 +46,7 @@ pnpm test:kas
 
 `docker buildx bake dev` builds the runner image for the current machine. The
 release build covers `linux/amd64` and `linux/arm64`. The runner CI step also
-cross-compiles for `darwin/arm64` and `windows/amd64`.
+cross-compiles for `linux/arm64`, `darwin/arm64`, and `windows/amd64`.
 
 The Docker smoke test checks runner registration, secret injection, bundled
 command-line tools, first-run setup, and file survival across stop/start. The
@@ -117,6 +117,10 @@ Every release publishes two images for `linux/amd64` and `linux/arm64`:
 profile and this control plane) and `ghcr.io/zhming0/dsh-yawn-runner`. They
 share one calendar version. The control-plane build fails if its default runner
 image tag would not match, so the pair cannot drift.
+
+Each release also attaches standalone runner binaries for `linux/amd64`,
+`linux/arm64`, `darwin/arm64`, and `windows/amd64`, with a `.sha256` checksum
+beside each.
 
 The control plane is not published to npm. The distribution images are the
 product; a checkout install is the contributor path.
