@@ -258,8 +258,10 @@ Things the pipeline must get right:
 ## Point the control plane at the pipeline
 
 On **Settings → Sandboxes → New profile**, pick backend `buildkite` and fill in
-the organization and pipeline slugs, the control plane URL runners dial (such
-as `wss://dsh.example.com/tunnel`), and the API token. The control plane uses
+the organization and pipeline slugs and the API token. The control plane URL
+runners dial is prefilled from the page's address (such as
+`wss://dsh.example.com/tunnel`) and stays editable if runners reach the tunnel
+by another route. The control plane uses
 that token to resolve the organization and pipeline UUIDs from the Buildkite
 API on first use and caches them under `stateDir/buildkite-identities.json` by
 organization and pipeline slug, so a later slug rename or reuse does not

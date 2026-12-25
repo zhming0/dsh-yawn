@@ -439,6 +439,7 @@ export function SandboxesSettings({
               initial={editing.draft}
               originalName={editing.originalName}
               originalBackend={editing.originalBackend}
+              tunnelPort={view.tunnelPort}
               writable={writable}
               pending={pending}
               describeCredentials={describeCredentials}
