@@ -14,6 +14,7 @@ import type { SessionProfileView } from "../../sandbox/session-profile-remote.js
 
 import { ChipCaption, ChipChevron, chipButtonStyle } from "../shared/chip.js";
 import { SandboxIcon } from "../shared/icons.js";
+import { BackendIcon } from "./backend-icons.js";
 
 export interface SessionProfileActions {
   getSessionProfile: (sessionId: string) => Promise<SessionProfileView>;
@@ -91,12 +92,22 @@ export function SandboxProfileChip({
 
   // A running turn may be provisioning right now; do not race it.
   const disabled = view.locked || running || busy;
+  const selectedBackend = view.profiles.find(
+    (profile) => profile.name === view.selected,
+  )?.backend;
   return (
     <Menu
       open={open}
       side="top"
       items={view.profiles.map(({ name, backend }) => ({
         id: name,
+        icon: (
+          <BackendIcon
+            backend={backend}
+            size={16}
+            fallback={<SandboxIcon size={14} />}
+          />
+        ),
         label: (
           <>
             {name}
@@ -129,7 +140,11 @@ export function SandboxProfileChip({
           onMouseEnter={() => setHovered(true)}
           onMouseLeave={() => setHovered(false)}
         >
-          <SandboxIcon />
+          <BackendIcon
+            backend={selectedBackend ?? ""}
+            size={16}
+            fallback={<SandboxIcon />}
+          />
           <span
             style={{
               overflow: "hidden",

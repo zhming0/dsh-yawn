@@ -1,3 +1,5 @@
+import type { ReactNode } from "react";
+
 // Docker and Kubernetes marks from Simple Icons (https://simpleicons.org),
 // CC0; the Buildkite mark from buildkite.com.
 interface Icon {
@@ -35,17 +37,19 @@ const ICONS: Record<string, Icon> = {
   },
 };
 
-/** The backend's brand mark; an unknown backend renders nothing. */
+/** The backend's brand mark; an unknown backend renders the fallback. */
 export function BackendIcon({
   backend,
   size = 20,
+  fallback = null,
 }: {
   backend: string;
   size?: number;
+  fallback?: ReactNode;
 }) {
   const icon = ICONS[backend];
   if (icon === undefined) {
-    return null;
+    return fallback;
   }
   return (
     <svg
