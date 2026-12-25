@@ -1,6 +1,6 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 440" width="960" height="440" role="img" aria-labelledby="title desc">
   <title id="title">DeepSeek Harness Yawn</title>
-  <desc id="desc">A task sent from a laptop runs in its own sandbox behind an always-on control plane. The laptop closes and the work continues. The idle sandbox sleeps and keeps its files, then wakes when a phone sends the next message.</desc>
+  <desc id="desc">A task sent from a laptop runs in its own sandbox behind an always-on control plane. Buildkite sandboxes run on Linux, macOS, or Windows. The laptop closes and the work continues. The idle sandbox sleeps and keeps its files, then wakes when a phone sends the next message.</desc>
   <style>
     /* Palette: the only difference between hero-dark.svg and hero-light.svg. */
     svg { --bg:#ffffff; --panel:#f6f8fa; --well:#ffffff; --border:#d0d7de; --text:#1f2328; --muted:#656d76; --accent:#0969da; --green:#1a7f37; --purple:#8250df; }
@@ -56,14 +56,10 @@
     .phone-msg { animation-name: phone-msg; }
     @keyframes phone-msg { 0%, 71.5% { opacity: 0; } 73%, 96% { opacity: 1; } 98%, 100% { opacity: 0; } }
 
-    .lid { transform-box: fill-box; transform-origin: 50% 100%; animation-name: lid; }
-    @keyframes lid {
-      0%, 35% { transform: scaleY(1); } 38.75%, 95% { transform: scaleY(0.05); } 99%, 100% { transform: scaleY(1); }
-    }
     .laptop-open { animation-name: laptop-open; }
-    @keyframes laptop-open { 0%, 36% { opacity: 1; } 37.5%, 96% { opacity: 0; } 98%, 100% { opacity: 1; } }
+    @keyframes laptop-open { 0%, 35.5% { opacity: 1; } 37%, 95.7% { opacity: 0; } 98%, 100% { opacity: 1; } }
     .laptop-closed { animation-name: laptop-closed; }
-    @keyframes laptop-closed { 0%, 37.5% { opacity: 0; } 39%, 95% { opacity: 1; } 96.5%, 100% { opacity: 0; } }
+    @keyframes laptop-closed { 0%, 37.2% { opacity: 0; } 38.7%, 94.5% { opacity: 1; } 96%, 100% { opacity: 0; } }
 
     .a-active { animation-name: a-active; }
     @keyframes a-active {
@@ -135,8 +131,8 @@
   <path class="edge" d="M180 130 L320 195" />
   <path class="edge" d="M145 295 L320 215" />
   <path class="edge" d="M600 205 L680 120" />
-  <path class="edge" d="M600 205 L680 262" />
-  <path class="edge" d="M600 205 L680 353" />
+  <path class="edge" d="M600 205 L680 261" />
+  <path class="edge" d="M600 205 L680 359" />
 
   <g class="t packet1 fade">
     <circle r="12" class="accent" opacity="0.25" />
@@ -149,16 +145,24 @@
 
   <!-- Laptop -->
   <g transform="translate(50 90)">
-    <g class="t lid">
+    <g class="t laptop-open">
+      <path d="M8 78 H132 L139 94 Q141 97 137 97 H3 Q-1 97 1 94 Z" class="card" />
+      <path d="M22 81 H118 L124 87 H16 Z" fill="var(--well)" />
+      <path d="M61 89 H79 L81 93 H59 Z" fill="var(--well)" />
       <rect x="10" y="0" width="120" height="78" rx="6" class="card" />
-      <rect x="18" y="8" width="104" height="62" rx="2" class="screen" />
-      <rect x="26" y="16" width="58" height="9" rx="4.5" fill="var(--border)" />
-      <rect x="26" y="31" width="40" height="9" rx="4.5" fill="var(--border)" />
-      <rect x="54" y="48" width="60" height="11" rx="5.5" class="accent t laptop-msg fade still" />
+      <rect x="16" y="6" width="108" height="60" rx="2" class="screen" />
+      <circle cx="70" cy="3.5" r="1" fill="var(--border)" />
+      <rect x="24" y="15" width="58" height="9" rx="4.5" fill="var(--border)" />
+      <rect x="24" y="29" width="40" height="9" rx="4.5" fill="var(--border)" />
+      <rect x="52" y="46" width="64" height="11" rx="5.5" class="accent t laptop-msg fade still" />
     </g>
-    <path d="M0 80 H140 L132 90 H8 Z" class="card" />
-    <text class="small t laptop-open" x="70" y="110" text-anchor="middle">laptop</text>
-    <text class="small t laptop-closed fade" x="70" y="110" text-anchor="middle">laptop · lid closed</text>
+    <g class="t laptop-closed fade">
+      <rect x="2" y="87" width="136" height="10" rx="4" class="card" />
+      <rect x="6" y="80" width="128" height="12" rx="4" class="card" />
+      <rect x="52" y="79" width="36" height="3" rx="1.5" fill="var(--border)" />
+    </g>
+    <text class="small t laptop-open" x="70" y="116" text-anchor="middle">laptop</text>
+    <text class="small t laptop-closed fade" x="70" y="116" text-anchor="middle">laptop · lid closed</text>
   </g>
 
   <!-- Phone -->
@@ -211,22 +215,28 @@
     <text class="purple z z3" x="848" y="54" style="font-size:16px; font-weight:700">z</text>
   </g>
 
-  <!-- Sandbox B: busy in parallel -->
-  <rect x="680" y="225" width="250" height="74" rx="10" class="card" />
-  <text class="label" x="696" y="249">Buildkite</text>
-  <text class="small" x="914" y="249" text-anchor="end" style="fill:var(--accent)">● running</text>
-  <rect x="696" y="260" width="218" height="6" rx="3" class="screen" />
-  <rect x="696" y="260" width="218" height="6" rx="3" class="accent progress" />
-  <text class="mono" x="696" y="287"><tspan class="muted">$</tspan> cargo build --release</text>
+  <!-- Sandbox B: busy in parallel, on any OS -->
+  <rect x="680" y="210" width="250" height="102" rx="10" class="card" />
+  <text class="label" x="696" y="234">Buildkite</text>
+  <text class="small" x="914" y="234" text-anchor="end" style="fill:var(--accent)">● running</text>
+  <rect x="696" y="245" width="46" height="20" rx="10" class="pill" />
+  <text class="small" x="719" y="259" text-anchor="middle" style="fill:var(--text)">Linux</text>
+  <rect x="748" y="245" width="54" height="20" rx="10" class="pill" />
+  <text class="small" x="775" y="259" text-anchor="middle" style="fill:var(--text)">macOS</text>
+  <rect x="808" y="245" width="62" height="20" rx="10" class="pill" />
+  <text class="small" x="839" y="259" text-anchor="middle" style="fill:var(--text)">Windows</text>
+  <rect x="696" y="276" width="218" height="6" rx="3" class="screen" />
+  <rect x="696" y="276" width="218" height="6" rx="3" class="accent progress" />
+  <text class="mono" x="696" y="299"><tspan class="muted">$</tspan> cargo build --release</text>
 
   <!-- Sandbox C: asleep -->
-  <rect x="680" y="316" width="250" height="74" rx="10" class="card" />
-  <text class="label" x="696" y="340">Docker</text>
-  <text class="small" x="914" y="340" text-anchor="end" style="fill:var(--purple)">asleep</text>
-  <text class="mono muted" x="696" y="376" style="font-size:11.5px">/workspace kept</text>
-  <text class="purple z" x="872" y="372" style="font-size:12px; font-weight:700">z</text>
-  <text class="purple z z2" x="882" y="366" style="font-size:14px; font-weight:700">z</text>
-  <text class="purple z z3" x="894" y="360" style="font-size:16px; font-weight:700">z</text>
+  <rect x="680" y="324" width="250" height="70" rx="10" class="card" />
+  <text class="label" x="696" y="348">Docker</text>
+  <text class="small" x="914" y="348" text-anchor="end" style="fill:var(--purple)">asleep</text>
+  <text class="mono muted" x="696" y="384" style="font-size:11.5px">/workspace kept</text>
+  <text class="purple z" x="872" y="380" style="font-size:12px; font-weight:700">z</text>
+  <text class="purple z z2" x="882" y="374" style="font-size:14px; font-weight:700">z</text>
+  <text class="purple z z3" x="894" y="368" style="font-size:16px; font-weight:700">z</text>
 
   <!-- Captions -->
   <g text-anchor="middle">

@@ -13,7 +13,7 @@
 <p align="center">
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="docs/hero-dark.svg">
-    <img alt="A task sent from a laptop runs in its own sandbox behind an always-on control plane. The laptop closes and the work continues. The idle sandbox sleeps and keeps its files, then wakes when a phone sends the next message." src="docs/hero-light.svg" width="960">
+    <img alt="A task sent from a laptop runs in its own sandbox behind an always-on control plane. Buildkite sandboxes run on Linux, macOS, or Windows. The laptop closes and the work continues. The idle sandbox sleeps and keeps its files, then wakes when a phone sends the next message." src="docs/hero-light.svg" width="960">
   </picture>
 </p>
 
@@ -45,7 +45,7 @@ in a sandbox of its own. Hence the name: you can lay back and yawn :)
   sandbox.
 - Sandbox backends: Docker, Kubernetes
   [agent-sandbox](https://github.com/kubernetes-sigs/agent-sandbox) with warm
-  pools, and Buildkite.
+  pools, and Buildkite, whose sandboxes run on Linux, macOS, or Windows.
 - Sign-in with a built-in passcode, or OIDC through the identity provider you
   configure in the Helm chart.
 - Web UI pages for sandbox profiles and idle timers, secrets, AGENTS.md
