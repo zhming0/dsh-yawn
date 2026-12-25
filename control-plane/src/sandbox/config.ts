@@ -10,6 +10,7 @@ import {
   DEFAULT_WORKSPACE,
   backendSupportsPlatform,
   defaultWorkspaceForProfile,
+  dockerControlPlaneUrl,
 } from "../core/sandbox-platform.js";
 import {
   isSandboxRoot,
@@ -521,8 +522,7 @@ function resolveProfile(
       // every Docker platform, so runners reach the host tunnel by default.
       controlPlaneUrl: checkControlPlaneUrl(
         name,
-        profile.controlPlaneUrl ??
-          `ws://host.docker.internal:${tunnelPort}/tunnel`,
+        profile.controlPlaneUrl ?? dockerControlPlaneUrl(tunnelPort),
       ),
       ...idle,
     };

@@ -4,7 +4,10 @@ import { Input } from "@deepseek-ai/dsh-client-ui-primitives";
 import type { CredentialInfo } from "@deepseek-ai/dsh-credentials/types";
 import type { JsonValue } from "@deepseek-ai/dsh-util-values";
 
-import { workspacePlaceholder } from "../../core/sandbox-platform.js";
+import {
+  defaultControlPlaneUrl,
+  workspacePlaceholder,
+} from "../../core/sandbox-platform.js";
 import { controlStyle, messageStyle } from "../shared/settings-page-style.js";
 import { FormModal, SmallButton } from "../shared/settings-ui.js";
 import {
@@ -14,6 +17,7 @@ import {
   formTokenCredential,
   isPositiveWholeNumber,
   labelStyle,
+  profileFromDraft,
   type ProfileDraft,
   type SandboxesSettingsActions,
 } from "./settings-shared.js";
@@ -30,6 +34,11 @@ function toFormFields(draft: ProfileDraft): ProfileDraft {
   return { ...draft, fields };
 }
 
+/** The browser's origin, which the Buildkite tunnel URL should share. */
+function currentWebOrigin(): string | undefined {
+  return typeof window === "undefined" ? undefined : window.location.origin;
+}
+
 const BACKENDS = ["docker", "kas", "buildkite"] as const;
 const fieldStyle = { display: "flex", flexDirection: "column" } as const;
 
@@ -40,6 +49,8 @@ export interface ProfileFormProps {
   originalName?: string | undefined;
   /** The backend it was opened under, so a rename keeps its token reference. */
   originalBackend?: string | undefined;
+  /** The host's tunnel listener port, for the Docker default URL. */
+  tunnelPort: number;
   writable: boolean;
   pending: boolean;
   describeCredentials: SandboxesSettingsActions["describeCredentials"];
@@ -67,6 +78,7 @@ export function ProfileForm({
   initial,
   originalName,
   originalBackend,
+  tunnelPort,
   writable,
   pending,
   describeCredentials,
@@ -74,7 +86,26 @@ export function ProfileForm({
   onClearToken,
   onCancel,
 }: ProfileFormProps) {
-  const [draft, setDraft] = useState<ProfileDraft>(() => toFormFields(initial));
+  const webOrigin = currentWebOrigin();
+  const [draft, setDraft] = useState<ProfileDraft>(() => {
+    const next = toFormFields(initial);
+    if (next.fields.controlPlaneUrl === undefined) {
+      const fallback = defaultControlPlaneUrl(
+        next.backend,
+        tunnelPort,
+        webOrigin,
+      );
+      if (fallback !== undefined) {
+        next.fields.controlPlaneUrl = fallback;
+      }
+    }
+    return next;
+  });
+  /** Whether the operator has set the URL, so a backend switch keeps it. */
+  const [urlOverridden, setUrlOverridden] = useState(
+    initial.fields.controlPlaneUrl !== undefined &&
+      initial.fields.controlPlaneUrl.trim() !== "",
+  );
   /** The Buildkite token typed in this form; never read back from the host. */
   const [token, setToken] = useState("");
   const [tokenInfo, setTokenInfo] = useState<CredentialInfo>();
@@ -124,32 +155,34 @@ export function ProfileForm({
     };
   }, [describeCredentials, tokenRef]);
 
-  const updateField = (key: string, value: string) =>
+  const updateField = (key: string, value: string) => {
+    if (key === "controlPlaneUrl") {
+      setUrlOverridden(true);
+    }
     setDraft((current) => ({
       ...current,
       fields: { ...current.fields, [key]: value },
     }));
+  };
+
+  const changeBackend = (backend: string) => {
+    setDraft((current) => {
+      const fields = { ...current.fields };
+      if (!urlOverridden) {
+        const fallback = defaultControlPlaneUrl(backend, tunnelPort, webOrigin);
+        if (fallback === undefined) {
+          delete fields.controlPlaneUrl;
+        } else {
+          fields.controlPlaneUrl = fallback;
+        }
+      }
+      return { ...current, backend, fields };
+    });
+  };
 
   const submit = (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
-    const profile: Record<string, JsonValue> = { backend: draft.backend };
-    const tokenCredential = draft.fields.tokenCredential?.trim();
-    if (tokenCredential !== undefined && tokenCredential !== "") {
-      // Keep the reference when the backend changes: switching away from
-      // Buildkite must not forget where its token lives.
-      profile.tokenCredential = tokenCredential;
-    }
-    for (const field of fields) {
-      const raw = draft.fields[field.key]?.trim();
-      if (raw === undefined || raw === "") {
-        continue;
-      }
-      profile[field.key] =
-        field.kind === "minutes"
-          ? Math.round(Number.parseFloat(raw) * MINUTE)
-          : raw;
-    }
-    void onSubmit(name, profile, token);
+    void onSubmit(name, profileFromDraft(draft, urlOverridden), token);
   };
 
   const clearToken = async () => {
@@ -207,8 +240,7 @@ export function ProfileForm({
         value={draft.backend}
         disabled={pending}
         onChange={(event) => {
-          const backend = event.currentTarget.value;
-          setDraft((current) => ({ ...current, backend }));
+          changeBackend(event.currentTarget.value);
         }}
         style={controlStyle}
       >
