@@ -142,8 +142,12 @@ export interface ManagerDependencies {
 }
 
 interface WorkspaceRegistryLike {
-  create(path: string, title?: string): Promise<{ path: string }>;
-  list(): Array<{ path: string; title: string }>;
+  create(
+    path: string,
+    title?: string,
+  ): Promise<{ defaultEnvironmentId: string }>;
+  list(): Array<{ defaultEnvironmentId: string; title: string }>;
+  readonly environments: { mainDirectory(id: string): string };
   /** Sessions archived in the Web UI; dsh offers no unarchive, so the set only grows. */
   readonly archivedSessionIds: readonly string[];
 }
@@ -912,7 +916,8 @@ export class SandboxManager extends TypertRemoteService {
       this.config.stateDir,
       repositoryUrl,
     );
-    return (await registry.create(anchor.path, anchor.title)).path;
+    const workspace = await registry.create(anchor.path, anchor.title);
+    return registry.environments.mainDirectory(workspace.defaultEnvironmentId);
   }
 
   /**
@@ -1383,7 +1388,15 @@ export class SandboxManager extends TypertRemoteService {
     const registry = this.hostWorkspaceRegistry();
     return registry === undefined
       ? []
-      : workspaceScopes(this.config.stateDir, registry.list());
+      : workspaceScopes(
+          this.config.stateDir,
+          registry.list().map((workspace) => ({
+            title: workspace.title,
+            path: registry.environments.mainDirectory(
+              workspace.defaultEnvironmentId,
+            ),
+          })),
+        );
   }
 
   /** The Secrets page's read model over the broker's name lists and Git table. */

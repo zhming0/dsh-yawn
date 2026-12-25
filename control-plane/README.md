@@ -28,10 +28,20 @@ For dsh plugin internals and implementation notes, see
 - The Web UI gains pages for secrets, sandbox profiles, instructions,
   notifications, MCP servers, plugins, a Sandbox tab, a right sidebar for
   files, video previews, and terminal access, repository URL Workspaces, and a
-  Scratch Workspace without a repository.
+  Scratch Workspace without a repository. Each Workspace has one folder: the
+  sandbox mirrors its main folder, so the Edit workspace dialog offers no
+  **Add folder** action.
 - The Web UI does not offer DeepSeek account sign-in. Model access uses API
   keys; the account provider, its `deepseek-account` model route, and the
   account settings and notification rows are disabled.
+- Session titles, translation, and Timeline reports use dsh's auxiliary model:
+  DeepSeek Flash through a configured DeepSeek API key, then the primary
+  model. With dsh's stock `session-log-deepseek` row enabled, those requests
+  can upload pending Session events to the DeepSeek API even when the primary
+  model uses another provider; set `enabled: false` on that row to stop the
+  upload.
+- dsh 0.4's Web product analytics and its exporter are disabled; no
+  interaction or host-environment records go to the product collector.
 - The Web UI does not offer Computer use. It is a built-in plugin setting that
   drives the desktop of the machine running dsh, outside every sandbox, so the
   bundle disables the setting and its runtime rows.
@@ -404,7 +414,10 @@ repository Workspaces do not.
 Workspace anchors live beneath `stateDir/workspace-anchors`. Each contains only
 `repository.json`; file and command tools map the host anchor to `workspace`
 inside the sandbox. Anchors remain after sandbox expiry so historical dsh
-Workspace registrations do not become missing directories.
+Workspace registrations do not become missing directories. dsh stores each
+anchor as the main folder of its Workspace default environment. The Edit
+workspace dialog can rename a Workspace but offers no **Add folder** action,
+because a sandbox only mirrors the main folder.
 
 Each release publishes a runner image tagged with the same version as this
 package, and the control plane defaults to that exact tag, so a profile's `image`
@@ -814,3 +827,5 @@ kubectl -n dsh-yawn delete sandbox -l agents.x-k8s.io/warm-pool-sandbox
   or cloud metadata addresses, and it runs in the control-plane process rather
   than in a sandbox. The deployment has no URL allowlist for it; restrict the
   control plane's egress if the model must not reach those hosts.
+- A Workspace has one folder in this deployment: the sandbox mirrors only its
+  main folder, so the Edit workspace dialog's **Add folder** is not offered.

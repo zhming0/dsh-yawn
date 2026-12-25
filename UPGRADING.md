@@ -21,6 +21,43 @@ links. Remove any `preview` section from the sandbox-manager row configuration.
 To show a result from a sandbox, record a video or take a screenshot and share
 it in the conversation.
 
+### dsh 0.4.0-alpha.1: workspace storage v3 and Session environment records
+
+This release ships dsh 0.4.0-alpha.1. On its first start, dsh rewrites
+`$DSH_HOME/storages/workspace.json` and `schedule.json` to version 3: a
+Workspace now owns a default environment that lists its folders instead of
+naming one directory. It also records an `environment/change` event on a
+Workspace Session's first turn. Earlier releases refuse the rewritten stores
+and a Session log containing that event.
+
+For a forward upgrade nothing needs to be edited; the rewrite is automatic.
+If a rollback to an earlier image must stay possible, stop the control plane
+and copy the data volume (`/data` in the container image) before the first 0.4
+start. To roll back, restore that copy, including `$DSH_HOME/storages` and
+`$DSH_HOME/sessions`, then start the older image.
+
+The Edit workspace dialog still renames a Workspace; its **Add folder** action
+is not offered in this deployment, because a sandbox mirrors only the
+Workspace's main folder.
+
+Session titles, translation, and Timeline reports now prefer DeepSeek Flash
+through a configured DeepSeek API key before the primary model. With dsh's
+stock `session-log-deepseek` row enabled (the default), those auxiliary
+requests can upload pending Session events to the DeepSeek API even when the
+primary model uses another provider. Set `enabled: false` on the
+`session-log-deepseek` row in the profile patch to stop that upload.
+
+Custom bundles should rename associated Cordis service keys from `.` to `:`
+(for example `remote.settings` to `remote:settings` and
+`connection.authentication` to `connection:authentication`); dsh still accepts
+the old keys for now. dsh 0.4 also removes the workflow and Ralph tools and the
+`agent-tool-presentation` selector; update custom plugins or profile patches
+that name them.
+
+The bundle disables dsh 0.4's new Web product analytics and its exporter, so
+this release keeps the previous Web behavior of not reporting interaction or
+host-environment records to the product collector.
+
 ## 2026.12.23-1120048
 
 ### Buildkite runners use job OIDC tokens
