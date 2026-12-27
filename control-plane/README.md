@@ -254,8 +254,14 @@ and expiry timers, which take effect for the next armed countdown and the next
 hibernation. Sessions that already have a sandbox keep it; a profile whose
 sessions are still on record can be removed, and those sessions behave exactly
 as they do across a restart with the profile missing. A profile the page owns
-can also be renamed in place; the rename keeps the profile's credential
-reference, so its stored Buildkite token stays where it is.
+can also be renamed or retargeted in place; the page keeps its credential
+reference, so its stored Buildkite token stays where it is. Changing,
+renaming, reusing, or deleting a profile can stop existing sessions resuming,
+and retargeting in place can replace a saved sandbox and lose its workspace,
+so the page warns beside the save button when editing an existing profile and
+requires confirmation before resetting overrides or deleting a profile. The
+host does not migrate session records; restoring an old configuration may let
+sessions resume.
 
 A deployment can supply defaults beneath those settings in the top-level
 `sandboxManager` section of `/etc/dsh-yawn/sandbox-settings.yaml`: the same

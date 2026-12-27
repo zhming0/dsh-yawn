@@ -179,6 +179,11 @@ export function ProfileForm({
       submitLabel={pending ? "Saving…" : "Save profile"}
       onSubmit={submit}
       onCancel={onCancel}
+      footerNote={
+        originalName === undefined
+          ? undefined
+          : "Updating this profile can break existing sessions, including replacing a saved sandbox and losing its workspace."
+      }
     >
       <label
         htmlFor="dsh-yawn-profile-name"

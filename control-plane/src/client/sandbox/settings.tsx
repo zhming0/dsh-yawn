@@ -6,11 +6,13 @@ import type { JsonValue } from "@deepseek-ai/dsh-util-values";
 import type { SandboxSettingsView } from "../../sandbox/sandbox-settings-remote.js";
 import { describeError } from "../shared/errors.js";
 import {
+  messageStyle,
   noteStyle,
   pageErrorStyle,
   pageSuccessStyle,
 } from "../shared/settings-page-style.js";
 import {
+  ConfirmActions,
   ErrorLine,
   LoadingLine,
   SettingsSection,
@@ -70,6 +72,8 @@ export function SandboxesSettings({
   }>();
   /** The profile whose delete confirmation is open. */
   const [confirming, setConfirming] = useState<string>();
+  /** Whether the bulk reset confirmation is open. */
+  const [confirmingReset, setConfirmingReset] = useState(false);
   /** Open the form on one profile; the sequence remounts it if it is already open. */
   const openEditor = (
     draft: ProfileDraft,
@@ -366,7 +370,7 @@ export function SandboxesSettings({
   return (
     <SettingsSection
       title="Sandboxes"
-      intro="Sandbox profiles and lifecycle timers. Changes apply on the host without a restart; sessions that already have a sandbox keep it."
+      intro="Sandbox profiles and lifecycle timers. Changes apply on the host without a restart; existing sessions keep their sandbox, but changing or deleting a profile can stop them resuming."
     >
       {view === undefined && error === undefined ? <LoadingLine /> : null}
 
@@ -471,18 +475,39 @@ export function SandboxesSettings({
           />
 
           {anyOverride ? (
-            <p style={{ margin: 0 }}>
-              <SmallButton
-                label="Reset everything to deployment settings"
-                variant="outline"
-                disabled={disabled}
-                onClick={() =>
-                  writeWithNotice(
-                    (revision) => replaceSettings(NS, {}, revision),
-                    "returned every field to the deployment settings",
-                  )
-                }
-              />
+            <p
+              style={{
+                margin: 0,
+                display: "flex",
+                alignItems: "center",
+                flexWrap: "wrap",
+                gap: 8,
+              }}
+            >
+              {confirmingReset ? (
+                <ConfirmActions
+                  prompt="Reset page overrides? Sessions on removed profiles may not resume."
+                  promptStyle={messageStyle}
+                  confirmLabel="Reset"
+                  confirmAriaLabel="Confirm reset settings"
+                  disabled={disabled}
+                  onCancel={() => setConfirmingReset(false)}
+                  onConfirm={() => {
+                    setConfirmingReset(false);
+                    writeWithNotice(
+                      (revision) => replaceSettings(NS, {}, revision),
+                      "returned every field to the deployment settings",
+                    );
+                  }}
+                />
+              ) : (
+                <SmallButton
+                  label="Reset everything to deployment settings"
+                  variant="outline"
+                  disabled={disabled}
+                  onClick={() => setConfirmingReset(true)}
+                />
+              )}
             </p>
           ) : null}
         </>
