@@ -10,7 +10,7 @@ heading. The normal upgrade procedure is in
 ([Kubernetes](docs/runners/kubernetes.md) and
 [Buildkite](docs/runners/buildkite.md)).
 
-## Unreleased
+## 2026.12.27-1052331
 
 ### dsh 0.4.0-rc.1: workspace storage v3 and Session environment records
 
