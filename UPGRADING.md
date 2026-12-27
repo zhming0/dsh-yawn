@@ -10,16 +10,7 @@ heading. The normal upgrade procedure is in
 ([Kubernetes](docs/runners/kubernetes.md) and
 [Buildkite](docs/runners/buildkite.md)).
 
-## 2026.12.24-1125157
-
-### Sandbox web previews removed
-
-The sandbox preview feature is removed, including the `preview.domain`,
-`preview.port`, and `preview.bind` settings, the preview listener and relay,
-the runner's HTTP proxy RPC, and the Sandbox tab's preview and listening-port
-links. Remove any `preview` section from the sandbox-manager row configuration.
-To show a result from a sandbox, record a video or take a screenshot and share
-it in the conversation.
+## Unreleased
 
 ### dsh 0.4.0-rc.1: workspace storage v3 and Session environment records
 
@@ -69,6 +60,17 @@ the corresponding update.
 The bundle disables dsh 0.4's new Web product analytics and its exporter, so
 this release keeps the previous Web behavior of not reporting interaction or
 host-environment records to the product collector.
+
+## 2026.12.24-1125157
+
+### Sandbox web previews removed
+
+The sandbox preview feature is removed, including the `preview.domain`,
+`preview.port`, and `preview.bind` settings, the preview listener and relay,
+the runner's HTTP proxy RPC, and the Sandbox tab's preview and listening-port
+links. Remove any `preview` section from the sandbox-manager row configuration.
+To show a result from a sandbox, record a video or take a screenshot and share
+it in the conversation.
 
 ## 2026.12.23-1120048
 
