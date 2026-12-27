@@ -54,6 +54,18 @@
 - id: ui-account-notifications
   disabled: true
 
+# dsh 0.4 mounts product analytics on the Web surface by default. Its host
+# plugin injects the account service this bundle disables, so it would stay
+# pending and log a boot warning; leaving it on would also collect interaction
+# and environment records for the DeepSeek product collector. Keep both the
+# analytics plugin and its exporter off, as they were on Web before 0.4.
+# Web-only, like ui-permission.
+- id: product-analytics
+  disabled: true
+
+- id: desktop-product-telemetry
+  disabled: true
+
 # dsh 0.2.3 ships a second, global MCP fleet: `mcp-manager` mounts servers
 # from its own Settings config and from plugins that register them. This
 # deployment already mounts one MCP fleet from its own store, with per-session
@@ -96,10 +108,10 @@
 - id: ptc-runtime
   name: '@deepseek-ai/dsh-ptc-runtime-node'
   config:
-    # dsh 0.2.3 defaults to `persistent-in-memory`: one scoped REPL Node child
-    # per live agent, retaining top-level bindings across calls and turns. Keep
-    # the upstream default. The runner image's `process.js` serves both modes,
-    # and a hibernation kills the child and clears the variables; PTC state is
+    # dsh 0.4 always runs `scoped-repl`: one scoped REPL Node child per live
+    # agent, retaining top-level bindings across calls and turns. The runner
+    # image's `process.js` serves both retained and temporary runs, and a
+    # hibernation kills the child and clears the variables; PTC state is
     # best-effort and never saved, so wake starts from an empty REPL.
     launch:
       kind: node-script

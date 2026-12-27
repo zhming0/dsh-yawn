@@ -154,9 +154,22 @@ host memory, so the first request after a host restart copies again.
 
 In the Web profile, the package replaces directory picking with a repository
 URL dialog. It creates an owner-only host anchor, registers it as a dsh
-Workspace named `owner/repo`, and returns that path through dsh's normal picker
-contract. dsh therefore sets the immutable session `cwd` before creation and
-groups its history normally, while repository files remain inside the sandbox.
+Workspace named `owner/repo`, and returns the main folder of its default
+environment through dsh's normal picker contract (dsh 0.4 stores Workspace
+directories in that environment rather than on the Workspace record). dsh
+therefore sets the immutable session `cwd` before creation and groups its
+history normally, while repository files remain inside the sandbox.
+
+The repository URL flow fills the hero and sidebar add-workspace holes but not
+dsh 0.4's `workspace.dialogs.directoryFlow` hole, so the Edit workspace dialog
+renames a Workspace without offering **Add folder**. A sandbox has one cloned
+main folder, and the session-environment plugin's other folders would be host
+paths the sandbox cannot see; leaving the hole empty keeps a Workspace to that
+one folder. The bundle keeps dsh's `session-environment` row, which records
+the followed environment in `environment/change` on a Workspace Session's
+first turn. The sandbox policy stand-in keeps its newest methods
+(`registerWritableRoot` and `registerExecutionMode`) as no-ops because the
+container is already the file boundary.
 
 The Web profile also replaces dsh's stock `@` file discovery
 (`file-reference-local`). The stock row walks the session `cwd` on the host
@@ -464,10 +477,9 @@ answering full access is what keeps the preset working. The shell still runs in
 the sandbox, through this seam, like every other command.
 
 The shipped `ptc` agent preset replaces direct tool calls with programs the
-model writes. `@deepseek-ai/dsh-ptc-runtime-node` keeps one scoped REPL Node
-child per live agent by default, retaining top-level bindings across `run_code`
-calls and turns; `per-call` remains available but this deployment follows the
-upstream default. That child has to be a process in the sandbox, and the
+model writes. `@deepseek-ai/dsh-ptc-runtime-node` always runs `scoped-repl`:
+one scoped REPL Node child per live agent, retaining top-level bindings across
+`run_code` calls and turns. That child has to be a process in the sandbox, and the
 provider speaks its protocol over the extra byte channel dsh's subprocess
 interface offers as `stdio.control: 'pipe'` — a socket at the child's file
 descriptor 7, which no caller on the dsh host can create inside a sandbox. The
@@ -495,12 +507,11 @@ fails at its first control message), and the `ptc-runtime` row's `launch`
 names that copy as `bootstrapPath` and asks for the bare `node` on the
 sandbox's own `PATH`. Since dsh 0.2.1 those fields sit under `launch`; the
 provider ignores unknown top-level keys, so a stale row would silently fall
-back to the control-plane paths. The row leaves dsh 0.2.3's
-`persistent-in-memory` default in place: a hibernation kills the child and
-clears its variables, which is acceptable because PTC state is best-effort and
-never saved. The runner image's `process.js` carrier serves both modes. The
-bootstrap is protocol 6 in 0.3, so the version pin in `runner/Dockerfile`
-moves with the dsh pin. The Docker smoke test drives a
+back to the control-plane paths. A hibernation kills the child and clears its
+variables, which is acceptable because PTC state is best-effort and never
+saved. The runner image's `process.js` carrier serves both retained and
+temporary runs. The bootstrap is protocol 6, so the version pin in
+`runner/Dockerfile` moves with the dsh pin. The Docker smoke test drives a
 real run through the channel, because only a sandbox proves the descriptor and
 the marker.
 

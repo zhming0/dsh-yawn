@@ -20,17 +20,64 @@ import type {
 export class FakeWorkspaceRegistry {
   readonly creates: Array<{ path: string; title?: string }> = [];
   readonly archivedSessionIds: string[] = [];
+  private readonly rows: Array<{
+    id: string;
+    title: string;
+    defaultEnvironmentId: string;
+    path: string;
+    sessionIds: string[];
+  }> = [];
+  private next = 0;
+
+  readonly environments = {
+    mainDirectory: (id: string): string => {
+      const row = this.rows.find((entry) => entry.defaultEnvironmentId === id);
+      if (row === undefined) {
+        throw new Error(`unknown environment ${id}`);
+      }
+      return row.path;
+    },
+  };
 
   async create(path: string, title?: string) {
     this.creates.push(title === undefined ? { path } : { path, title });
-    return { path };
+    const existing = this.rows.find((row) => row.path === path);
+    if (existing !== undefined) {
+      return this.entity(existing);
+    }
+    const row = {
+      id: `workspace-${this.next}`,
+      title: title ?? path,
+      defaultEnvironmentId: `environment-${this.next}`,
+      path,
+      sessionIds: [],
+    };
+    this.next += 1;
+    this.rows.push(row);
+    return this.entity(row);
+  }
+
+  get(id: string) {
+    const row = this.rows.find((entry) => entry.id === id);
+    return row === undefined ? undefined : this.entity(row);
   }
 
   list() {
-    return this.creates.map(({ path, title }) => ({
-      path,
-      title: title ?? path,
-    }));
+    return this.rows.map((row) => this.entity(row));
+  }
+
+  private entity(row: {
+    id: string;
+    title: string;
+    defaultEnvironmentId: string;
+    sessionIds: string[];
+  }) {
+    return {
+      id: row.id,
+      title: row.title,
+      defaultEnvironmentId: row.defaultEnvironmentId,
+      sessionIds: row.sessionIds,
+    };
   }
 }
 

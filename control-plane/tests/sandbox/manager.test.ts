@@ -1086,6 +1086,14 @@ class MountedWorkspaceRegistry extends Service {
     return this.fake.create(path, title);
   }
 
+  get environments() {
+    return this.fake.environments;
+  }
+
+  get(id: string) {
+    return this.fake.get(id);
+  }
+
   list() {
     return this.fake.list();
   }

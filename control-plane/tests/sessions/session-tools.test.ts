@@ -50,16 +50,28 @@ function expectRefused(name: string, args: Record<string, unknown>) {
 
 const repoWorkspace = {
   id: "ws-repo" as WorkspaceId,
-  path: "/repo",
+  defaultEnvironmentId: "env-repo",
   title: "repo",
   sessionIds: ["caller" as SessionId],
 };
 
 const scratchWorkspace = {
   id: "ws-scratch" as WorkspaceId,
-  path: "/scratch",
+  defaultEnvironmentId: "env-scratch",
   title: "Scratch",
   sessionIds: [],
+};
+
+const workspaceEnvironments = {
+  mainDirectory: (id: string): string => {
+    if (id === repoWorkspace.defaultEnvironmentId) {
+      return "/repo";
+    }
+    if (id === scratchWorkspace.defaultEnvironmentId) {
+      return "/scratch";
+    }
+    throw new Error(`unknown environment ${id}`);
+  },
 };
 
 const sandboxProfiles = [
@@ -128,6 +140,7 @@ function makeDeps(
     },
     workspaces: {
       list: () => [repoWorkspace, scratchWorkspace],
+      environments: workspaceEnvironments,
     },
     scratchWorkspace: "/scratch",
   };
@@ -639,6 +652,7 @@ function makeHarness(
   ctx.provide("modelController", { catalog: async () => modelCatalog });
   ctx.provide("workspaceRegistry", {
     list: () => [repoWorkspace, scratchWorkspace],
+    environments: workspaceEnvironments,
   });
   ctx.provide("sandboxManager", { scratchWorkspace: "/scratch" });
   ctx.provide("agentPresets", { composedPreset: () => preset });

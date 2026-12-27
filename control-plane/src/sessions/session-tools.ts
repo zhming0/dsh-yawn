@@ -92,11 +92,14 @@ interface SandboxControl {
 /** The workspace registry methods these tools use. */
 interface WorkspaceRegistryLike {
   list(): readonly WorkspaceLike[];
+  readonly environments: {
+    mainDirectory(id: string): string;
+  };
 }
 
 interface WorkspaceLike {
   readonly id: WorkspaceId;
-  readonly path: string;
+  readonly defaultEnvironmentId: string;
   readonly title: string;
   readonly sessionIds: readonly SessionId[];
 }
@@ -177,13 +180,16 @@ export function createSessionTools(deps: SessionToolDeps): ToolDefinition[] {
     "list_workspaces",
     "List DSH workspaces with their ids, titles, paths, and session counts. Use a workspace_id with create_session.",
     () =>
-      deps.workspaces.list().map((workspace) => ({
-        workspace_id: String(workspace.id),
-        title: workspace.title,
-        path: workspace.path,
-        session_count: workspace.sessionIds.length,
-        scratch: workspace.path === deps.scratchWorkspace,
-      })),
+      deps.workspaces.list().map((workspace) => {
+        const path = workspacePath(deps.workspaces, workspace);
+        return {
+          workspace_id: String(workspace.id),
+          title: workspace.title,
+          path,
+          session_count: workspace.sessionIds.length,
+          scratch: path === deps.scratchWorkspace,
+        };
+      }),
   );
 
   const listModels = simpleTool(
@@ -663,7 +669,7 @@ function resolvePlacement(
         (workspace) =>
           String(workspace.id) === args.workspace ||
           workspace.title === args.workspace ||
-          workspace.path === args.workspace,
+          workspacePath(deps.workspaces, workspace) === args.workspace,
       );
     if (matches.length > 1) {
       throw new Error(
@@ -682,11 +688,21 @@ function resolvePlacement(
   const scratch =
     deps.workspaces
       .list()
-      .find((workspace) => workspace.path === deps.scratchWorkspace) ??
+      .find(
+        (workspace) =>
+          workspacePath(deps.workspaces, workspace) === deps.scratchWorkspace,
+      ) ??
     deps.workspaces.list().find((workspace) => workspace.title === "Scratch");
   return scratch === undefined
     ? { cwd: deps.scratchWorkspace }
     : { workspaceId: scratch.id };
+}
+
+function workspacePath(
+  workspaces: WorkspaceRegistryLike,
+  workspace: WorkspaceLike,
+): string {
+  return workspaces.environments.mainDirectory(workspace.defaultEnvironmentId);
 }
 
 function findWorkspace(
