@@ -54,6 +54,15 @@
 - id: ui-account-notifications
   disabled: true
 
+# dsh 0.3 mounts Remote connection: QR login, owner-approved browser pairing,
+# a reusable login link, and device management under Settings. This deployment
+# already signs browsers in with its own passcode or OIDC row, so keep the
+# extra sign-in path and its settings page off. Disabling the row also stops
+# accepting any previously issued Remote browser cookie. Web-only, like
+# directory-picker.
+- id: remote-connection
+  disabled: true
+
 # dsh 0.4 mounts product analytics on the Web surface by default. Its host
 # plugin injects the account service this bundle disables, so it would stay
 # pending and log a boot warning; leaving it on would also collect interaction

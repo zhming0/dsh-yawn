@@ -10,6 +10,15 @@ heading. The normal upgrade procedure is in
 ([Kubernetes](docs/runners/kubernetes.md) and
 [Buildkite](docs/runners/buildkite.md)).
 
+## Unreleased
+
+### Native Remote connection disabled
+
+The bundle disables dsh's native Remote connection row. Users sign in through
+the deployment's passcode or OIDC row and are unaffected; browsers that signed
+in through Remote connection must sign in again with passcode or OIDC, and
+existing Remote login links no longer work.
+
 ## 2026.12.27-1052331
 
 ### dsh 0.4.0-rc.1: workspace storage v3 and Session environment records
