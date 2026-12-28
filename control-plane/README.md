@@ -34,6 +34,8 @@ For dsh plugin internals and implementation notes, see
 - The Web UI does not offer DeepSeek account sign-in. Model access uses API
   keys; the account provider, its `deepseek-account` model route, and the
   account settings and notification rows are disabled.
+- The Web UI does not offer dsh's Remote connection page. Browsers sign in
+  through the configured passcode or OIDC row instead.
 - Session titles, translation, and Timeline reports use dsh's auxiliary model:
   DeepSeek Flash through a configured DeepSeek API key, then the primary
   model. With dsh's stock `session-log-deepseek` row enabled, those requests
