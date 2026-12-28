@@ -148,6 +148,7 @@ describe("MCP pool", () => {
         auth: "bearer",
         enabled: true,
         offByDefault: false,
+        disabledTools: [],
         hasToken: true,
         status: "starting",
         toolCount: 0,
@@ -159,6 +160,7 @@ describe("MCP pool", () => {
         auth: "none",
         enabled: false,
         offByDefault: false,
+        disabledTools: [],
         hasToken: false,
         status: "disabled",
         toolCount: 0,
@@ -190,6 +192,81 @@ describe("MCP pool", () => {
 
     expect(registryReads() - before).toBe(1);
     expect(views.map((view) => view.toolCount)).toEqual([1, 1, 2]);
+  });
+
+  it("lists disabled tools while excluding them from the enabled count", async () => {
+    await upsertMcpServer(store, "alpha", {
+      disabledTools: ["mcp__alpha__two"],
+    });
+    await pool.sync();
+    tools.add("mcp__alpha__one");
+    tools.add("mcp__alpha__two");
+    mounts[0]?.resolve();
+    await tick();
+
+    expect(pool.views()[0]).toMatchObject({
+      status: "connected",
+      toolCount: 1,
+      tools: ["mcp__alpha__one", "mcp__alpha__two"],
+      disabledTools: ["mcp__alpha__two"],
+    });
+
+    // A tool toggle is a store edit; it must not reconnect the server.
+    await upsertMcpServer(store, "alpha", { disabledTools: [] });
+    await pool.sync();
+    expect(mounts).toHaveLength(1);
+    expect(pool.views()[0]).toMatchObject({
+      toolCount: 2,
+      disabledTools: [],
+    });
+  });
+
+  it("stays connected when every tool is disabled", async () => {
+    await upsertMcpServer(store, "alpha", {
+      disabledTools: ["mcp__alpha__one"],
+    });
+    await pool.sync();
+    tools.add("mcp__alpha__one");
+    mounts[0]?.resolve();
+    await tick();
+
+    expect(pool.views()[0]).toMatchObject({
+      status: "connected",
+      toolCount: 0,
+      tools: ["mcp__alpha__one"],
+      disabledTools: ["mcp__alpha__one"],
+    });
+  });
+
+  it("tracks a changed server tool list while keeping disabled names", async () => {
+    await upsertMcpServer(store, "alpha", {
+      disabledTools: ["mcp__alpha__old"],
+    });
+    await pool.sync();
+    tools.add("mcp__alpha__existing");
+    tools.add("mcp__alpha__old");
+    mounts[0]?.resolve();
+    await tick();
+
+    // The server replaces old with new; the stale disabled name is harmless
+    // and the new tool starts enabled.
+    tools.delete("mcp__alpha__old");
+    tools.add("mcp__alpha__new");
+    expect(pool.views()[0]).toMatchObject({
+      status: "connected",
+      toolCount: 2,
+      tools: ["mcp__alpha__existing", "mcp__alpha__new"],
+      disabledTools: ["mcp__alpha__old"],
+    });
+
+    // If the old tool returns later, its saved preference still applies.
+    tools.add("mcp__alpha__old");
+    expect(pool.views()[0]).toMatchObject({
+      status: "connected",
+      toolCount: 2,
+      tools: ["mcp__alpha__existing", "mcp__alpha__new", "mcp__alpha__old"],
+      disabledTools: ["mcp__alpha__old"],
+    });
   });
 
   it("reports starting, then connected or error as the fiber settles", async () => {
@@ -451,6 +528,7 @@ describe("MCP pool", () => {
       auth: "none",
       enabled: true,
       offByDefault: false,
+      disabledTools: [],
     });
 
     await pool.sync();

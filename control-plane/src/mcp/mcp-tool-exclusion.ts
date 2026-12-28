@@ -1,6 +1,7 @@
 /**
  * Hides MCP tools and prompt text from the agents that should not see them:
- * presets meant to stay tiny, and sessions that turned servers off.
+ * presets meant to stay tiny, sessions that turned servers off, and tools
+ * disabled globally on the MCP settings page.
  *
  * The control plane mounts every configured MCP server once, at the host
  * root, so its tools join the global tool registry and every agent inherits
@@ -32,13 +33,16 @@
  * the assembly drops every prompt section, so no MCP prompt text reaches it
  * either, and hiding the tool schemas is the whole policy there.
  *
- * The row also hides the servers one session turned off in the New Session
- * row's MCP menu or the MCP view, read from the sandbox manager. Those agents
- * run a full persona, so hiding schemas is not enough: each server's
- * `mcp:<server>` instructions section is dropped from the assembled prompt,
- * and the shared `mcp-resource-servers` section either loses the hidden names
- * or, once the resource tools are hidden too, goes entirely. The sandbox
- * manager emits `sandbox-manager/session-mcp-change` when a choice changes.
+ * The row also hides the servers one session turned off and the tools
+ * disabled globally on the MCP settings page, read from the sandbox manager.
+ * A globally disabled tool stays registered under the shared mount, so the
+ * per-agent deny mask is what keeps its schema out of every session's model
+ * context. For a turned-off server, hiding the schema is not enough: each
+ * server's `mcp:<server>` instructions section is dropped from the assembled
+ * prompt, and the shared `mcp-resource-servers` section either loses the
+ * hidden names or, once the resource tools are hidden too, goes entirely.
+ * The sandbox manager emits `sandbox-manager/session-mcp-change` when a
+ * choice or global tool mask changes.
  *
  * @module @zhming0/dsh-yawn/mcp-tool-exclusion
  */
@@ -93,20 +97,24 @@ export function mcpToolNames(names: readonly string[]): string[] {
 }
 
 /**
- * What one session hides: the servers it turned off, and whether those are
- * every enabled server. The second is decided from the configured servers,
- * not from the tools registered right now, so a server that is still
+ * What one session hides: the servers it turned off, the globally disabled
+ * tool names its agent must still hide, and whether the turned-off servers
+ * cover every enabled server. The last is decided from the configured
+ * servers, not from the tools registered right now, so a server that is still
  * connecting, or one that offers only resources, cannot flip the shared
  * resource tools on or off mid-session.
  */
 export interface SessionHiddenServers {
   servers: readonly string[];
+  /** Public tool names hidden on their own, without hiding their server. */
+  disabledTools: readonly string[];
   everyServer: boolean;
 }
 
 /** What one session hides, as the row works with it. */
 export interface HiddenSessionServers {
   servers: ReadonlySet<string>;
+  disabledTools: ReadonlySet<string>;
   everyServer: boolean;
 }
 
@@ -141,7 +149,8 @@ export function hiddenMcpToolNames(
   return mcp.filter((name) =>
     MCP_RESOURCE_TOOL_NAMES.has(name)
       ? hidden.everyServer
-      : [...hidden.servers].some((server) => isToolOfServer(name, server)),
+      : hidden.disabledTools.has(name) ||
+        [...hidden.servers].some((server) => isToolOfServer(name, server)),
   );
 }
 
@@ -292,10 +301,15 @@ export class McpToolExclusion {
     if (this.excludedPreset(agent)) {
       return "all";
     }
-    const { servers, everyServer } = this.options.sessionHiddenFor(agent);
-    return servers.length === 0
+    const { servers, disabledTools, everyServer } =
+      this.options.sessionHiddenFor(agent);
+    return servers.length === 0 && disabledTools.length === 0
       ? undefined
-      : { servers: new Set(servers), everyServer };
+      : {
+          servers: new Set(servers),
+          disabledTools: new Set(disabledTools),
+          everyServer,
+        };
   }
 
   /** Whether one agent's live preset is on this row's exclude list. */
@@ -475,6 +489,7 @@ export function apply(ctx: Context, config: Config): void {
         return (
           manager?.hiddenMcpServers(agent) ?? {
             servers: [],
+            disabledTools: [],
             everyServer: false,
           }
         );

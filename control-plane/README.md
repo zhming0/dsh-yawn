@@ -92,6 +92,24 @@ changing the switch later leaves running sessions alone. A conversation that
 was already under way when the switch arrived keeps every server on until a
 new one starts.
 
+Tools can also be switched off one at a time. A connected server's card on
+Settings → MCP shows its enabled and total tool count; its **Tools** button
+opens a searchable dialog with status filters, individual switches, and
+bulk enable/disable for the tools currently shown. Switching one off adds its
+public name to the server's `disabledTools` list in `stateDir/mcp.json` and
+removes its schema from every session's tool list without unmounting the
+server, so the other tools stay connected. The shared mount keeps the tool
+registered, and `mcp-tool-exclusion` masks its exact name for every agent, so
+the disabled schema never enters a model request. Tools are stored by public
+name: new tools from a server start enabled, a removed tool's stale disabled
+name is inert, and a tool that returns still has its saved switch. Tool
+switches send the affected tool names and desired state, updating only
+`disabledTools` on the current saved entry, so they cannot revert a concurrent
+server edit or another tab's tool choice, and an older browser editing a
+server without that field keeps its saved tools. Tool switches are global;
+the session **MCP** tab only switches whole servers and lists each server's
+globally enabled tools.
+
 ### Session tools
 
 Every top-level session outside the excluded presets (`minimal` and `chat`)

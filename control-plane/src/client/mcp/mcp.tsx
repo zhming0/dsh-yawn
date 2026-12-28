@@ -1,8 +1,10 @@
 import { useEffect, useState, type CSSProperties, type FormEvent } from "react";
 
 import {
+  Button,
   Checkbox,
   Input,
+  Modal,
   SegmentedControl,
   Switch,
   Tag,
@@ -15,7 +17,8 @@ import type {
   McpServerView,
   McpTestResult,
 } from "../../mcp/mcp-remote.js";
-import type { McpServerEntry } from "../../mcp/mcp-store.js";
+import type { McpServerInput } from "../../mcp/mcp-store.js";
+import type { McpToolChange } from "../../mcp/mcp-changes.js";
 import { describeError } from "../shared/errors.js";
 import {
   addButtonStyle,
@@ -38,13 +41,18 @@ import {
   SmallButton,
 } from "../shared/settings-ui.js";
 import { useSettingsResource } from "../shared/use-settings-resource.js";
+import { MCP_TOOLS_MODAL_CLASS, McpToolPicker } from "./mcp-tools.js";
 
 interface McpActions {
   listMcpServers: () => Promise<McpServerView[]>;
-  setMcpServer: (entry: McpServerEntry) => Promise<McpServerView[]>;
+  setMcpServer: (entry: McpServerInput) => Promise<McpServerView[]>;
+  setMcpServerTools: (
+    serverName: string,
+    changes: McpToolChange[],
+  ) => Promise<McpServerView[]>;
   deleteMcpServer: (serverName: string) => Promise<McpServerView[]>;
   retryMcpServer: (serverName: string) => Promise<McpServerView[]>;
-  testMcpServer: (entry: McpServerEntry) => Promise<McpTestResult>;
+  testMcpServer: (entry: McpServerInput) => Promise<McpTestResult>;
   startMcpAuthorization: (
     serverName: string,
     origin: string,
@@ -81,6 +89,7 @@ const authOptions: ReadonlyArray<{ value: McpAuth; label: string }> = [
 export function McpSettings({
   listMcpServers,
   setMcpServer,
+  setMcpServerTools,
   deleteMcpServer,
   retryMcpServer,
   testMcpServer,
@@ -98,20 +107,39 @@ export function McpSettings({
   const [signIn, setSignIn] = useState<SignIn>();
   const [dialog, setDialog] = useState<Dialog>();
   const [confirming, setConfirming] = useState<string>();
+  const [toolsServerName, setToolsServerName] = useState<string>();
+  const toolsServer = servers?.find(
+    (server) => server.serverName === toolsServerName,
+  );
 
   // A mount settles asynchronously, so a server that is still starting is
   // re-read until it reaches a terminal state; otherwise a freshly saved
-  // server would sit on "Connecting" until the page was reopened.
+  // server would sit on "Connecting" until the page was reopened. The tools
+  // dialog polls too, because a connected MCP server can publish a changed
+  // tool list at any time.
   const starting = servers?.some((server) => server.status === "starting");
+  const watchingTools = toolsServerName !== undefined;
   useEffect(() => {
-    if (starting !== true) {
+    if (starting !== true && !watchingTools) {
       return;
     }
     const timer = setInterval(() => {
       void reload();
     }, 1_500);
     return () => clearInterval(timer);
-  }, [starting, reload]);
+  }, [starting, watchingTools, reload]);
+
+  // A server deleted or reloaded away while its tools dialog is open must not
+  // leave a stale dialog behind if another server later reuses the name.
+  useEffect(() => {
+    if (
+      toolsServerName !== undefined &&
+      servers !== undefined &&
+      toolsServer === undefined
+    ) {
+      setToolsServerName(undefined);
+    }
+  }, [servers, toolsServer, toolsServerName]);
 
   // The sign-in finishes in another tab, so the page re-reads until the
   // server's sign-in state moves, the tab is closed, or the control plane
@@ -154,15 +182,12 @@ export function McpSettings({
 
   // Omitting the token keeps the saved one, so a toggle never touches it.
   const toggle = (server: McpServerView, enabled: boolean) =>
-    void act(() =>
-      setMcpServer({
-        serverName: server.serverName,
-        url: server.url,
-        auth: server.auth,
-        enabled,
-        offByDefault: server.offByDefault,
-      }),
-    );
+    void act(() => setMcpServer(serverEntry(server, { enabled })));
+
+  // Disabled tools stay registered with the server so the tools dialog can
+  // always list them and switch them back on.
+  const setTools = (serverName: string, changes: McpToolChange[]) =>
+    void act(() => setMcpServerTools(serverName, changes));
 
   /**
    * Open the authorization server's sign-in in a new tab. The tab must open
@@ -196,7 +221,7 @@ export function McpSettings({
   };
 
   /** Save from the dialog; a server that still needs a sign-in starts one. */
-  const save = async (entry: McpServerEntry) => {
+  const save = async (entry: McpServerInput) => {
     const previous = servers?.find(
       (server) => server.serverName === entry.serverName,
     );
@@ -250,6 +275,9 @@ export function McpSettings({
             <ul style={gridStyle}>
               {servers.map((server) => {
                 const status = statusTag(server);
+                const enabledToolCount = server.tools.filter(
+                  (tool) => !server.disabledTools.includes(tool),
+                ).length;
                 return (
                   <li
                     key={server.serverName}
@@ -296,6 +324,32 @@ export function McpSettings({
                       ) : null}
                       {server.error !== undefined ? (
                         <div style={cardErrorStyle}>{server.error}</div>
+                      ) : null}
+                      {server.status === "connected" &&
+                      server.tools.length > 0 ? (
+                        <button
+                          type="button"
+                          disabled={pending}
+                          aria-label={`Manage tools for ${server.serverName}`}
+                          aria-haspopup="dialog"
+                          onClick={() => {
+                            setConfirming(undefined);
+                            setError(undefined);
+                            setToolsServerName(server.serverName);
+                          }}
+                          style={{
+                            ...manageToolsStyle,
+                            opacity: pending ? 0.4 : 1,
+                          }}
+                        >
+                          <span style={manageToolsTitleStyle}>Tools</span>
+                          <span style={manageToolsCountStyle}>
+                            {enabledToolCount} of {server.tools.length} enabled
+                          </span>
+                          <span aria-hidden style={manageToolsChevronStyle}>
+                            ›
+                          </span>
+                        </button>
                       ) : null}
                     </div>
                     <div style={cardFootStyle}>
@@ -372,6 +426,49 @@ export function McpSettings({
             onTest={testMcpServer}
             onClose={() => setDialog(undefined)}
           />
+
+          {toolsServer !== undefined ? (
+            <Modal
+              open
+              onClose={() => {
+                if (!pending) {
+                  setToolsServerName(undefined);
+                }
+              }}
+              title={`Tools for ${toolsServer.serverName}`}
+              description="Switch tools off for every session. A disabled tool stays connected and can be switched back on here."
+              closeLabel="Close"
+              className={MCP_TOOLS_MODAL_CLASS}
+              footer={
+                <Button
+                  type="button"
+                  disabled={pending}
+                  onClick={() => setToolsServerName(undefined)}
+                >
+                  Close
+                </Button>
+              }
+            >
+              {toolsServer.status === "connected" &&
+              toolsServer.tools.length > 0 ? (
+                <McpToolPicker
+                  key={toolsServer.serverName}
+                  tools={toolsServer.tools}
+                  disabledTools={toolsServer.disabledTools}
+                  pending={pending}
+                  {...(error === undefined ? {} : { error })}
+                  autoFocusSearch
+                  onChange={(changes) =>
+                    setTools(toolsServer.serverName, changes)
+                  }
+                />
+              ) : (
+                <p style={{ ...mutedStyle, margin: 0 }}>
+                  Connect this server to manage its tools.
+                </p>
+              )}
+            </Modal>
+          ) : null}
         </>
       ) : null}
 
@@ -383,8 +480,8 @@ export function McpSettings({
 interface ServerDialogProps {
   dialog: Dialog | undefined;
   pending: boolean;
-  onSave: (entry: McpServerEntry) => Promise<void>;
-  onTest: (entry: McpServerEntry) => Promise<McpTestResult>;
+  onSave: (entry: McpServerInput) => Promise<void>;
+  onTest: (entry: McpServerInput) => Promise<McpTestResult>;
   onClose: () => void;
 }
 
@@ -423,14 +520,14 @@ function ServerDialog({
   const busy = pending || testing;
   const keepsToken = edited?.auth === "bearer" && edited.hasToken;
 
-  const draft = (): McpServerEntry | undefined => {
+  const draft = (): McpServerInput | undefined => {
     const name = serverName.trim();
     const endpoint = url.trim();
     if (name === "" || endpoint === "") {
       return undefined;
     }
     // A new server starts enabled; an edit keeps the card's switch.
-    const entry: McpServerEntry = {
+    const entry: McpServerInput = {
       serverName: name,
       url: endpoint,
       auth,
@@ -616,8 +713,18 @@ function statusTag(server: McpServerView): { tone: TagTone; text: string } {
   switch (server.status) {
     case "needs-auth":
       return { tone: "warning", text: "Sign-in needed" };
-    case "connected":
-      return { tone: "success", text: toolCountText(server.toolCount) };
+    case "connected": {
+      const disabledCount = server.tools.filter((tool) =>
+        server.disabledTools.includes(tool),
+      ).length;
+      return {
+        tone: "success",
+        text:
+          disabledCount > 0
+            ? `${server.toolCount} of ${server.tools.length} tools`
+            : toolCountText(server.toolCount),
+      };
+    }
     case "starting":
       return { tone: "info", text: "Connecting…" };
     case "error":
@@ -702,6 +809,20 @@ function toolCountText(count: number): string {
   return `${count} tool${count === 1 ? "" : "s"}`;
 }
 
+function serverEntry(
+  server: McpServerView,
+  changes: Partial<Pick<McpServerInput, "enabled">>,
+): McpServerInput {
+  return {
+    serverName: server.serverName,
+    url: server.url,
+    auth: server.auth,
+    enabled: server.enabled,
+    offByDefault: server.offByDefault,
+    ...changes,
+  };
+}
+
 // Cards follow the stock Agent presets grid: two columns when they fit.
 const gridStyle: CSSProperties = {
   ...listStyle,
@@ -728,6 +849,40 @@ const cardNameStyle: CSSProperties = {
   fontSize: 15,
   fontWeight: 600,
   lineHeight: 1.4,
+};
+
+const manageToolsStyle: CSSProperties = {
+  display: "flex",
+  alignItems: "center",
+  gap: 8,
+  width: "100%",
+  marginTop: 6,
+  padding: "7px 10px",
+  boxSizing: "border-box",
+  border: "0.5px solid var(--dsw-alias-border-l2)",
+  borderRadius: 8,
+  background: "var(--dsw-alias-bg-layer-1)",
+  color: "var(--dsw-alias-label-primary)",
+  font: "inherit",
+  textAlign: "left",
+  cursor: "pointer",
+};
+
+const manageToolsTitleStyle: CSSProperties = {
+  fontSize: 12,
+  fontWeight: 600,
+};
+
+const manageToolsCountStyle: CSSProperties = {
+  marginLeft: "auto",
+  fontSize: 12,
+  color: "var(--dsw-alias-label-tertiary)",
+};
+
+const manageToolsChevronStyle: CSSProperties = {
+  fontSize: 16,
+  lineHeight: 1,
+  color: "var(--dsw-alias-label-tertiary)",
 };
 
 const cardErrorStyle: CSSProperties = {

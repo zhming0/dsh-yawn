@@ -11,6 +11,7 @@ export function mcpServer(
     auth: "none",
     enabled: true,
     offByDefault: false,
+    disabledTools: [],
     ...overrides,
   };
 }

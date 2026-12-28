@@ -5,7 +5,11 @@ import type { ToolsService } from "@deepseek-ai/dsh-tools";
 import { SerialQueue } from "../core/async.js";
 import { toError } from "../core/errors.js";
 import type { McpServerView, McpTestResult } from "./mcp-remote.js";
-import type { McpServerEntry, McpServerStore } from "./mcp-store.js";
+import type {
+  McpServerEntry,
+  McpServerInput,
+  McpServerStore,
+} from "./mcp-store.js";
 import { isToolOfServer, validateMcpServerEntry } from "./mcp-store.js";
 
 /** A connection test may wait this long for the MCP handshake. */
@@ -141,7 +145,9 @@ export class McpPool {
           : names
               .filter((name) => isToolOfServer(name, entry.serverName))
               .sort();
-      const toolCount = tools.length;
+      const registeredCount = tools.length;
+      const disabled = new Set(entry.disabledTools);
+      const enabledCount = tools.filter((name) => !disabled.has(name)).length;
       // Tools in the registry outrank a recorded failure: a reconnect that
       // succeeded after the first handshake failed publishes its tools
       // without settling anything, and the row must stop reporting the old
@@ -154,7 +160,7 @@ export class McpPool {
           ? entry.enabled && entry.auth === "oauth"
             ? "needs-auth"
             : "disabled"
-          : toolCount > 0
+          : registeredCount > 0
             ? "connected"
             : live.status === "connected"
               ? "error"
@@ -170,8 +176,9 @@ export class McpPool {
         hasToken: this.store.hasBearerToken(entry.serverName),
         ...(authorization === undefined ? {} : { authorization }),
         status,
-        toolCount: status === "connected" ? toolCount : 0,
+        toolCount: status === "connected" ? enabledCount : 0,
         tools: status === "connected" ? tools : [],
+        disabledTools: [...entry.disabledTools],
         ...(error === undefined ? {} : { error }),
       };
     });
@@ -198,7 +205,7 @@ export class McpPool {
    * timeout. Isolating it would need a scoped registry the tools service does
    * not offer, so this is a known, bounded exposure rather than a solved one.
    */
-  async testConnection(entry: McpServerEntry): Promise<McpTestResult> {
+  async testConnection(entry: McpServerInput): Promise<McpTestResult> {
     validateMcpServerEntry(entry);
     const token = this.probeToken(entry);
     const probeName = this.probeName(entry.serverName);
@@ -233,7 +240,7 @@ export class McpPool {
    * same auth mode would keep. An OAuth probe uses the saved sign-in, and
    * only for the URL it authorizes.
    */
-  private probeToken(entry: McpServerEntry): string | undefined {
+  private probeToken(entry: McpServerInput): string | undefined {
     const saved = this.store.get(entry.serverName);
     const sameMode = saved?.auth === entry.auth;
     switch (entry.auth) {

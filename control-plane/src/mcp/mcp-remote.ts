@@ -6,7 +6,8 @@ import type {
 
 import { describeRemote, stringSchema } from "../core/typert.js";
 import { isObject, isRecord, isStringArray } from "../core/validation.js";
-import type { McpServerEntry } from "./mcp-store.js";
+import type { McpServerInput } from "./mcp-store.js";
+import { isMcpToolChanges, type McpToolChange } from "./mcp-changes.js";
 
 /** How the control plane authenticates to one server. */
 export type McpAuth = "none" | "bearer" | "oauth";
@@ -40,9 +41,12 @@ export interface McpServerView {
   /** Present for OAuth servers only. */
   authorization?: McpAuthorizationView;
   status: McpServerStatus;
+  /** Registered tools that are enabled (not in disabledTools). */
   toolCount: number;
   /** Registered tool names, sorted; empty unless the server is connected. */
   tools: string[];
+  /** Public tool names disabled for every session, sorted. */
+  disabledTools: string[];
   error?: string;
 }
 
@@ -59,10 +63,14 @@ export interface McpTestResult {
  */
 export interface SandboxMcpRemote {
   listMcpServers(): Promise<RemoteResult<McpServerView[]>>;
-  setMcpServer(entry: McpServerEntry): Promise<RemoteResult<McpServerView[]>>;
+  setMcpServer(entry: McpServerInput): Promise<RemoteResult<McpServerView[]>>;
+  setMcpServerTools(
+    serverName: string,
+    changes: McpToolChange[],
+  ): Promise<RemoteResult<McpServerView[]>>;
   deleteMcpServer(serverName: string): Promise<RemoteResult<McpServerView[]>>;
   retryMcpServer(serverName: string): Promise<RemoteResult<McpServerView[]>>;
-  testMcpServer(entry: McpServerEntry): Promise<RemoteResult<McpTestResult>>;
+  testMcpServer(entry: McpServerInput): Promise<RemoteResult<McpTestResult>>;
   /**
    * Begin an OAuth sign-in for a saved server; answers the authorization URL
    * to open. `origin` is the page's origin, where the callback returns.
@@ -73,8 +81,8 @@ export interface SandboxMcpRemote {
   ): Promise<RemoteResult<string>>;
 }
 
-const entrySchema: TypertSchema<McpServerEntry> = {
-  parse(value: unknown): McpServerEntry {
+const entrySchema: TypertSchema<McpServerInput> = {
+  parse(value: unknown): McpServerInput {
     if (!isObject(value)) {
       throw new TypeError("expected an MCP server entry");
     }
@@ -113,7 +121,17 @@ const entrySchema: TypertSchema<McpServerEntry> = {
         "expected an MCP server entry with a boolean offByDefault",
       );
     }
-    const entry: McpServerEntry = {
+    const disabledTools = record.disabledTools;
+    if (
+      disabledTools !== undefined &&
+      (!isStringArray(disabledTools) ||
+        disabledTools.some((name) => name.trim() === ""))
+    ) {
+      throw new TypeError(
+        "expected an MCP server entry with disabledTools as non-empty strings",
+      );
+    }
+    const entry: McpServerInput = {
       serverName: record.serverName,
       url: record.url,
       auth: record.auth as McpAuth,
@@ -121,6 +139,10 @@ const entrySchema: TypertSchema<McpServerEntry> = {
       // A browser bundle from before the setting sends no value.
       offByDefault: record.offByDefault === true,
     };
+    // Omitted keeps the saved tool list; an explicit array, even [], replaces it.
+    if (disabledTools !== undefined) {
+      entry.disabledTools = disabledTools;
+    }
     // Omitting the token keeps the saved one.
     return record.token === undefined
       ? entry
@@ -135,6 +157,7 @@ const ENTRY_FIELDS = new Set([
   "token",
   "enabled",
   "offByDefault",
+  "disabledTools",
 ]);
 
 export const mcpServerStatuses: readonly McpServerStatus[] = [
@@ -162,6 +185,7 @@ const viewSchema: TypertSchema<McpServerView> = {
       !mcpServerStatuses.includes(value.status as McpServerStatus) ||
       typeof value.toolCount !== "number" ||
       !isStringArray(value.tools) ||
+      !isStringArray(value.disabledTools) ||
       (value.error !== undefined && typeof value.error !== "string")
     ) {
       throw new TypeError("expected an MCP server view");
@@ -191,6 +215,17 @@ const viewsSchema: TypertSchema<McpServerView[]> = {
   },
 };
 
+const toolChangesSchema: TypertSchema<McpToolChange[]> = {
+  parse(value: unknown): McpToolChange[] {
+    if (!isMcpToolChanges(value)) {
+      throw new TypeError(
+        "expected MCP tool changes with a tool name and boolean enabled",
+      );
+    }
+    return value.map(({ tool, enabled }) => ({ tool, enabled }));
+  },
+};
+
 const testResultSchema: TypertSchema<McpTestResult> = {
   parse(value: unknown): McpTestResult {
     if (!isRecord(value)) {
@@ -212,6 +247,11 @@ export const sandboxMcpDescriptors: InvocationDescriptor[] = [
   describeRemote(
     "setMcpServer",
     [{ name: "entry", schema: entrySchema }],
+    viewsSchema,
+  ),
+  describeRemote(
+    "setMcpServerTools",
+    ["serverName", { name: "changes", schema: toolChangesSchema }],
     viewsSchema,
   ),
   describeRemote("deleteMcpServer", ["serverName"], viewsSchema),

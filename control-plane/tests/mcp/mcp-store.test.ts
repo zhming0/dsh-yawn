@@ -57,6 +57,7 @@ describe("MCP server store", () => {
       auth: "bearer",
       enabled: true,
       offByDefault: false,
+      disabledTools: [],
     });
     expect(store.tokenFor("alpha")).toBe("alpha-token");
 
@@ -100,6 +101,199 @@ describe("MCP server store", () => {
     expect(reopened.get("github")?.offByDefault).toBe(false);
   });
 
+  it("keeps disabled tools sorted and omits the field when none are off", async () => {
+    const path = join(directory, "mcp.json");
+    const store = await openStore({ path });
+    await upsertMcpServer(store, "alpha", {
+      disabledTools: ["mcp__alpha__two", "mcp__alpha__one", "mcp__alpha__two"],
+    });
+
+    expect(store.get("alpha")?.disabledTools).toEqual([
+      "mcp__alpha__one",
+      "mcp__alpha__two",
+    ]);
+    const saved = JSON.parse(await readFile(path, "utf8")) as {
+      servers: Array<Record<string, unknown>>;
+    };
+    expect(saved.servers[0]?.disabledTools).toEqual([
+      "mcp__alpha__one",
+      "mcp__alpha__two",
+    ]);
+
+    const reopened = await openStore({ path });
+    expect(reopened.get("alpha")?.disabledTools).toEqual([
+      "mcp__alpha__one",
+      "mcp__alpha__two",
+    ]);
+
+    await upsertMcpServer(store, "alpha", { disabledTools: [] });
+    const cleared = JSON.parse(await readFile(path, "utf8")) as {
+      servers: Array<Record<string, unknown>>;
+    };
+    expect(cleared.servers[0]).not.toHaveProperty("disabledTools");
+    expect((await openStore({ path })).get("alpha")?.disabledTools).toEqual([]);
+  });
+
+  it("preserves disabled tools when an update omits the field", async () => {
+    const path = join(directory, "mcp.json");
+    const store = await openStore({ path });
+    await upsertMcpServer(store, "alpha", {
+      disabledTools: ["mcp__alpha__one"],
+    });
+
+    // An older browser edits the server without sending disabledTools.
+    const { disabledTools: _disabledTools, ...olderBrowserEdit } = mcpServer(
+      "alpha",
+      { enabled: false },
+    );
+    await store.upsert(olderBrowserEdit);
+    expect(store.get("alpha")).toMatchObject({
+      enabled: false,
+      disabledTools: ["mcp__alpha__one"],
+    });
+
+    // An explicit empty list is still how a current client enables all tools.
+    await upsertMcpServer(store, "alpha", { disabledTools: [] });
+    expect(store.get("alpha")?.disabledTools).toEqual([]);
+
+    const { disabledTools: _newServerTools, ...newServer } = mcpServer("beta");
+    await store.upsert(newServer);
+    expect(store.get("beta")?.disabledTools).toEqual([]);
+  });
+
+  it("changes only disabled tools on the current entry and rejects a missing server", async () => {
+    const path = join(directory, "mcp.json");
+    const store = await openStore({ path });
+    await upsertMcpServer(store, "alpha", {
+      url: "https://first.example/mcp",
+      disabledTools: ["mcp__alpha__old"],
+    });
+
+    // Another tab changes the URL and disables the server while a tools
+    // dialog still holds the older view.
+    await upsertMcpServer(store, "alpha", {
+      url: "https://second.example/mcp",
+      enabled: false,
+      offByDefault: true,
+    });
+    await store.setDisabledTools("alpha", [
+      { tool: "mcp__alpha__new", enabled: false },
+    ]);
+    expect(store.get("alpha")).toEqual({
+      serverName: "alpha",
+      url: "https://second.example/mcp",
+      auth: "none",
+      enabled: false,
+      offByDefault: true,
+      disabledTools: ["mcp__alpha__new"],
+    });
+    expect((await openStore({ path })).get("alpha")).toEqual(
+      store.get("alpha"),
+    );
+
+    await store.setDisabledTools("alpha", [
+      { tool: "mcp__alpha__new", enabled: true },
+    ]);
+    expect(store.get("alpha")?.disabledTools).toEqual([]);
+    await expect(store.setDisabledTools("ghost", [])).rejects.toThrow(
+      "unknown MCP server: ghost",
+    );
+    expect(store.list().map((entry) => entry.serverName)).toEqual(["alpha"]);
+  });
+
+  it("applies tool changes to the current list across stale dialogs", async () => {
+    const store = await openStore();
+    await upsertMcpServer(store, "alpha");
+
+    // Two tabs opened the same empty list. Tab one disables a, then tab two
+    // saves only its own change for b.
+    await store.setDisabledTools("alpha", [
+      { tool: "mcp__alpha__a", enabled: false },
+    ]);
+    await store.setDisabledTools("alpha", [
+      { tool: "mcp__alpha__b", enabled: false },
+    ]);
+    expect(store.get("alpha")?.disabledTools).toEqual([
+      "mcp__alpha__a",
+      "mcp__alpha__b",
+    ]);
+
+    // Re-enabling a from a stale dialog leaves b disabled.
+    await store.setDisabledTools("alpha", [
+      { tool: "mcp__alpha__a", enabled: true },
+    ]);
+    expect(store.get("alpha")?.disabledTools).toEqual(["mcp__alpha__b"]);
+  });
+
+  it("discards a stale refresh that overlaps two tool saves", async () => {
+    const path = join(directory, "mcp.json");
+    const store = await openStore({ path });
+    await upsertMcpServer(store, "alpha");
+
+    const file = (store as unknown as { file: { refresh(): Promise<unknown> } })
+      .file;
+    const load = file.refresh.bind(file);
+    const stale = await load();
+    let release!: () => void;
+    const gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    file.refresh = async () => {
+      await gate;
+      return stale;
+    };
+
+    // A poll starts reading before either save, then returns the older disk
+    // snapshot after tab A's save has already updated memory.
+    const refreshing = store.refresh();
+    await store.setDisabledTools("alpha", [
+      { tool: "mcp__alpha__a", enabled: false },
+    ]);
+    release();
+    await refreshing;
+    file.refresh = load;
+
+    // Tab B's save must build on A's state, not on the discarded refresh.
+    await store.setDisabledTools("alpha", [
+      { tool: "mcp__alpha__b", enabled: false },
+    ]);
+    expect(store.get("alpha")?.disabledTools).toEqual([
+      "mcp__alpha__a",
+      "mcp__alpha__b",
+    ]);
+    expect((await openStore({ path })).get("alpha")?.disabledTools).toEqual([
+      "mcp__alpha__a",
+      "mcp__alpha__b",
+    ]);
+  });
+
+  it("rejects disabled names belonging to another server", async () => {
+    const path = join(directory, "mcp.json");
+    const store = await openStore({ path });
+    await expect(
+      store.upsert(
+        mcpServer("alpha", { disabledTools: ["mcp__beta__search"] }),
+      ),
+    ).rejects.toThrow('does not belong to server "alpha"');
+    expect(store.list()).toEqual([]);
+
+    await upsertMcpServer(store, "alpha");
+    await expect(
+      store.setDisabledTools("alpha", [
+        { tool: "mcp__beta__search", enabled: false },
+      ]),
+    ).rejects.toThrow('does not belong to server "alpha"');
+    expect(store.get("alpha")?.disabledTools).toEqual([]);
+
+    // A tool the server has not advertised yet is still alpha's namespace.
+    await store.setDisabledTools("alpha", [
+      { tool: "mcp__alpha__future_tool", enabled: false },
+    ]);
+    expect(store.get("alpha")?.disabledTools).toEqual([
+      "mcp__alpha__future_tool",
+    ]);
+  });
+
   it("reads a file written before the setting as every server on", async () => {
     const path = join(directory, "mcp.json");
     await writeFile(
@@ -114,6 +308,7 @@ describe("MCP server store", () => {
       auth: "none",
       enabled: true,
       offByDefault: false,
+      disabledTools: [],
     });
   });
 
@@ -131,6 +326,7 @@ describe("MCP server store", () => {
       auth: "bearer",
       enabled: true,
       offByDefault: false,
+      disabledTools: [],
     });
     expect(store.get("alpha")).toEqual({
       serverName: "alpha",
@@ -138,6 +334,7 @@ describe("MCP server store", () => {
       auth: "bearer",
       enabled: true,
       offByDefault: false,
+      disabledTools: [],
     });
   });
 
@@ -178,6 +375,14 @@ describe("MCP server store", () => {
     await expect(
       store.upsert(mcpServer("alpha", { url: "ftp://alpha.example/mcp" })),
     ).rejects.toThrow("must use http or https");
+    expect(store.list()).toEqual([]);
+  });
+
+  it("rejects blank disabled tool names", async () => {
+    const store = await openStore();
+    await expect(
+      store.upsert(mcpServer("alpha", { disabledTools: [" "] })),
+    ).rejects.toThrow("disabled tool names must be non-empty strings");
     expect(store.list()).toEqual([]);
   });
 
@@ -240,6 +445,7 @@ describe("MCP server store", () => {
         auth: "bearer",
         enabled: true,
         offByDefault: false,
+        disabledTools: [],
       },
       {
         serverName: "beta",
@@ -247,6 +453,7 @@ describe("MCP server store", () => {
         auth: "none",
         enabled: true,
         offByDefault: false,
+        disabledTools: [],
       },
     ]);
     expect(store.tokenFor("alpha")).toBe("alpha-token");
