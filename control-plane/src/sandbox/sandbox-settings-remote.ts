@@ -36,6 +36,8 @@ export interface SandboxSettingsView {
   expiresAfterMs: number;
   /** The top-level ready timeout; absent leaves each backend its default. */
   readyTimeoutMs?: number;
+  /** Port the host listens on for runner tunnels, for the form's default URL. */
+  tunnelPort: number;
   /** Whether the page overrides each scalar; a reset returns to the base. */
   overridden: {
     defaultProfile: boolean;
@@ -66,6 +68,7 @@ const viewSchema: TypertSchema<SandboxSettingsView> = {
       typeof value.expiresAfterMs !== "number" ||
       (value.readyTimeoutMs !== undefined &&
         typeof value.readyTimeoutMs !== "number") ||
+      typeof value.tunnelPort !== "number" ||
       !isOverridden(value.overridden) ||
       typeof value.revision !== "number" ||
       typeof value.writable !== "boolean"

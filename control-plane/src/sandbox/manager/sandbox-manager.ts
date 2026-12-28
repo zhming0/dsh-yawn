@@ -1219,6 +1219,7 @@ export class SandboxManager extends TypertRemoteService {
       idleMs: this.runtime.idleMs,
       expiresAfterMs: this.runtime.expiresAfterMs,
       ...(readyTimeoutMs === undefined ? {} : { readyTimeoutMs }),
+      tunnelPort: this.config.tunnel.port,
       overridden: {
         defaultProfile:
           readSetting(this.rawConfig.defaultProfile) !== undefined,

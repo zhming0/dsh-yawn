@@ -24,6 +24,53 @@ export const DEFAULT_WORKSPACE = "/workspace/repository";
 export const DEFAULT_MACOS_WORKSPACE = "/tmp/dsh-yawn/repository";
 export const DEFAULT_WINDOWS_WORKSPACE = "C:\\dsh-yawn\\repository";
 
+/** The path runners dial on the control plane's tunnel listener. */
+export const CONTROL_PLANE_TUNNEL_PATH = "/tunnel";
+
+/** The tunnel URL Docker runners dial by default on the control-plane host. */
+export function dockerControlPlaneUrl(tunnelPort: number): string {
+  return `ws://host.docker.internal:${tunnelPort}${CONTROL_PLANE_TUNNEL_PATH}`;
+}
+
+/**
+ * The tunnel URL for a control plane opened at this web origin. A deployment
+ * that routes `/tunnel` on the same host as the Web UI uses this for runners
+ * outside the host; unusual layouts override it on the profile.
+ */
+export function tunnelUrlForWebOrigin(origin: string): string | undefined {
+  let parsed: URL;
+  try {
+    parsed = new URL(origin);
+  } catch {
+    return undefined;
+  }
+  if (parsed.protocol !== "http:" && parsed.protocol !== "https:") {
+    return undefined;
+  }
+  const protocol = parsed.protocol === "https:" ? "wss:" : "ws:";
+  return `${protocol}//${parsed.host}${CONTROL_PLANE_TUNNEL_PATH}`;
+}
+
+/**
+ * The profile form's default for a profile that does not set a control-plane
+ * URL: Docker reaches the host tunnel by its mapped hostname, while Buildkite
+ * runners reach the tunnel through the same host users opened the Web UI at.
+ * The field stays editable, so a deployment with another route overrides it.
+ */
+export function defaultControlPlaneUrl(
+  backend: string,
+  tunnelPort: number,
+  webOrigin: string | undefined,
+): string | undefined {
+  if (backend === "docker") {
+    return dockerControlPlaneUrl(tunnelPort);
+  }
+  if (backend === "buildkite" && webOrigin !== undefined) {
+    return tunnelUrlForWebOrigin(webOrigin);
+  }
+  return undefined;
+}
+
 /** Whether a backend can run a profile on the given platform. */
 export function backendSupportsPlatform(
   backend: string,

@@ -7,6 +7,7 @@ import {
   formTokenCredential,
   newTokenCredential,
   profileRemoveOps,
+  profileFromDraft,
   profileSaveOps,
   profileWithStableTokenCredential,
   profileWithTokenCredential,
@@ -370,5 +371,67 @@ describe("profileRemoveOps", () => {
       { op: "unset", path: ["profiles", "standard"] },
       { op: "unset", path: ["defaultProfile"] },
     ]);
+  });
+});
+
+describe("profileFromDraft", () => {
+  it("leaves an untouched Docker default out of the saved profile", () => {
+    expect(
+      profileFromDraft(
+        {
+          name: "standard",
+          backend: "docker",
+          fields: {
+            image: "custom:image",
+            controlPlaneUrl: "ws://host.docker.internal:8081/tunnel",
+          },
+        },
+        false,
+      ),
+    ).toEqual({ backend: "docker", image: "custom:image" });
+  });
+
+  it("saves an explicitly entered Docker URL as an override", () => {
+    expect(
+      profileFromDraft(
+        {
+          name: "standard",
+          backend: "docker",
+          fields: {
+            image: "custom:image",
+            controlPlaneUrl: "ws://10.0.0.1:8081/tunnel",
+          },
+        },
+        true,
+      ),
+    ).toEqual({
+      backend: "docker",
+      image: "custom:image",
+      controlPlaneUrl: "ws://10.0.0.1:8081/tunnel",
+    });
+  });
+
+  it("always saves Buildkite's generated control plane URL", () => {
+    expect(
+      profileFromDraft(
+        {
+          name: "hosted",
+          backend: "buildkite",
+          fields: {
+            organization: "acme",
+            pipeline: "dsh-yawn",
+            controlPlaneUrl: "wss://dsh.example.com/tunnel",
+            readyTimeoutMs: "10",
+          },
+        },
+        false,
+      ),
+    ).toEqual({
+      backend: "buildkite",
+      organization: "acme",
+      pipeline: "dsh-yawn",
+      controlPlaneUrl: "wss://dsh.example.com/tunnel",
+      readyTimeoutMs: 600_000,
+    });
   });
 });

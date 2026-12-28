@@ -1,11 +1,15 @@
 import { describe, expect, it } from "vitest";
 
 import {
+  CONTROL_PLANE_TUNNEL_PATH,
   DEFAULT_MACOS_WORKSPACE,
   DEFAULT_WINDOWS_WORKSPACE,
   SANDBOX_PLATFORM_OPTIONS,
   backendSupportsPlatform,
+  defaultControlPlaneUrl,
   defaultWorkspaceForProfile,
+  dockerControlPlaneUrl,
+  tunnelUrlForWebOrigin,
   workspacePlaceholder,
 } from "../../src/core/sandbox-platform.js";
 
@@ -56,5 +60,33 @@ describe("sandbox platform policy", () => {
     expect(workspacePlaceholder("windows", "kas")).toBe("default");
     expect(workspacePlaceholder("linux", "buildkite")).toBe("default");
     expect(workspacePlaceholder(undefined)).toBe("default");
+  });
+
+  it("fills the Docker default with the host tunnel instead of the page", () => {
+    expect(dockerControlPlaneUrl(8081)).toBe(
+      `ws://host.docker.internal:8081${CONTROL_PLANE_TUNNEL_PATH}`,
+    );
+    expect(
+      defaultControlPlaneUrl("docker", 9000, "https://dsh.example.com"),
+    ).toBe("ws://host.docker.internal:9000/tunnel");
+  });
+
+  it("fills the Buildkite default from the page origin", () => {
+    expect(tunnelUrlForWebOrigin("https://dsh.example.com")).toBe(
+      "wss://dsh.example.com/tunnel",
+    );
+    expect(tunnelUrlForWebOrigin("http://localhost:3000")).toBe(
+      "ws://localhost:3000/tunnel",
+    );
+    expect(
+      defaultControlPlaneUrl("buildkite", 8081, "https://dsh.example.com"),
+    ).toBe("wss://dsh.example.com/tunnel");
+    expect(
+      defaultControlPlaneUrl("buildkite", 8081, undefined),
+    ).toBeUndefined();
+    expect(tunnelUrlForWebOrigin("not a URL")).toBeUndefined();
+    expect(defaultControlPlaneUrl("kas", 8081, "https://dsh.example.com")).toBe(
+      undefined,
+    );
   });
 });

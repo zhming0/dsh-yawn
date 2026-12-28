@@ -293,6 +293,44 @@ export const BACKEND_FIELDS: Record<string, ProfileField[]> = {
 export const INTERNAL_PROFILE_FIELDS = new Set(["tokenCredential"]);
 
 /**
+ * The profile record a form submit saves. A Docker profile's displayed tunnel
+ * URL is only a default: leave it out while untouched so the profile keeps
+ * following the host's tunnel port, and include it once the operator enters
+ * an override. Buildkite requires its URL, so the generated value is always
+ * part of the profile.
+ */
+export function profileFromDraft(
+  draft: ProfileDraft,
+  controlPlaneUrlOverridden: boolean,
+): Record<string, JsonValue> {
+  const profile: Record<string, JsonValue> = { backend: draft.backend };
+  const tokenCredential = draft.fields.tokenCredential?.trim();
+  if (tokenCredential !== undefined && tokenCredential !== "") {
+    // Keep the reference when the backend changes: switching away from
+    // Buildkite must not forget where its token lives.
+    profile.tokenCredential = tokenCredential;
+  }
+  for (const field of BACKEND_FIELDS[draft.backend] ?? []) {
+    if (
+      field.key === "controlPlaneUrl" &&
+      draft.backend === "docker" &&
+      !controlPlaneUrlOverridden
+    ) {
+      continue;
+    }
+    const raw = draft.fields[field.key]?.trim();
+    if (raw === undefined || raw === "") {
+      continue;
+    }
+    profile[field.key] =
+      field.kind === "minutes"
+        ? Math.round(Number.parseFloat(raw) * MINUTE)
+        : raw;
+  }
+  return profile;
+}
+
+/**
  * Scalar fields on the profile that this form does not render. They are kept
  * when the backend stays the same, so saving an edit does not silently drop
  * a hand-edited field; switching backends drops the old backend's fields.

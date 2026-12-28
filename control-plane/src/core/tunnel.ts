@@ -11,6 +11,7 @@ import { createWebSocketStream, WebSocketServer, type WebSocket } from "ws";
 
 import { runnerClientForSocket, type RunnerClient } from "./runner-client.js";
 import { listenOn, listeningPort } from "./net.js";
+import { CONTROL_PLANE_TUNNEL_PATH } from "./sandbox-platform.js";
 import type { TunnelAuthenticator } from "./tunnel-auth.js";
 
 /**
@@ -31,7 +32,7 @@ export interface TunnelServerOptions {
 }
 
 /** The only path that upgrades; DSH_YAWN_CONTROL_PLANE_URL ends with it. */
-export const TUNNEL_PATH = "/tunnel";
+export const TUNNEL_PATH = CONTROL_PLANE_TUNNEL_PATH;
 /** Answers 200 so an HTTP load balancer can health-check the port. */
 export const HEALTH_PATH = "/healthz";
 /** Request header naming the sandbox the runner claims to be. */

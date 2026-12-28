@@ -274,6 +274,7 @@ describe("session profile choice", () => {
     expect(settings.defaultProfile).toBe("hosted");
     expect(settings.idleMs).toBe(300_000);
     expect(settings.readyTimeoutMs).toBe(120_000);
+    expect(settings.tunnelPort).toBe(8081);
     expect(settings.overridden).toEqual({
       defaultProfile: false,
       idleMs: false,
