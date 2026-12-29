@@ -106,6 +106,11 @@ idle, capped and marked untrusted, while `message_session` remains for
 follow-ups and proactive reports. Cross-session context for the user stays a
 bounded, read-only snapshot through the existing `@` reference.
 
+A short model-facing guidance section attached to `create_session` states the
+split between these tools and dsh's subagent tools. dsh renders it only while
+the session tools are available, so excluded presets and subagents do not see
+it.
+
 There is deliberately no list-all-sessions tool: a parent already has the ids
 of the children it created. If discovery is needed later, the right shape is
 a `find_sessions` that takes explicit session ids (or a workspace/running
