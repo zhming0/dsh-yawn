@@ -95,16 +95,23 @@ new one starts.
 ### Session tools
 
 Every top-level session outside the excluded presets (`minimal` and `chat`)
-can also manage other sessions with seven native tools: `list_workspaces`,
+can also manage other sessions with eight native tools: `list_workspaces`,
 `list_models`, `list_sandbox_profiles`, `create_session`, `message_session`,
-`wait_session`, and `interrupt_session`. They act on ordinary top-level sessions
-— each has its own sandbox and appears in the Web UI — not on subagents,
-which stay inside the parent's turn and sandbox. The tools do not delete or
-archive sessions, and they never return another session's transcript:
-`wait_session` returns only the session's last assistant message once it is
-idle, capped and marked untrusted, while `message_session` remains for
-follow-ups and proactive reports. Cross-session context for the user stays a
-bounded, read-only snapshot through the existing `@` reference.
+`wait_session`, `interrupt_session`, and `read_session`. They act on ordinary
+top-level sessions — each has its own sandbox and appears in the Web UI — not
+on subagents, which stay inside the parent's turn and sandbox. The tools do
+not delete or archive sessions.
+
+`read_session` reads another session by id through a read-only reader subagent.
+The caller supplies a question derived from the user's request, or omits it for
+a general orientation summary. The reader starts from the target session's
+current surface, searches its history, reads exact events, checks later
+revisions, and returns a concise answer with event seq citations; it does not
+return the full transcript. `wait_session` still returns only the session's
+last assistant message once it is idle, capped and marked untrusted, while
+`message_session` remains for follow-ups and proactive reports. Cross-session
+context for the user stays a bounded, read-only snapshot through the existing
+`@` reference.
 
 A short model-facing guidance section attached to `create_session` states the
 split between these tools and dsh's subagent tools and notes that
@@ -132,8 +139,9 @@ presets do not carry their schemas; the `session-tools` row's `excludedPresets`
 list (default `[minimal, chat]`) chooses the presets that go without them. The
 calling session is taken from the tool execution: `create_session` and
 `message_session` prefix the target's message with `[from session <id>]`, and
-a session cannot message, wait for, or interrupt itself. Because they are
-native tools, they are visible only inside dsh; MCP clients cannot call them.
+a session cannot message, wait for, interrupt, or read itself. Because they
+are native tools, they are visible only inside dsh; MCP clients cannot call
+them.
 
 A child created with `create_session` that has the session tools is told in
 its first prompt to report its final result or failure with `message_session`

@@ -136,6 +136,7 @@ function makeDeps(
     list?: () => Promise<{ items: SessionSummary[] }>;
     create?: () => Promise<{ sessionId: string; agentPreset?: string }>;
     prompt?: () => Promise<{ accepted: true }>;
+    readSession?: SessionToolDeps["readSession"];
   } = {},
 ): SessionToolDeps {
   return {
@@ -186,6 +187,13 @@ function makeDeps(
       list: () => [repoWorkspace, scratchWorkspace],
       environments: workspaceEnvironments,
     },
+    readSession:
+      overrides.readSession ??
+      (async (request) => ({
+        session_id: String(request.sessionId),
+        answer: "reader answer",
+        stop_reason: "completed",
+      })),
     scratchWorkspace: "/scratch",
     agents: {
       get: () => undefined,
@@ -865,6 +873,91 @@ describe("interrupt_session", () => {
   });
 });
 
+describe("read_session", () => {
+  it("reads a target session with the question derived by the caller", async () => {
+    const calls: unknown[] = [];
+    const deps = makeDeps({
+      list: listingOf(oneRow({ sessionId: "target" })),
+      readSession: async (request) => {
+        calls.push(request);
+        return {
+          session_id: String(request.sessionId),
+          answer: "The target session decided to use D:.",
+          stop_reason: "completed",
+        };
+      },
+    });
+    const signal = new AbortController().signal;
+    const result = await run(
+      deps,
+      "read_session",
+      { session_id: "target", question: "what drive did it choose?" },
+      fakeExec(caller, signal),
+    );
+    expect(result).toEqual({
+      session_id: "target",
+      answer: "The target session decided to use D:.",
+      stop_reason: "completed",
+    });
+    expect(calls).toEqual([
+      expect.objectContaining({
+        agent: caller,
+        sessionId: "target",
+        question: "what drive did it choose?",
+        signal,
+      }),
+    ]);
+  });
+
+  it("omits the question for a general orientation read", async () => {
+    const calls: unknown[] = [];
+    const deps = makeDeps({
+      list: listingOf(oneRow({ sessionId: "target" })),
+      readSession: async (request) => {
+        calls.push(request);
+        return {
+          session_id: String(request.sessionId),
+          answer: "Orientation",
+          stop_reason: "completed",
+        };
+      },
+    });
+    await run(deps, "read_session", { session_id: "target" });
+    expect(calls).toHaveLength(1);
+    expect(calls[0]).not.toHaveProperty("question");
+  });
+
+  it("rejects an unknown target before starting a reader", async () => {
+    const readSession = vi.fn();
+    const deps = makeDeps({
+      list: listingOf(),
+      readSession: readSession as SessionToolDeps["readSession"],
+    });
+    await expect(
+      run(deps, "read_session", { session_id: "missing" }),
+    ).rejects.toThrow(/not found/);
+    expect(readSession).not.toHaveBeenCalled();
+  });
+
+  it("rejects a subagent target before starting a reader", async () => {
+    const readSession = vi.fn();
+    const deps = makeDeps({
+      list: listingOf(oneRow({ sessionId: "sub", origin: "subagent" })),
+      readSession: readSession as SessionToolDeps["readSession"],
+    });
+    await expect(
+      run(deps, "read_session", { session_id: "sub" }),
+    ).rejects.toThrow(/subagent/);
+    expect(readSession).not.toHaveBeenCalled();
+  });
+
+  it("refuses to read itself", async () => {
+    await expectRefused("read_session", { session_id: "caller" }).toThrow(
+      /itself/,
+    );
+  });
+});
+
 interface Harness {
   ctx: Context;
   agent: Agent;
@@ -895,6 +988,8 @@ function makeHarness(
     environments: workspaceEnvironments,
   });
   ctx.provide("sandboxManager", { scratchWorkspace: "/scratch" });
+  ctx.provide("subagents", {});
+  ctx.provide("sessionQuery", {});
   ctx.provide("agentPresets", { composedPreset: () => preset });
   return {
     ctx,
@@ -918,7 +1013,7 @@ describe("apply", () => {
       source: "startup",
     });
     await flush();
-    expect(harness.registered).toHaveLength(7);
+    expect(harness.registered).toHaveLength(8);
 
     harness.selectPreset("minimal");
     harness.ctx.emit("tools/change");
@@ -928,7 +1023,7 @@ describe("apply", () => {
     harness.selectPreset("standard");
     harness.ctx.emit("tools/change");
     await flush();
-    expect(harness.registered).toHaveLength(7);
+    expect(harness.registered).toHaveLength(8);
   });
 
   it("skips subagents", async () => {
@@ -949,7 +1044,7 @@ describe("apply", () => {
     harness.agents.push(harness.agent);
     apply(harness.ctx, { excludedPresets: ["minimal"] });
     await flush();
-    expect(harness.registered).toHaveLength(7);
+    expect(harness.registered).toHaveLength(8);
 
     harness.ctx.emit("agent/disposed", { agent: harness.agent });
     expect(harness.registered).toEqual([]);

@@ -243,7 +243,10 @@ Workspace and the Scratch Workspace.
    own sandbox, not the caller's.
 3. Ask the caller to call `wait_session` on that id. Its `last_message` must
    contain `pong`.
-4. Repeat with `create_session` targeting the caller's own Workspace. That
+4. Ask the caller to call `read_session` on that id with question
+   `"what did the other session reply?"`. Its `answer` must contain `pong`,
+   and the reader subagent must appear as a child in the caller's session.
+5. Repeat with `create_session` targeting the caller's own Workspace. That
    covers the other branch: the new header cwd must stay the Workspace's host
    anchor, not `/workspace/repository`, and the session must attach to the
    Workspace.
