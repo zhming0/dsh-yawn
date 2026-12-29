@@ -9,6 +9,8 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   Config,
   DEFAULT_EXCLUDED_PRESETS,
+  SESSION_TOOLS_GUIDANCE,
+  SESSION_TOOLS_GUIDANCE_SECTION,
   apply,
   createSessionTools,
   type SessionToolDeps,
@@ -263,6 +265,21 @@ describe("tool host declarations", () => {
     for (const tool of createSessionTools(makeDeps())) {
       expect(tool.host, tool.name).toBe("independent");
     }
+  });
+});
+
+describe("capability guidance", () => {
+  it("registers one model-facing section contrasting sessions with subagents", () => {
+    const tool = definitions(makeDeps()).get("create_session");
+    expect(tool?.guidance).toEqual({
+      section: SESSION_TOOLS_GUIDANCE_SECTION,
+      order: "TOOL_SUBAGENT",
+      text: SESSION_TOOLS_GUIDANCE,
+    });
+    expect(SESSION_TOOLS_GUIDANCE).toContain("create_session");
+    expect(SESSION_TOOLS_GUIDANCE).toContain("message_session");
+    expect(SESSION_TOOLS_GUIDANCE).toContain("send_message");
+    expect(SESSION_TOOLS_GUIDANCE).toContain("subagent");
   });
 });
 

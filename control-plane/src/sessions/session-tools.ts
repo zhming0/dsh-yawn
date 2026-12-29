@@ -71,6 +71,17 @@ export const Config = z.object({
   excludedPresets: z.array(z.string()).default([...DEFAULT_EXCLUDED_PRESETS]),
 }) as z<Partial<Config>, Config>;
 
+/** System-prompt section naming the session and subagent tool families. */
+export const SESSION_TOOLS_GUIDANCE_SECTION = "session-tools:capabilities";
+
+/** Model-facing summary of how session tools differ from dsh's subagent tools. */
+export const SESSION_TOOLS_GUIDANCE = [
+  "Session tools manage independent top-level sessions: create_session starts one in its own sandbox with its own Web UI entry, and message_session, wait_session, and interrupt_session address it.",
+  "Use create_session for parallel or isolated work that outlives this turn, and subagent or subagent_fork for in-turn delegation inside this session's sandbox.",
+  "message_session addresses top-level sessions; send_message and the other subagent tools (list_agents, wait_agent, interrupt_agent) address only this session's subagent tree.",
+  "Call list_workspaces, list_sandbox_profiles, and list_models before create_session to choose their values.",
+].join(" ");
+
 /** The session-controller methods these tools use. */
 type SessionControl = Pick<
   Context["sessionController"],
@@ -363,6 +374,11 @@ export function createSessionTools(deps: SessionToolDeps): ToolDefinition[] {
         }
       }
       return result;
+    },
+    guidance: {
+      section: SESSION_TOOLS_GUIDANCE_SECTION,
+      order: "TOOL_SUBAGENT",
+      text: SESSION_TOOLS_GUIDANCE,
     },
   });
 
