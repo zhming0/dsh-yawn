@@ -11,6 +11,9 @@ import {
   DEFAULT_EXCLUDED_PRESETS,
   SESSION_TOOLS_GUIDANCE,
   SESSION_TOOLS_GUIDANCE_SECTION,
+  SESSION_TOOLS_PROTOCOL_GUIDANCE,
+  SESSION_TOOLS_PROTOCOL_SECTION,
+  WAIT_SESSION_TIMEOUT_HINT,
   apply,
   createSessionTools,
   type SessionToolDeps,
@@ -334,7 +337,7 @@ describe("create_session", () => {
         content: [
           {
             type: "text",
-            text: "[from session caller]\n\nfix the bug",
+            text: "[from session caller]\n\nfix the bug\n\nWhen you finish this task, report your final result or failure to session caller with message_session.",
           },
         ],
       }),
@@ -353,6 +356,36 @@ describe("create_session", () => {
     })) as Record<string, unknown>;
     expect(result.session_id).toBe("child");
     expect(result.prompt_error).toBe("model unavailable");
+  });
+
+  it("omits the report instruction when the child preset has no session tools", async () => {
+    const deps = makeDeps();
+    captureCreate(deps, { sessionId: "child", agentPreset: "minimal" });
+    const prompts: unknown[] = [];
+    deps.sessions.prompt = (async (request: unknown) => {
+      prompts.push(request);
+      return { accepted: true };
+    }) as never;
+    const tools = new Map(
+      createSessionTools(deps, ["minimal"]).map((tool) => [tool.name, tool]),
+    );
+
+    await tools.get("create_session")?.execute(
+      {
+        agent_preset: "minimal",
+        prompt: "fix the bug",
+      },
+      fakeExec(),
+    );
+
+    expect(prompts).toEqual([
+      expect.objectContaining({
+        sessionId: "child",
+        content: [
+          { type: "text", text: "[from session caller]\n\nfix the bug" },
+        ],
+      }),
+    ]);
   });
 
   it("defaults to the Scratch workspace", async () => {
@@ -533,6 +566,19 @@ describe("message_session", () => {
 });
 
 describe("wait_session", () => {
+  it("registers the result-reporting guidance with its schema", () => {
+    const tool = definitions(makeDeps()).get("wait_session");
+    expect(tool?.guidance).toEqual({
+      section: SESSION_TOOLS_PROTOCOL_SECTION,
+      order: "TOOL_SUBAGENT",
+      text: SESSION_TOOLS_PROTOCOL_GUIDANCE,
+    });
+    expect(SESSION_TOOLS_PROTOCOL_GUIDANCE).toContain("message_session");
+    expect(SESSION_TOOLS_PROTOCOL_GUIDANCE).toContain("wait_session");
+    expect(tool?.description).not.toContain("call wait_session again");
+    expect(tool?.description).toContain("do not loop on wait_session");
+  });
+
   it("waits for a running session to become idle", async () => {
     vi.useFakeTimers();
     let running = true;
@@ -593,6 +639,7 @@ describe("wait_session", () => {
       session_id: "child",
       running: true,
       timed_out: true,
+      hint: WAIT_SESSION_TIMEOUT_HINT,
     });
   });
 

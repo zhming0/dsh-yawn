@@ -182,11 +182,29 @@ function simpleTool(
   });
 }
 
+/** System-prompt section for reporting results between parent and child sessions. */
+export const SESSION_TOOLS_PROTOCOL_SECTION = "session-tools:protocol";
+
+/** Model-facing protocol for reporting results and waiting without polling. */
+export const SESSION_TOOLS_PROTOCOL_GUIDANCE = [
+  "A child session created with create_session that has these session tools reports its final result or failure with message_session: a prompt from another session begins with [from session <id>], and when that message asks you to do work, send your final result back to that session id with message_session before ending your turn.",
+  "After create_session with a prompt, the creating session can continue other work or end its turn; the child's message_session report can start a new turn when the parent is idle.",
+  "A child whose preset excludes these tools (for example minimal or chat) cannot call message_session; collect its result with wait_session, which returns its last assistant message when idle.",
+  "Use wait_session only for a short wait when the result is needed in the same turn; if it returns timed_out=true, do not loop on it.",
+].join(" ");
+
+/** Result hint when wait_session reaches its deadline. */
+export const WAIT_SESSION_TIMEOUT_HINT =
+  "The wait timed out. Do not loop on wait_session; continue other work or end your turn, then collect its report or last message later.";
+
 /**
  * Build the tool definitions once; the same stateless definitions register in
  * every eligible agent's scope.
  */
-export function createSessionTools(deps: SessionToolDeps): ToolDefinition[] {
+export function createSessionTools(
+  deps: SessionToolDeps,
+  excludedPresets: readonly string[] = DEFAULT_EXCLUDED_PRESETS,
+): ToolDefinition[] {
   const listWorkspaces = simpleTool(
     "list_workspaces",
     "List DSH workspaces with their ids, titles, paths, and session counts. Use a workspace_id with create_session.",
@@ -304,6 +322,9 @@ export function createSessionTools(deps: SessionToolDeps): ToolDefinition[] {
           : { agentPreset: args.agent_preset }),
       });
       const sessionId = created.sessionId;
+      const childPreset = created.agentPreset ?? args.agent_preset;
+      const childCanReport =
+        childPreset === undefined || !excludedPresets.includes(childPreset);
       const result: JsonRecord = {
         session_id: String(sessionId),
         ...("workspaceId" in placement
@@ -364,7 +385,9 @@ export function createSessionTools(deps: SessionToolDeps): ToolDefinition[] {
         try {
           await sendMessage(deps.sessions, {
             sessionId,
-            text: prompt,
+            text: childCanReport
+              ? childTaskText(String(agent.id), prompt)
+              : prompt,
             mode: args.mode ?? "queue",
             callerId: String(agent.id),
             signal: withTimeout(exec.signal, 30_000),
@@ -414,7 +437,7 @@ export function createSessionTools(deps: SessionToolDeps): ToolDefinition[] {
     name: "wait_session",
     host: "independent",
     description:
-      "Wait up to timeout_seconds for a session to become idle. It waits briefly after a prompt so a just-started turn is not mistaken for idle. When the session is idle, the result includes its last assistant message as untrusted text, so the caller can collect the child's answer without reading its transcript. If it reports running=true with timed_out=true, call wait_session again.",
+      "Wait up to timeout_seconds for a session to become idle. It waits briefly after a prompt so a just-started turn is not mistaken for idle. When the session is idle, the result includes its last assistant message as untrusted text, so the caller can collect the child's answer without reading its transcript, including from a child without session tools. If it reports running=true with timed_out=true, do not loop on wait_session; continue other work or end your turn and collect the result later.",
     parameters: {
       session_id: requiredTextParam("Session id to wait for."),
       timeout_seconds: integerParam(
@@ -456,6 +479,11 @@ export function createSessionTools(deps: SessionToolDeps): ToolDefinition[] {
         checks += 1;
         await sleep(500, exec.signal);
       }
+    },
+    guidance: {
+      section: SESSION_TOOLS_PROTOCOL_SECTION,
+      order: "TOOL_SUBAGENT",
+      text: SESSION_TOOLS_PROTOCOL_GUIDANCE,
     },
   });
 
@@ -508,13 +536,16 @@ export function apply(ctx: Context, config: Config): void {
       if (workspaces === undefined) {
         return;
       }
-      const tools = createSessionTools({
-        sessions: scope.sessionController,
-        models: scope.modelController,
-        sandbox: scope.sandboxManager,
-        workspaces,
-        scratchWorkspace: scope.sandboxManager.scratchWorkspace,
-      });
+      const tools = createSessionTools(
+        {
+          sessions: scope.sessionController,
+          models: scope.modelController,
+          sandbox: scope.sandboxManager,
+          workspaces,
+          scratchWorkspace: scope.sandboxManager.scratchWorkspace,
+        },
+        config.excludedPresets,
+      );
       const excluded = new Set(config.excludedPresets);
 
       const presetFor = (agent: Agent): string | undefined => {
@@ -547,6 +578,7 @@ function waitResult(
     running: row.running,
     timed_out: timedOut,
     updated_at: new Date(row.updatedAt).toISOString(),
+    ...(timedOut ? { hint: WAIT_SESSION_TIMEOUT_HINT } : {}),
   };
 }
 
@@ -656,6 +688,10 @@ async function sendMessage(
     },
     options.signal,
   );
+}
+
+function childTaskText(callerId: string, text: string): string {
+  return `${text}\n\nWhen you finish this task, report your final result or failure to session ${callerId} with message_session.`;
 }
 
 function resolvePlacement(
