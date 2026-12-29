@@ -131,6 +131,17 @@ calling session is taken from the tool execution: `create_session` and
 a session cannot message, wait for, or interrupt itself. Because they are
 native tools, they are visible only inside dsh; MCP clients cannot call them.
 
+A child created with `create_session` that has the session tools is told in
+its first prompt to report its final result or failure with `message_session`
+to the creating session. The parent can continue other work or end its turn,
+and that report can start a new turn when the parent is idle. A child created
+with an excluded preset (`minimal` or `chat`) has no `message_session`, so the
+parent collects its result with `wait_session`, which returns the child's last
+assistant message when idle. `wait_session` is for a short wait when the result
+is needed in the same turn; on timeout it returns a hint not to loop. A
+session that receives a message starting with `[from session <id>]` follows
+the same reporting rule for work sent by another session.
+
 ## What changes for the agent
 
 The tools keep their names, schemas, and prompt guidance; only where they run
