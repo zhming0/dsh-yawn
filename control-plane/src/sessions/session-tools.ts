@@ -77,9 +77,9 @@ export const SESSION_TOOLS_GUIDANCE_SECTION = "session-tools:capabilities";
 /** Model-facing summary of how session tools differ from dsh's subagent tools. */
 export const SESSION_TOOLS_GUIDANCE = [
   "Session tools manage independent top-level sessions: create_session starts one in its own sandbox with its own Web UI entry, and message_session, wait_session, and interrupt_session address it.",
+  "create_session inherits the calling session's workspace, agent preset, sandbox profile, and model unless an explicit argument overrides them; call list_workspaces, list_sandbox_profiles, or list_models only before choosing an override.",
   "Use create_session for parallel or isolated work that outlives this turn, and subagent or subagent_fork for in-turn delegation inside this session's sandbox.",
   "message_session addresses top-level sessions; send_message and the other subagent tools (list_agents, wait_agent, interrupt_agent) address only this session's subagent tree.",
-  "Call list_workspaces, list_sandbox_profiles, and list_models before create_session to choose their values.",
 ].join(" ");
 
 /** The session-controller methods these tools use. */
@@ -93,6 +93,7 @@ type ModelControl = Pick<Context["modelController"], "catalog">;
 
 /** The sandbox-manager methods these tools use. */
 interface SandboxControl {
+  getSessionProfile(sessionId: string): Promise<SessionProfileView>;
   listSandboxProfiles(): Promise<SessionProfileView>;
   setSessionProfile(
     sessionId: string,
@@ -122,6 +123,10 @@ export interface SessionToolDeps {
   workspaces: WorkspaceRegistryLike;
   /** Host directory of the Scratch workspace, used when no workspace is named. */
   scratchWorkspace: string;
+  /** Live preset service, when the composition has a preset roster. */
+  agentPresets?: AgentPresetsLike;
+  /** Live agent lookup for session-only inherited model selection. */
+  agents: Pick<Context["agents"], "get">;
 }
 
 /** A JSON object this module builds for a tool result. */
@@ -237,16 +242,16 @@ export function createSessionTools(
     name: "create_session",
     host: "independent",
     description:
-      "Create a new top-level DSH session in a workspace (Scratch by default). The session runs in its own sandbox and appears in the Web UI. Optionally send a first message; without one the session stays idle until message_session. Returns the new session_id.",
+      "Create a new top-level DSH session. It inherits the calling session's workspace, agent preset, sandbox profile, and model unless an argument overrides them; without a workspace it uses the caller's cwd, then Scratch. The session runs in its own sandbox and appears in the Web UI. Optionally send a first message; without one the session stays idle until message_session. Returns the new session_id.",
     parameters: {
       workspace_id: textParam(
-        "Workspace id from list_workspaces. Defaults to the Scratch workspace.",
+        "Workspace id from list_workspaces. Optional; overrides the inherited workspace.",
       ),
       workspace: textParam(
-        "Workspace id, title, or path, used only when workspace_id is omitted.",
+        "Workspace id, title, or path, used only when workspace_id is omitted. Overrides the inherited workspace.",
       ),
       cwd: textParam(
-        "Host directory for an ungrouped session. Prefer workspace_id; this is not a sandbox path.",
+        "Host directory for an ungrouped session. Prefer workspace_id; overrides the inherited placement and is not a sandbox path.",
       ),
       title: textParam("Title shown in the Web UI. Optional."),
       prompt: textParam(
@@ -256,10 +261,10 @@ export function createSessionTools(
         "How the first prompt enters the session: queue for its next turn, or steer to interrupt. Defaults to queue.",
       ),
       agent_preset: textParam(
-        "Agent preset id for the new session. Optional; uses the deployment default. Use a preset with these session tools if the child should report back.",
+        "Agent preset id for the new session. Optional; inherits the calling session's preset. Use a preset with these session tools if the child should report back.",
       ),
       sandbox_profile: textParam(
-        "Sandbox profile name from list_sandbox_profiles. Optional; uses the deployment default.",
+        "Sandbox profile name from list_sandbox_profiles. Optional; inherits the calling session's sandbox profile.",
       ),
       model: {
         type: "object",
@@ -272,14 +277,22 @@ export function createSessionTools(
           ),
         },
         description:
-          "Session model. Optional; uses the deployment default. Selecting a model also updates that default, as the Web UI model picker does.",
+          "Session model. Optional; inherits the calling session's model. Choosing a model also updates the deployment default, as the Web UI model picker does.",
       },
     },
     output: jsonOutput(),
     async execute(args, exec) {
       const agent = callingAgent(exec);
-      const placement = resolvePlacement(args, deps);
-      const { model, sandbox_profile: sandboxProfile, title, prompt } = args;
+      const placement = resolvePlacement(args, deps, agent);
+      const parentPreset =
+        deps.agentPresets?.composedPreset(agent.ctx) ??
+        agent.session.header.agentPreset;
+      const requestedPreset = args.agent_preset ?? parentPreset;
+      const inheritedModel =
+        args.model === undefined ? agent.model.current() : undefined;
+      const model = args.model ?? parentModelChoice(inheritedModel);
+      let sandboxProfile = args.sandbox_profile;
+      const { title, prompt } = args;
       if (
         sandboxProfile !== undefined &&
         !(await deps.sandbox.listSandboxProfiles()).profiles.some(
@@ -289,6 +302,8 @@ export function createSessionTools(
         throw new Error(
           `unknown sandbox profile "${sandboxProfile}"; call list_sandbox_profiles first`,
         );
+      } else if (sandboxProfile === undefined) {
+        sandboxProfile = await inheritedSandboxProfile(agent, deps);
       }
       if (model !== undefined) {
         const catalog: ModelCatalog = await deps.models.catalog();
@@ -317,12 +332,12 @@ export function createSessionTools(
       }
       const created = await deps.sessions.create({
         ...placement,
-        ...(args.agent_preset === undefined
+        ...(requestedPreset === undefined
           ? {}
-          : { agentPreset: args.agent_preset }),
+          : { agentPreset: requestedPreset }),
       });
       const sessionId = created.sessionId;
-      const childPreset = created.agentPreset ?? args.agent_preset;
+      const childPreset = created.agentPreset ?? requestedPreset;
       const childCanReport =
         childPreset === undefined || !excludedPresets.includes(childPreset);
       const result: JsonRecord = {
@@ -348,15 +363,15 @@ export function createSessionTools(
           settingsFailed = true;
         }
       }
-      if (model !== undefined) {
+      if (args.model !== undefined) {
         try {
           const selected = await deps.sessions.selectModel({
             sessionId,
-            provider: model.provider,
-            model: model.model,
-            ...(model.reasoning_effort === undefined
+            provider: args.model.provider,
+            model: args.model.model,
+            ...(args.model.reasoning_effort === undefined
               ? {}
-              : { reasoningEffort: model.reasoning_effort }),
+              : { reasoningEffort: args.model.reasoning_effort }),
           });
           result.model = {
             provider: selected.selected.provider,
@@ -365,6 +380,17 @@ export function createSessionTools(
               ? {}
               : { reasoning_effort: selected.selected.reasoningEffort }),
           };
+        } catch (error) {
+          result.model_error = errorMessage(error);
+          settingsFailed = true;
+        }
+      } else if (inheritedModel !== undefined) {
+        try {
+          result.model = selectInheritedModel(
+            deps.agents,
+            String(sessionId),
+            inheritedModel,
+          );
         } catch (error) {
           result.model_error = errorMessage(error);
           settingsFailed = true;
@@ -536,6 +562,9 @@ export function apply(ctx: Context, config: Config): void {
       if (workspaces === undefined) {
         return;
       }
+      const agentPresets = scope.get("agentPresets") as
+        | AgentPresetsLike
+        | undefined;
       const tools = createSessionTools(
         {
           sessions: scope.sessionController,
@@ -543,17 +572,15 @@ export function apply(ctx: Context, config: Config): void {
           sandbox: scope.sandboxManager,
           workspaces,
           scratchWorkspace: scope.sandboxManager.scratchWorkspace,
+          ...(agentPresets === undefined ? {} : { agentPresets }),
+          agents: scope.agents,
         },
         config.excludedPresets,
       );
       const excluded = new Set(config.excludedPresets);
 
-      const presetFor = (agent: Agent): string | undefined => {
-        const presets = scope.get("agentPresets") as
-          | AgentPresetsLike
-          | undefined;
-        return presets?.composedPreset(agent.ctx);
-      };
+      const presetFor = (agent: Agent): string | undefined =>
+        agentPresets?.composedPreset(agent.ctx);
 
       const allowed = (agent: Agent): boolean => {
         if (agent.session.header.origin === "subagent") {
@@ -694,6 +721,62 @@ function childTaskText(callerId: string, text: string): string {
   return `${text}\n\nWhen you finish this task, report your final result or failure to session ${callerId} with message_session.`;
 }
 
+type SessionModelChoice = {
+  provider: string;
+  model: string;
+  reasoning_effort?: string;
+};
+
+function parentModelChoice(
+  current: ReturnType<Agent["model"]["current"]>,
+): SessionModelChoice | undefined {
+  if (current === undefined) {
+    return undefined;
+  }
+  return {
+    provider: current.provider,
+    model: current.model,
+    ...(current.reasoningEffort === undefined
+      ? {}
+      : { reasoning_effort: String(current.reasoningEffort) }),
+  };
+}
+
+function selectInheritedModel(
+  agents: SessionToolDeps["agents"],
+  sessionId: string,
+  selection: NonNullable<ReturnType<Agent["model"]["current"]>>,
+): SessionModelChoice {
+  const child = agents.get(sessionId as SessionId);
+  if (child === undefined) {
+    throw new Error(
+      `session "${sessionId}" has no live agent for model inheritance`,
+    );
+  }
+  child.model.select(selection);
+  return {
+    provider: selection.provider,
+    model: selection.model,
+    ...(selection.reasoningEffort === undefined
+      ? {}
+      : { reasoning_effort: String(selection.reasoningEffort) }),
+  };
+}
+
+async function inheritedSandboxProfile(
+  agent: Agent,
+  deps: SessionToolDeps,
+): Promise<string | undefined> {
+  const parent = await deps.sandbox.getSessionProfile(String(agent.id));
+  if (parent.withoutSandbox === true || parent.selected === "") {
+    return undefined;
+  }
+  if (!parent.profiles.some((profile) => profile.name === parent.selected)) {
+    return undefined;
+  }
+  return parent.selected;
+}
+
 function resolvePlacement(
   args: {
     workspace_id?: string;
@@ -701,6 +784,7 @@ function resolvePlacement(
     cwd?: string;
   },
   deps: SessionToolDeps,
+  caller: Agent,
 ): { workspaceId: WorkspaceId } | { cwd: string } {
   const named = args.workspace_id !== undefined || args.workspace !== undefined;
   if (named && args.cwd !== undefined) {
@@ -736,6 +820,18 @@ function resolvePlacement(
   }
   if (args.cwd !== undefined) {
     return { cwd: args.cwd };
+  }
+  const own = deps.workspaces
+    .list()
+    .find((workspace) =>
+      workspace.sessionIds.some((id) => String(id) === String(caller.id)),
+    );
+  if (own !== undefined) {
+    return { workspaceId: own.id };
+  }
+  const callerCwd = caller.session.header.cwd;
+  if (callerCwd !== undefined && callerCwd !== deps.scratchWorkspace) {
+    return { cwd: callerCwd };
   }
   const scratch =
     deps.workspaces
