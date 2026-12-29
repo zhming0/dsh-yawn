@@ -219,7 +219,7 @@ export function createSessionTools(deps: SessionToolDeps): ToolDefinition[] {
     name: "create_session",
     host: "independent",
     description:
-      "Create a new top-level DSH session in a workspace (Scratch by default). The session runs in its own sandbox and appears in the Web UI. Optionally send a first message; without one the session stays idle until message_session. Returns the new session_id.",
+      "Create a new top-level DSH session in a workspace (Scratch by default). The session runs in its own sandbox and appears in the Web UI. Optional settings: workspace_id (or workspace/cwd), title, agent_preset, sandbox_profile, and model. Optionally send a first message; without one the session stays idle until message_session. Returns the new session_id.",
     parameters: {
       workspace_id: textParam(
         "Workspace id from list_workspaces. Defaults to the Scratch workspace.",
@@ -386,7 +386,7 @@ export function createSessionTools(deps: SessionToolDeps): ToolDefinition[] {
     name: "message_session",
     host: "independent",
     description:
-      "Send a message to another top-level session. mode=queue adds it to the target's inbox for its next turn; mode=steer interrupts its current turn. The message carries the calling session id so the target can reply.",
+      "Send a message to another top-level session. mode=queue adds it to the target's inbox for its next turn; mode=steer interrupts its current turn. The message carries the calling session id so the target can reply. Returns once accepted, not the reply; use wait_session to collect the target's answer.",
     parameters: {
       session_id: requiredTextParam("Target session id."),
       text: requiredTextParam("Message text."),

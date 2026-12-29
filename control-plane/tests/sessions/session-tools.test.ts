@@ -283,6 +283,20 @@ describe("capability guidance", () => {
   });
 });
 
+describe("tool descriptions", () => {
+  it("summarizes create_session settings and message_session receipts", () => {
+    const tools = definitions(makeDeps());
+    expect(tools.get("create_session")?.description).toContain("agent_preset");
+    expect(tools.get("create_session")?.description).toContain(
+      "sandbox_profile",
+    );
+    expect(tools.get("create_session")?.description).toContain("model");
+    expect(tools.get("message_session")?.description).toContain(
+      "Returns once accepted",
+    );
+  });
+});
+
 describe("list_models", () => {
   it("returns the deployment catalog", async () => {
     expect(await run(makeDeps(), "list_models", {})).toEqual(modelCatalog);

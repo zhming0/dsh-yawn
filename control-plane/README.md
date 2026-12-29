@@ -116,12 +116,14 @@ of the children it created. If discovery is needed later, the right shape is
 a `find_sessions` that takes explicit session ids (or a workspace/running
 filter), not a full listing.
 
-`create_session` can optionally set a `sandbox_profile` and a `model`
-(`provider`, `model`, and optional `reasoning_effort`) before the first
-prompt. Omitted settings use the deployment defaults: the default sandbox
-profile and the default model. Selecting a model also updates the deployment
-default, exactly as the Web UI model picker does. The two list tools expose
-the available names first.
+`create_session` can optionally set a `workspace_id` (or `workspace`/`cwd`),
+`title`, `agent_preset`, `sandbox_profile`, and a `model` (`provider`,
+`model`, and optional `reasoning_effort`) before the first prompt. Omitted
+settings use the deployment defaults: the Scratch workspace, the default
+preset, the default sandbox profile, and the default model. Selecting a model
+also updates the deployment default, exactly as the Web UI model picker does.
+The list tools (`list_workspaces`, `list_models`, and
+`list_sandbox_profiles`) expose the available names first.
 
 The tools are registered per agent, so subagents and the `minimal` and `chat`
 presets do not carry their schemas; the `session-tools` row's `excludedPresets`
