@@ -23,7 +23,34 @@ import { flush, toolsAgent } from "../support/fakes.js";
 const caller = {
   id: "caller",
   session: { header: { origin: undefined } },
+  model: { current: () => undefined },
 } as unknown as Agent;
+
+function parentAgent(
+  options: {
+    cwd?: string;
+    preset?: string;
+    model?: {
+      provider: string;
+      model: string;
+      reasoningEffort?: string;
+    };
+  } = {},
+): Agent {
+  return {
+    id: "caller",
+    session: {
+      header: {
+        origin: undefined,
+        ...(options.cwd === undefined ? {} : { cwd: options.cwd }),
+        ...(options.preset === undefined
+          ? {}
+          : { agentPreset: options.preset }),
+      },
+    },
+    model: { current: () => options.model },
+  } as unknown as Agent;
+}
 
 function fakeExec(
   agent: Agent | undefined = caller,
@@ -91,7 +118,14 @@ const modelCatalog = {
     {
       id: "deepseek",
       name: "DeepSeek",
-      models: [{ id: "deepseek-chat", name: "DeepSeek Chat" }],
+      models: [
+        { id: "deepseek-chat", name: "DeepSeek Chat" },
+        {
+          id: "deepseek-reasoner",
+          name: "DeepSeek Reasoner",
+          reasoning: { efforts: [{ id: "high", name: "High" }] },
+        },
+      ],
     },
   ],
   failures: [],
@@ -132,6 +166,11 @@ function makeDeps(
       }),
     } as unknown as SessionToolDeps["sessions"],
     sandbox: {
+      getSessionProfile: async (_sessionId: string) => ({
+        profiles: sandboxProfiles,
+        selected: "docker",
+        locked: false,
+      }),
       listSandboxProfiles: async () => ({
         profiles: sandboxProfiles,
         selected: "docker",
@@ -148,6 +187,9 @@ function makeDeps(
       environments: workspaceEnvironments,
     },
     scratchWorkspace: "/scratch",
+    agents: {
+      get: () => undefined,
+    },
   };
 }
 
@@ -283,6 +325,7 @@ describe("capability guidance", () => {
     expect(SESSION_TOOLS_GUIDANCE).toContain("message_session");
     expect(SESSION_TOOLS_GUIDANCE).toContain("send_message");
     expect(SESSION_TOOLS_GUIDANCE).toContain("subagent");
+    expect(SESSION_TOOLS_GUIDANCE).toContain("inherits");
   });
 });
 
@@ -360,7 +403,10 @@ describe("create_session", () => {
 
   it("omits the report instruction when the child preset has no session tools", async () => {
     const deps = makeDeps();
-    captureCreate(deps, { sessionId: "child", agentPreset: "minimal" });
+    const calls = captureCreate(deps, {
+      sessionId: "child",
+      agentPreset: "minimal",
+    });
     const prompts: unknown[] = [];
     deps.sessions.prompt = (async (request: unknown) => {
       prompts.push(request);
@@ -378,6 +424,7 @@ describe("create_session", () => {
       fakeExec(),
     );
 
+    expect(calls).toEqual([{ workspaceId: "ws-repo", agentPreset: "minimal" }]);
     expect(prompts).toEqual([
       expect.objectContaining({
         sessionId: "child",
@@ -388,11 +435,133 @@ describe("create_session", () => {
     ]);
   });
 
-  it("defaults to the Scratch workspace", async () => {
+  it("inherits the calling session's workspace", async () => {
     const deps = makeDeps();
     const calls = captureCreate(deps);
     await run(deps, "create_session", {});
-    expect(calls).toEqual([{ workspaceId: "ws-scratch" }]);
+    expect(calls).toEqual([{ workspaceId: "ws-repo" }]);
+  });
+
+  it("inherits the calling cwd when ungrouped, then falls back to Scratch", async () => {
+    const deps = makeDeps();
+    deps.workspaces.list = () => [scratchWorkspace];
+    const calls = captureCreate(deps);
+    await run(
+      deps,
+      "create_session",
+      {},
+      fakeExec(parentAgent({ cwd: "/tmp/work" })),
+    );
+    await run(deps, "create_session", {}, fakeExec(parentAgent()));
+    expect(calls).toEqual([
+      { cwd: "/tmp/work" },
+      { workspaceId: "ws-scratch" },
+    ]);
+  });
+
+  it("inherits the calling session's preset, sandbox profile, and model", async () => {
+    const deps = makeDeps();
+    deps.agentPresets = { composedPreset: () => "standard" };
+    const order: string[] = [];
+    const calls = captureCreate(deps, {
+      sessionId: "child",
+      agentPreset: "standard",
+    });
+    const selectInheritedModel = vi.fn(
+      (selection: {
+        provider: string;
+        model: string;
+        reasoningEffort?: string;
+      }) => {
+        order.push(
+          `model:${selection.provider}/${selection.model}/${selection.reasoningEffort ?? ""}`,
+        );
+      },
+    );
+    const getAgent = vi.fn(
+      () =>
+        ({
+          model: {
+            select: selectInheritedModel,
+            current: () => undefined,
+          },
+        }) as unknown as Agent,
+    );
+    deps.agents.get = getAgent;
+    const selectModel = vi.fn();
+    deps.sessions.selectModel = selectModel as never;
+    deps.sandbox.getSessionProfile = async () => ({
+      profiles: sandboxProfiles,
+      selected: "k8s",
+      locked: true,
+    });
+    deps.sandbox.setSessionProfile = async (
+      _sessionId: string,
+      profile: string,
+    ) => {
+      order.push(`profile:${profile}`);
+      return { profiles: sandboxProfiles, selected: profile, locked: false };
+    };
+    deps.sessions.prompt = async () => {
+      order.push("prompt");
+      return { accepted: true as const };
+    };
+
+    const result = (await run(
+      deps,
+      "create_session",
+      { prompt: "go" },
+      fakeExec(
+        parentAgent({
+          model: {
+            provider: "deepseek",
+            model: "deepseek-reasoner",
+            reasoningEffort: "high",
+          },
+        }),
+      ),
+    )) as Record<string, unknown>;
+
+    expect(calls).toEqual([
+      { workspaceId: "ws-repo", agentPreset: "standard" },
+    ]);
+    expect(order).toEqual([
+      "profile:k8s",
+      "model:deepseek/deepseek-reasoner/high",
+      "prompt",
+    ]);
+    expect(selectModel).not.toHaveBeenCalled();
+    expect(getAgent).toHaveBeenCalledWith("child");
+    expect(selectInheritedModel).toHaveBeenCalledWith({
+      provider: "deepseek",
+      model: "deepseek-reasoner",
+      reasoningEffort: "high",
+    });
+    expect(result).toMatchObject({
+      session_id: "child",
+      agent_preset: "standard",
+      sandbox_profile: "k8s",
+      model: {
+        provider: "deepseek",
+        model: "deepseek-reasoner",
+        reasoning_effort: "high",
+      },
+    });
+  });
+
+  it("inherits the header preset when no preset service is available", async () => {
+    const deps = makeDeps();
+    const calls = captureCreate(deps, {
+      sessionId: "child",
+      agentPreset: "custom",
+    });
+    await run(
+      deps,
+      "create_session",
+      {},
+      fakeExec(parentAgent({ preset: "custom" })),
+    );
+    expect(calls).toEqual([{ workspaceId: "ws-repo", agentPreset: "custom" }]);
   });
 
   it("resolves a workspace by title and passes cwd through", async () => {
@@ -469,14 +638,21 @@ describe("create_session", () => {
     });
   });
 
-  it("leaves model and profile at their defaults when omitted", async () => {
+  it("pins the inherited profile even when it matches the deployment default", async () => {
     const deps = makeDeps();
-    const setProfile = vi.fn();
+    const setProfile = vi.fn(async (_sessionId: string, profile: string) => ({
+      profiles: sandboxProfiles,
+      selected: profile,
+      locked: false,
+    }));
     const selectModel = vi.fn();
-    deps.sandbox.setSessionProfile = setProfile as never;
+    deps.sandbox.setSessionProfile = setProfile;
     deps.sessions.selectModel = selectModel as never;
-    await run(deps, "create_session", { workspace_id: "ws-repo" });
-    expect(setProfile).not.toHaveBeenCalled();
+    const result = (await run(deps, "create_session", {
+      workspace_id: "ws-repo",
+    })) as Record<string, unknown>;
+    expect(setProfile).toHaveBeenCalledWith("child", "docker");
+    expect(result.sandbox_profile).toBe("docker");
     expect(selectModel).not.toHaveBeenCalled();
   });
 

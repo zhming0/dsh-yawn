@@ -107,21 +107,25 @@ follow-ups and proactive reports. Cross-session context for the user stays a
 bounded, read-only snapshot through the existing `@` reference.
 
 A short model-facing guidance section attached to `create_session` states the
-split between these tools and dsh's subagent tools. dsh renders it only while
-the session tools are available, so excluded presets and subagents do not see
-it.
+split between these tools and dsh's subagent tools and notes that
+`create_session` inherits the caller's workspace and settings unless
+overridden. dsh renders it only while the session tools are available, so
+excluded presets and subagents do not see it.
 
 There is deliberately no list-all-sessions tool: a parent already has the ids
 of the children it created. If discovery is needed later, the right shape is
 a `find_sessions` that takes explicit session ids (or a workspace/running
 filter), not a full listing.
 
-`create_session` can optionally set a `sandbox_profile` and a `model`
+`create_session` inherits the calling session's workspace, agent preset,
+sandbox profile, and model unless the call overrides them. A caller outside
+every workspace passes its host `cwd` to the child; Scratch is the final
+fallback. The call can override placement with `workspace_id`, `workspace`, or
+`cwd`, and can set `title`, `agent_preset`, `sandbox_profile`, and `model`
 (`provider`, `model`, and optional `reasoning_effort`) before the first
-prompt. Omitted settings use the deployment defaults: the default sandbox
-profile and the default model. Selecting a model also updates the deployment
-default, exactly as the Web UI model picker does. The two list tools expose
-the available names first.
+prompt. Passing an explicit `model` also updates the deployment default,
+exactly as the Web UI model picker does; inheriting the caller's model records
+it only on the child. The list tools expose the available override values.
 
 The tools are registered per agent, so subagents and the `minimal` and `chat`
 presets do not carry their schemas; the `session-tools` row's `excludedPresets`
