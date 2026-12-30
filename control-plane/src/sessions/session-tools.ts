@@ -46,6 +46,14 @@ import { isRecord } from "../core/validation.js";
 import type { SessionProfileView } from "../sandbox/session-profile-remote.js";
 import { registerPerAgentTools } from "../tools/per-agent.js";
 import {
+  createSessionReader,
+  READER_TOOL_TIMEOUT_MS,
+  type ReaderSessionQuery,
+  type ReaderSessionSearch,
+  type ReaderSubagentRuntime,
+  type ReadSessionResult,
+} from "./session-reader.js";
+import {
   defineTool,
   type ToolDefinition,
   type ToolRunContext,
@@ -121,6 +129,12 @@ export interface SessionToolDeps {
   models: ModelControl;
   sandbox: SandboxControl;
   workspaces: WorkspaceRegistryLike;
+  readSession: (request: {
+    agent: Agent;
+    sessionId: SessionId;
+    question?: string;
+    signal: AbortSignal;
+  }) => Promise<ReadSessionResult>;
   /** Host directory of the Scratch workspace, used when no workspace is named. */
   scratchWorkspace: string;
   /** Live preset service, when the composition has a preset roster. */
@@ -533,6 +547,46 @@ export function createSessionTools(
     },
   });
 
+  const readSession = defineTool({
+    name: "read_session",
+    host: "independent",
+    description:
+      "Read another top-level session by id through a read-only reader subagent and return a concise answer with event seq citations. The question is what to find or answer in that session, taken from the user's request; omit it for a general orientation summary of the session's goal, state, decisions, and open items. The reader searches the target session and reads exact events, so it works for long or compacted sessions.",
+    parameters: {
+      session_id: requiredTextParam("Target session id."),
+      question: textParam(
+        "What to find or answer in the target session, derived from the user's request. Optional; omit for a general orientation summary.",
+      ),
+    },
+    output: jsonOutput(),
+    timeoutMs: READER_TOOL_TIMEOUT_MS,
+    async execute(args, exec) {
+      const agent = callingAgent(exec);
+      const { session_id: targetId, question } = args;
+      const sessionId = targetSessionId(targetId, agent, "read");
+      const row = await findSession(
+        deps.sessions,
+        sessionId,
+        withTimeout(exec.signal, 10_000),
+      );
+      if (row === undefined) {
+        throw new Error(`session "${targetId}" not found`);
+      }
+      if (row.origin === "subagent") {
+        throw new Error(
+          `session "${targetId}" is a subagent; its parent session manages it`,
+        );
+      }
+      const result = await deps.readSession({
+        agent,
+        sessionId,
+        ...(question === undefined ? {} : { question }),
+        signal: exec.signal,
+      });
+      return result as unknown as JsonValue;
+    },
+  });
+
   return [
     listWorkspaces,
     listModels,
@@ -541,6 +595,7 @@ export function createSessionTools(
     messageSessionTool,
     waitSession,
     interruptSession,
+    readSession,
   ];
 }
 
@@ -554,6 +609,8 @@ export function apply(ctx: Context, config: Config): void {
       "workspaceRegistry",
       "sandboxManager",
       "modelController",
+      "subagents",
+      "sessionQuery",
     ],
     (scope) => {
       const workspaces = scope.get("workspaceRegistry") as
@@ -565,12 +622,27 @@ export function apply(ctx: Context, config: Config): void {
       const agentPresets = scope.get("agentPresets") as
         | AgentPresetsLike
         | undefined;
+      const reader = createSessionReader({
+        subagents: scope.get("subagents") as ReaderSubagentRuntime,
+        query: scope.get("sessionQuery") as ReaderSessionQuery,
+        search: () =>
+          scope.get("sessionSearch") as ReaderSessionSearch | undefined,
+        onAgentCreated: (listener) =>
+          scope.on("agent/created", ({ agent }) => listener(agent)),
+      });
       const tools = createSessionTools(
         {
           sessions: scope.sessionController,
           models: scope.modelController,
           sandbox: scope.sandboxManager,
           workspaces,
+          readSession: (request) =>
+            reader.read(
+              request.agent,
+              request.sessionId,
+              request.question,
+              request.signal,
+            ),
           scratchWorkspace: scope.sandboxManager.scratchWorkspace,
           ...(agentPresets === undefined ? {} : { agentPresets }),
           agents: scope.agents,
