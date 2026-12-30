@@ -6,9 +6,10 @@
  * sessions instead: each one has its own sandbox, appears in the Web UI, and
  * survives the turn that created it. A session can list workspaces and
  * sandbox profiles, create a child session, send it a message, wait for it to
- * become idle, and interrupt its active turn. The child reports a result back with
- * `message_session`; these tools deliberately never return another session's
- * transcript, because that would merge untrusted context into the caller.
+ * become idle, interrupt its active turn, read it through a reader subagent,
+ * and archive it. The child reports a result back with `message_session`;
+ * these tools deliberately never return another session's transcript, because
+ * that would merge untrusted context into the caller.
  *
  * The tools are registered per agent rather than globally, so subagents and
  * preset-excluded agents (the stock `minimal` and `chat` presets by default)
@@ -19,7 +20,8 @@
  * The calling agent is taken from the tool execution, not from an argument:
  * `message_session` and `create_session` prepend `[from session <id>]` so the
  * target can answer, and `message_session`, `wait_session`, and
- * `interrupt_session` reject the calling session itself.
+ * `interrupt_session`, `read_session`, and `archive_session` reject the calling
+ * session itself.
  *
  * @module @zhming0/dsh-yawn/session-tools
  */
@@ -115,6 +117,10 @@ interface WorkspaceRegistryLike {
   readonly environments: {
     mainDirectory(id: string): string;
   };
+  archiveSession(
+    sessionId: SessionId,
+    options?: { stopActivity?: boolean },
+  ): Promise<void>;
 }
 
 interface WorkspaceLike {
@@ -215,6 +221,10 @@ export const SESSION_TOOLS_PROTOCOL_GUIDANCE = [
 /** Result hint when wait_session reaches its deadline. */
 export const WAIT_SESSION_TIMEOUT_HINT =
   "The wait timed out. Do not loop on wait_session; continue other work or end your turn, then collect its report or last message later.";
+
+/** Result hint when archive_session refuses a target with running work. */
+export const ARCHIVE_SESSION_ACTIVE_HINT =
+  "The session has running work. Call archive_session again with stop_activity=true to stop that work and archive it.";
 
 /**
  * Build the tool definitions once; the same stateless definitions register in
@@ -587,6 +597,61 @@ export function createSessionTools(
     },
   });
 
+  const archiveSession = defineTool({
+    name: "archive_session",
+    host: "independent",
+    description:
+      "Archive another top-level session, hiding it from the Web UI and releasing its sandbox. Archiving destroys the session's sandbox and workspace files, including uncommitted and unpushed work; unarchiving in the Web UI does not restore them. By default the target must have no running work; set stop_activity=true to stop its active turn, subagents, background jobs, and scheduled reminders and archive it anyway. Archiving a root session releases its whole subagent tree. Use only when the user asks to archive the session.",
+    parameters: {
+      session_id: requiredTextParam("Target session id."),
+      stop_activity: {
+        type: "boolean",
+        description:
+          "Stop the target's running work (active turn, subagents, background jobs, scheduled reminders) and archive instead of refusing. Defaults to false.",
+      },
+    },
+    output: jsonOutput(),
+    async execute(args, exec) {
+      const agent = callingAgent(exec);
+      const { session_id: targetId, stop_activity: stopActivity } = args;
+      const sessionId = targetSessionId(targetId, agent, "archive");
+      const row = await findSession(
+        deps.sessions,
+        sessionId,
+        withTimeout(exec.signal, 10_000),
+      );
+      if (row === undefined) {
+        throw new Error(`session "${targetId}" not found`);
+      }
+      if (row.origin === "subagent") {
+        throw new Error(
+          `session "${targetId}" is a subagent; its parent session manages it`,
+        );
+      }
+      try {
+        if (stopActivity === true) {
+          await deps.workspaces.archiveSession(sessionId, {
+            stopActivity: true,
+          });
+        } else {
+          await deps.workspaces.archiveSession(sessionId);
+        }
+      } catch (error) {
+        const activity = activeSessionActivity(error);
+        if (activity === undefined) {
+          throw error;
+        }
+        return {
+          archived: false,
+          session_id: targetId,
+          active: activity,
+          hint: ARCHIVE_SESSION_ACTIVE_HINT,
+        };
+      }
+      return { archived: true, session_id: targetId };
+    },
+  });
+
   return [
     listWorkspaces,
     listModels,
@@ -596,6 +661,7 @@ export function createSessionTools(
     waitSession,
     interruptSession,
     readSession,
+    archiveSession,
   ];
 }
 
@@ -758,6 +824,44 @@ async function findSession(
 ): Promise<SessionSummary | undefined> {
   const value = await sessions.list({}, signal);
   return value.items.find((row) => String(row.sessionId) === String(sessionId));
+}
+
+/**
+ * The activity families from a workspace registry archive refusal. Other
+ * errors have no activity array and surface as themselves.
+ */
+function activeSessionActivity(error: unknown): JsonRecord[] | undefined {
+  if (
+    !isRecord(error) ||
+    !Array.isArray(error.activity) ||
+    error.activity.length === 0
+  ) {
+    return undefined;
+  }
+  const activities: JsonRecord[] = [];
+  for (const entry of error.activity) {
+    if (!isRecord(entry) || typeof entry.kind !== "string") {
+      return undefined;
+    }
+    const activity: JsonRecord = { kind: entry.kind };
+    if (Array.isArray(entry.items)) {
+      const items: JsonRecord[] = [];
+      for (const item of entry.items) {
+        if (!isRecord(item) || typeof item.id !== "string") {
+          continue;
+        }
+        items.push({
+          id: item.id,
+          ...(typeof item.label === "string" ? { label: item.label } : {}),
+        });
+      }
+      if (items.length > 0) {
+        activity.items = items;
+      }
+    }
+    activities.push(activity);
+  }
+  return activities;
 }
 
 async function sendMessage(
