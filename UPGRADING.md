@@ -10,7 +10,7 @@ heading. The normal upgrade procedure is in
 ([Kubernetes](docs/runners/kubernetes.md) and
 [Buildkite](docs/runners/buildkite.md)).
 
-## Unreleased
+## 2026.12.31-1044846
 
 ### Native Remote connection disabled
 
