@@ -16,6 +16,7 @@ import {
   errorStyle,
   introStyle,
   loadingStyle,
+  messageStyle,
   sectionStyle,
   titleStyle,
 } from "./settings-page-style.js";
@@ -131,6 +132,7 @@ interface FormModalProps {
   submitDisabled: boolean;
   submitLabel: string;
   footerStart?: ReactNode;
+  footerNote?: ReactNode;
   onSubmit: (event: FormEvent<HTMLFormElement>) => void;
   onCancel: () => void;
   children: ReactNode;
@@ -146,10 +148,28 @@ export function FormModal({
   submitDisabled,
   submitLabel,
   footerStart,
+  footerNote,
   onSubmit,
   onCancel,
   children,
 }: FormModalProps) {
+  const actions = (
+    <>
+      {footerStart}
+      <Button type="button" disabled={busy} onClick={onCancel}>
+        Cancel
+      </Button>
+      <Button
+        type="submit"
+        form={formId}
+        variant="primary"
+        disabled={submitDisabled}
+      >
+        {submitLabel}
+      </Button>
+    </>
+  );
+
   return (
     <Modal
       open={open}
@@ -162,20 +182,29 @@ export function FormModal({
       {...(description === undefined ? {} : { description })}
       closeLabel="Close"
       footer={
-        <>
-          {footerStart}
-          <Button type="button" disabled={busy} onClick={onCancel}>
-            Cancel
-          </Button>
-          <Button
-            type="submit"
-            form={formId}
-            variant="primary"
-            disabled={submitDisabled}
+        footerNote === undefined ? (
+          actions
+        ) : (
+          <div
+            style={{
+              display: "flex",
+              flexDirection: "column",
+              gap: 8,
+              width: "100%",
+            }}
           >
-            {submitLabel}
-          </Button>
-        </>
+            <span style={{ ...messageStyle, fontSize: 12 }}>{footerNote}</span>
+            <div
+              style={{
+                display: "flex",
+                justifyContent: "flex-end",
+                gap: 8,
+              }}
+            >
+              {actions}
+            </div>
+          </div>
+        )
       }
     >
       <form id={formId} onSubmit={onSubmit} style={dialogFormStyle}>

@@ -116,37 +116,44 @@ export function ProfileCard({
             </div>
           </div>
         </div>
-        {profile.locked ? null : (
+        {profile.locked || confirming ? null : (
           <div style={{ display: "flex", gap: 6, flex: "none" }}>
-            {confirming ? (
-              <ConfirmActions
-                prompt="Delete this profile?"
-                promptStyle={{ ...secondaryTextStyle, alignSelf: "center" }}
-                confirmAriaLabel={`Confirm delete ${profile.name}`}
-                disabled={disabled}
-                onCancel={onCancelDelete}
-                onConfirm={onConfirmDelete}
-              />
-            ) : (
-              <>
-                <SmallButton
-                  label="Edit"
-                  variant="outline"
-                  disabled={disabled}
-                  onClick={onEdit}
-                  ariaLabel={`Edit ${profile.name}`}
-                />
-                <SmallButton
-                  label="Delete"
-                  disabled={disabled}
-                  onClick={onDelete}
-                  ariaLabel={`Delete ${profile.name}`}
-                />
-              </>
-            )}
+            <SmallButton
+              label="Edit"
+              variant="outline"
+              disabled={disabled}
+              onClick={onEdit}
+              ariaLabel={`Edit ${profile.name}`}
+            />
+            <SmallButton
+              label="Delete"
+              disabled={disabled}
+              onClick={onDelete}
+              ariaLabel={`Delete ${profile.name}`}
+            />
           </div>
         )}
       </div>
+      {confirming ? (
+        <div
+          style={{
+            display: "flex",
+            alignItems: "center",
+            gap: 8,
+            padding: "10px 14px",
+            borderTop: "1px solid var(--dsw-alias-border-l2)",
+          }}
+        >
+          <ConfirmActions
+            prompt="Delete profile? Existing sessions using it may not resume."
+            promptStyle={{ ...secondaryTextStyle, flex: 1 }}
+            confirmAriaLabel={`Confirm delete ${profile.name}`}
+            disabled={disabled}
+            onCancel={onCancelDelete}
+            onConfirm={onConfirmDelete}
+          />
+        </div>
+      ) : null}
       {rows.length > 0 ? (
         <dl
           style={{
