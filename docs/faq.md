@@ -63,8 +63,9 @@ still there and setup does not run again. Kubernetes rebuilds the pod around
 the surviving volume, so the next prompt gets a new machine with the same
 `/workspace`, and setup runs again there to put back what the repository
 declares. After seven days idle it is deleted.
-Archiving a session in the Web UI skips the clock: its sandbox and storage are
-deleted at once, and the session can never run again.
+Archiving a session skips the clock: its sandbox and storage are deleted at
+once. Unarchiving keeps the session log but does not restore the sandbox, so
+the next turn starts in a fresh sandbox.
 Details: [`control-plane/README.md`](../control-plane/README.md#idle-and-hibernation).
 
 ### What happens if a sandbox cannot hibernate?

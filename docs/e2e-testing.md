@@ -250,6 +250,11 @@ Workspace and the Scratch Workspace.
    covers the other branch: the new header cwd must stay the Workspace's host
    anchor, not `/workspace/repository`, and the session must attach to the
    Workspace.
+6. Ask the caller to call `archive_session` on a child session id. The result
+   must contain `archived: true`, the session must leave the sidebar's default
+   view, and the control plane must release its sandbox. If the child is
+   running, the plain call must return `archived: false` with its active work;
+   retrying with `stop_activity: true` must archive it.
 
 ### PTC mode
 

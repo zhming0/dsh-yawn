@@ -7,6 +7,7 @@ import type { ToolDefinition, ToolRunContext } from "@deepseek-ai/dsh-tools";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import {
+  ARCHIVE_SESSION_ACTIVE_HINT,
   Config,
   DEFAULT_EXCLUDED_PRESETS,
   SESSION_TOOLS_GUIDANCE,
@@ -137,6 +138,10 @@ function makeDeps(
     create?: () => Promise<{ sessionId: string; agentPreset?: string }>;
     prompt?: () => Promise<{ accepted: true }>;
     readSession?: SessionToolDeps["readSession"];
+    archiveSession?: (
+      sessionId: string,
+      options?: { stopActivity?: boolean },
+    ) => Promise<void>;
   } = {},
 ): SessionToolDeps {
   return {
@@ -186,6 +191,7 @@ function makeDeps(
     workspaces: {
       list: () => [repoWorkspace, scratchWorkspace],
       environments: workspaceEnvironments,
+      archiveSession: overrides.archiveSession ?? (async () => {}),
     },
     readSession:
       overrides.readSession ??
@@ -958,6 +964,106 @@ describe("read_session", () => {
   });
 });
 
+describe("archive_session", () => {
+  it("archives another session", async () => {
+    const calls: unknown[][] = [];
+    const deps = makeDeps({
+      list: listingOf(oneRow({ sessionId: "target" })),
+    });
+    deps.workspaces.archiveSession = async (...args) => {
+      calls.push(args);
+    };
+    expect(
+      await run(deps, "archive_session", { session_id: "target" }),
+    ).toEqual({ archived: true, session_id: "target" });
+    expect(calls).toEqual([["target"]]);
+  });
+
+  it("stops running work when stop_activity is true", async () => {
+    const calls: unknown[][] = [];
+    const deps = makeDeps({
+      list: listingOf(oneRow({ sessionId: "target", running: true })),
+    });
+    deps.workspaces.archiveSession = async (...args) => {
+      calls.push(args);
+    };
+    expect(
+      await run(deps, "archive_session", {
+        session_id: "target",
+        stop_activity: true,
+      }),
+    ).toEqual({ archived: true, session_id: "target" });
+    expect(calls).toEqual([["target", { stopActivity: true }]]);
+  });
+
+  it("returns the running work when the target is active", async () => {
+    const deps = makeDeps({
+      list: listingOf(oneRow({ sessionId: "target", running: true })),
+    });
+    deps.workspaces.archiveSession = async () => {
+      throw Object.assign(new Error("cannot archive session: active"), {
+        activity: [
+          { kind: "turn" },
+          { kind: "job", items: [{ id: "job-1", label: "tests" }] },
+        ],
+      });
+    };
+    expect(
+      await run(deps, "archive_session", { session_id: "target" }),
+    ).toEqual({
+      archived: false,
+      session_id: "target",
+      active: [
+        { kind: "turn" },
+        { kind: "job", items: [{ id: "job-1", label: "tests" }] },
+      ],
+      hint: ARCHIVE_SESSION_ACTIVE_HINT,
+    });
+  });
+
+  it("rethrows other archive failures", async () => {
+    const deps = makeDeps({
+      list: listingOf(oneRow({ sessionId: "target" })),
+    });
+    deps.workspaces.archiveSession = async () => {
+      throw new Error("storage unavailable");
+    };
+    await expect(
+      run(deps, "archive_session", { session_id: "target" }),
+    ).rejects.toThrow(/storage unavailable/);
+  });
+
+  it("rejects an unknown target before archiving", async () => {
+    const archiveSession = vi.fn(async () => {});
+    const deps = makeDeps({ list: listingOf(), archiveSession });
+    await expect(
+      run(deps, "archive_session", { session_id: "missing" }),
+    ).rejects.toThrow(/not found/);
+    expect(archiveSession).not.toHaveBeenCalled();
+  });
+
+  it("rejects a subagent target before archiving", async () => {
+    const archiveSession = vi.fn(async () => {});
+    const deps = makeDeps({
+      list: listingOf(oneRow({ sessionId: "sub", origin: "subagent" })),
+      archiveSession,
+    });
+    await expect(
+      run(deps, "archive_session", { session_id: "sub" }),
+    ).rejects.toThrow(/subagent/);
+    expect(archiveSession).not.toHaveBeenCalled();
+  });
+
+  it("refuses to archive itself", async () => {
+    const archiveSession = vi.fn(async () => {});
+    const deps = makeDeps({ archiveSession });
+    await expect(
+      run(deps, "archive_session", { session_id: "caller" }),
+    ).rejects.toThrow(/itself/);
+    expect(archiveSession).not.toHaveBeenCalled();
+  });
+});
+
 interface Harness {
   ctx: Context;
   agent: Agent;
@@ -986,6 +1092,7 @@ function makeHarness(
   ctx.provide("workspaceRegistry", {
     list: () => [repoWorkspace, scratchWorkspace],
     environments: workspaceEnvironments,
+    archiveSession: async () => {},
   });
   ctx.provide("sandboxManager", { scratchWorkspace: "/scratch" });
   ctx.provide("subagents", {});
@@ -1013,7 +1120,7 @@ describe("apply", () => {
       source: "startup",
     });
     await flush();
-    expect(harness.registered).toHaveLength(8);
+    expect(harness.registered).toHaveLength(9);
 
     harness.selectPreset("minimal");
     harness.ctx.emit("tools/change");
@@ -1023,7 +1130,7 @@ describe("apply", () => {
     harness.selectPreset("standard");
     harness.ctx.emit("tools/change");
     await flush();
-    expect(harness.registered).toHaveLength(8);
+    expect(harness.registered).toHaveLength(9);
   });
 
   it("skips subagents", async () => {
@@ -1044,7 +1151,7 @@ describe("apply", () => {
     harness.agents.push(harness.agent);
     apply(harness.ctx, { excludedPresets: ["minimal"] });
     await flush();
-    expect(harness.registered).toHaveLength(8);
+    expect(harness.registered).toHaveLength(9);
 
     harness.ctx.emit("agent/disposed", { agent: harness.agent });
     expect(harness.registered).toEqual([]);

@@ -95,12 +95,12 @@ new one starts.
 ### Session tools
 
 Every top-level session outside the excluded presets (`minimal` and `chat`)
-can also manage other sessions with eight native tools: `list_workspaces`,
+can also manage other sessions with nine native tools: `list_workspaces`,
 `list_models`, `list_sandbox_profiles`, `create_session`, `message_session`,
-`wait_session`, `interrupt_session`, and `read_session`. They act on ordinary
-top-level sessions — each has its own sandbox and appears in the Web UI — not
-on subagents, which stay inside the parent's turn and sandbox. The tools do
-not delete or archive sessions.
+`wait_session`, `interrupt_session`, `read_session`, and `archive_session`.
+They act on ordinary top-level sessions — each has its own sandbox and appears
+in the Web UI — not on subagents, which stay inside the parent's turn and
+sandbox. The tools do not delete sessions.
 
 `read_session` reads another session by id through a read-only reader subagent.
 The caller supplies a question derived from the user's request, or omits it for
@@ -112,6 +112,15 @@ last assistant message once it is idle, capped and marked untrusted, while
 `message_session` remains for follow-ups and proactive reports. Cross-session
 context for the user stays a bounded, read-only snapshot through the existing
 `@` reference.
+
+`archive_session` archives another top-level session. A target with running
+work is refused with its activity list; pass `stop_activity: true` to stop the
+active turn, subagents, background jobs, and scheduled reminders and archive
+anyway. It cannot archive the calling session or a subagent. Archiving hides
+the session in the Web UI and, because this control plane releases archived
+sessions' sandboxes, destroys its sandbox and workspace files; uncommitted or
+unpushed work is lost, and unarchiving does not restore the files. The tool
+does not unarchive.
 
 A short model-facing guidance section attached to `create_session` states the
 split between these tools and dsh's subagent tools and notes that
@@ -139,9 +148,9 @@ presets do not carry their schemas; the `session-tools` row's `excludedPresets`
 list (default `[minimal, chat]`) chooses the presets that go without them. The
 calling session is taken from the tool execution: `create_session` and
 `message_session` prefix the target's message with `[from session <id>]`, and
-a session cannot message, wait for, interrupt, or read itself. Because they
-are native tools, they are visible only inside dsh; MCP clients cannot call
-them.
+a session cannot message, wait for, interrupt, read, or archive itself.
+Because they are native tools, they are visible only inside dsh; MCP clients
+cannot call them.
 
 A child created with `create_session` that has the session tools is told in
 its first prompt to report its final result or failure with `message_session`
@@ -424,17 +433,20 @@ a new one. The pipeline shape and the limits are described in
 
 ### Archived sessions
 
-Archiving a session in the Web UI is one-way: dsh keeps the session log but
-offers no unarchive, so the session can never run again. When the host's
-workspace registry reports an archived session, this control plane destroys that
-session's sandbox — container or claim, workspace storage included — and drops
-its record, instead of holding both until `expiresAfterMs`. Subagent sessions
-share the root session's sandbox, so releasing the root releases the whole
-subagent tree; the children could not resume afterward anyway, because the
-sidebar hides subagent-origin sessions. Commit and push work you still need
-before archiving; the release also waits out a turn that is still running,
-whatever session in the tree opened it. Outside the Web profile no workspace
-registry exists, and sessions stay on the ordinary idle and expiry path.
+Archiving a session — from the Web UI or `archive_session` — keeps the session
+log and marks the session archived. When the host's workspace registry reports
+an archived session, this control plane destroys that session's sandbox —
+container or claim, workspace storage included — and drops its record, instead
+of holding both until `expiresAfterMs`. dsh can unarchive the session, but the
+release has already destroyed its sandbox and workspace storage; a later turn
+provisions a new sandbox instead of restoring the archived session's files.
+Subagent sessions share the root session's sandbox, so releasing the root
+releases the whole subagent tree; the children could not resume afterward
+anyway, because the sidebar hides subagent-origin sessions. Commit and push
+work you still need before archiving; the release also waits out a turn that
+is still running, whatever session in the tree opened it. Outside the Web
+profile no workspace registry exists, and sessions stay on the ordinary idle
+and expiry path.
 
 A session in the [Scratch Workspace](#the-scratch-workspace) has no repository
 and skips the rest of this lookup. For a Web Workspace created by this package,

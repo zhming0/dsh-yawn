@@ -148,7 +148,7 @@ interface WorkspaceRegistryLike {
   ): Promise<{ defaultEnvironmentId: string }>;
   list(): Array<{ defaultEnvironmentId: string; title: string }>;
   readonly environments: { mainDirectory(id: string): string };
-  /** Sessions archived in the Web UI; dsh offers no unarchive, so the set only grows. */
+  /** Sessions archived in the Web UI; releasing their sandboxes is not undone by a later unarchive. */
   readonly archivedSessionIds: readonly string[];
 }
 
