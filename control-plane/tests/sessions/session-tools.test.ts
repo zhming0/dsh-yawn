@@ -716,7 +716,7 @@ describe("create_session", () => {
 });
 
 describe("message_session", () => {
-  it("prefixes the caller id and forwards the mode", async () => {
+  it("defaults to steer and prefixes the caller id", async () => {
     const prompts: unknown[] = [];
     const deps = makeDeps();
     deps.sessions.prompt = (async (request: unknown) => {
@@ -728,7 +728,6 @@ describe("message_session", () => {
       await run(deps, "message_session", {
         session_id: "child",
         text: "status?",
-        mode: "steer",
       }),
     ).toEqual({ accepted: true, session_id: "child" });
     expect(prompts).toEqual([
@@ -738,6 +737,22 @@ describe("message_session", () => {
         content: [{ type: "text", text: "[from session caller]\n\nstatus?" }],
       }),
     ]);
+  });
+
+  it("forwards an explicit queue mode", async () => {
+    const prompts: unknown[] = [];
+    const deps = makeDeps();
+    deps.sessions.prompt = (async (request: unknown) => {
+      prompts.push(request);
+      return { accepted: true };
+    }) as never;
+
+    await run(deps, "message_session", {
+      session_id: "child",
+      text: "status?",
+      mode: "queue",
+    });
+    expect(prompts).toEqual([expect.objectContaining({ mode: "queue" })]);
   });
 
   it("refuses to message itself", async () => {

@@ -152,6 +152,10 @@ a session cannot message, wait for, interrupt, read, or archive itself.
 Because they are native tools, they are visible only inside dsh; MCP clients
 cannot call them.
 
+`message_session` defaults to `mode: "steer"`, interrupting the target's active
+turn; pass `mode: "queue"` to add the message to its inbox for the next turn.
+`create_session`'s optional first `prompt` defaults to `mode: "queue"`.
+
 A child created with `create_session` that has the session tools is told in
 its first prompt to report its final result or failure with `message_session`
 to the creating session. The parent can continue other work or end its turn,

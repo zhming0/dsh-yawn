@@ -459,12 +459,12 @@ export function createSessionTools(
     name: "message_session",
     host: "independent",
     description:
-      "Send a message to another top-level session. mode=queue adds it to the target's inbox for its next turn; mode=steer interrupts its current turn. The message carries the calling session id so the target can reply.",
+      "Send a message to another top-level session. mode=steer (the default) interrupts the target's current turn; mode=queue adds it to the target's inbox for its next turn. The message carries the calling session id so the target can reply.",
     parameters: {
       session_id: requiredTextParam("Target session id."),
       text: requiredTextParam("Message text."),
       mode: modeParam(
-        "queue adds the message to the target's inbox for its next turn; steer interrupts its current turn. Defaults to queue.",
+        "steer interrupts the target's current turn; queue adds the message to its inbox for its next turn. Defaults to steer.",
       ),
     },
     output: jsonOutput(),
@@ -475,7 +475,7 @@ export function createSessionTools(
       await sendMessage(deps.sessions, {
         sessionId,
         text,
-        mode: mode ?? "queue",
+        mode: mode ?? "steer",
         callerId: String(agent.id),
         signal: withTimeout(exec.signal, 30_000),
       });
