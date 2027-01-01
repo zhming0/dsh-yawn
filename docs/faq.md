@@ -19,6 +19,17 @@ Docker daemon.
 - The Web UI's edits persist into `/data/.dsh/profiles/web/cordis.patch.yml`
   inside the container if you would rather edit them directly.
 
+### When should I use a separate session instead of a subagent?
+
+Use a **subagent** when it needs to see your current checkout, including
+uncommitted edits. It works in the parent session's sandbox during the
+current turn. For example, ask it to review a change you just made.
+
+Use a **separate coding session** when the task needs its own checkout or
+a different runner. For example, ask one agent to reproduce a bug on Linux
+and another on Windows. Each session has its own sandbox and appears in the
+Web UI, so you can follow up directly even after the parent turn ends.
+
 ### How do users sign in?
 
 Set `DSH_YAWN_PASSCODE` (Docker) or `auth.passcode` (Helm), open the control
@@ -91,6 +102,12 @@ Runners outside the cluster reach the same listener through a `/tunnel` path on
 the Ingress that fronts the Web UI.
 Details: [`runners/kubernetes.md`](runners/kubernetes.md#security-model),
 [`control-plane/README.md`](../control-plane/README.md#tunnel).
+
+### Why a distribution instead of just a dsh plugin?
+
+The plugin coordinates sessions on the control plane, but commands and file
+edits happen inside each sandbox. That requires a runner in every sandbox,
+so DSH Yawn ships the control plane and runner together.
 
 ### Can I still install plugins?
 

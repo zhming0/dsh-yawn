@@ -5,9 +5,8 @@
 </p>
 
 <p align="center">
-  <strong>Always-on DeepSeek Harness for the web.</strong><br>
-  A self-hosted distribution: deploy it once, open it from any browser, and
-  every session runs in its own sandbox.
+  <strong>Always-on, self-hosted DeepSeek Harness</strong><br>
+  Run agents in parallel, with a separate sandbox for every coding session.
 </p>
 
 <p align="center">
@@ -21,58 +20,45 @@ https://github.com/user-attachments/assets/a3153712-b86d-4bc5-aacd-d93ce32a0627
 
 ## Why
 
-[DeepSeek Harness](https://www.npmjs.com/package/@deepseek-ai/dsh) is a great
-harness, but it assumes it runs on your laptop: every session shares your
-operating system, so you have to watch what the agents do, keep the machine
-awake, and live with the scale of one machine. DSH Yawn splits dsh in two: the
-harness itself runs on a server you keep on, and everything the agent does runs
-in a sandbox of its own. Hence the name: you can lay back and yawn :)
+Run [DeepSeek Harness](https://www.npmjs.com/package/@deepseek-ai/dsh) on
+your laptop and you have to keep it awake. Add more agents and they compete
+for the same CPU and memory. You end up watching terminals and passing
+results from one agent to another.
 
-|                                               | dsh on your laptop          | DSH Yawn                                                                          |
-| --------------------------------------------- | --------------------------- | --------------------------------------------------------------------------------- |
-| dsh itself (Web UI, sessions, model calls)    | your laptop                 | an always-on server: a VM or a Kubernetes cluster                                 |
-| The agent's work (shell commands, file edits) | your laptop                 | a sandbox per session: a Docker container, a Kubernetes pod, or a Buildkite build |
-| Where you open it                             | that laptop                 | any browser, after signing in                                                     |
-| Many sessions at once                         | share one OS, CPU, and disk | one sandbox each, on your VM, cluster, or Buildkite agents                        |
-| Starting on a repository                      | your local checkout         | paste a URL; the sandbox clones it and runs `.agents/setup`                       |
-| Secrets                                       | your shell environment      | a store on the server, pushed to a sandbox before commands                        |
+**One developer. A fleet of agents.**
 
-## What's in the distribution
+Host DSH Yawn on a server and your agents keep working while you're away.
+Run as many sessions as your infrastructure allows, and pick up where you
+left off from any browser.
 
-- Control-plane and runner images, released and tested together, and a Helm
-  chart.
-- dsh's Web UI, with its file, shell, and search tools running in the session's
-  sandbox.
-- Sandbox backends: Docker, Kubernetes
-  [agent-sandbox](https://github.com/kubernetes-sigs/agent-sandbox) with warm
-  pools, and Buildkite, whose sandboxes run on Linux, macOS, or Windows.
-- Sign-in with a built-in passcode, or OIDC through the identity provider you
-  configure in the Helm chart.
-- Web UI pages for sandbox profiles and idle timers, secrets, AGENTS.md
-  instructions, notifications, MCP servers, and plugins, applied without a
-  restart.
-- In every session: a Sandbox tab, a file browser, and a terminal.
+*Close the lid and yawn.*
+
+## Features
+
+- 🧭 **Cross-session delegation** — Agents can start independent sessions, assign tasks, and collect results.
+- 📦 **Per-session sandboxes** — Give each coding session its own Docker container, Kubernetes pod, or Buildkite build.
+- 🌐 **Cross-platform runners** — Run on Linux, macOS, or Windows via Buildkite.
+- 🛠️ **Repository-first workspaces** — Choose a repo, not a local folder. Each sandbox gets its own checkout.
+- 💤 **Hibernation** — Idle sessions on Docker and Kubernetes hibernate to free up compute.
+- 📝 **Agent instructions** — Add global or workspace rules in the Web UI on top of your repo's `AGENTS.md`.
+- 🔌 **MCP** — Configure servers once and choose which ones to use per session.
+- 🔑 **Secrets** — Set credentials globally or override them by workspace.
+- 🖥️ **Browser tools** — Browse sandbox files, play videos, and open a terminal.
+- 🔐 **Sign-in** — Use a passcode or configure OIDC with Helm.
+
+Everyone signed in to the same control plane shares access to sessions and credentials.
 
 ## Requirements
 
-- An always-on place for the control plane: a VM with Docker, or a Kubernetes
-  cluster through the Helm chart.
-- The ability to expose it under a domain name, on the internet or your LAN.
-- Somewhere to run sandboxes: Docker on the same VM, a Kubernetes cluster with
-  [agent-sandbox](https://github.com/kubernetes-sigs/agent-sandbox), or a
-  Buildkite organization.
-- Sign-in for the Web UI: a passcode, or OIDC with your identity provider.
-- A model API key, added in the Web UI.
-- Optional: a `GITHUB_TOKEN`, or Git credentials for another host, for private
-  repositories and pushes.
-
-Setup: [`docs/installations.md`](docs/installations.md).
+For the local quick start, you need Docker, OpenSSL, and a model API key.
+For remote access, host the control plane on a Docker VM or Kubernetes and
+expose the Web UI on your network. Add Git credentials for private repos or
+pushes. See the [installation guide](docs/installations.md).
 
 ## Quick start
 
-This runs the control plane in Docker and starts each session's sandbox as a
-sibling container: the whole install on one machine. The same shape works on a
-VM.
+Try parallel sessions on one machine. The control plane runs in Docker and
+starts a separate container for each coding session.
 
 ```sh
 export DSH_YAWN_PASSCODE="$(openssl rand -base64 18)"
@@ -90,11 +76,34 @@ docker run -d --name dsh-yawn \
 1. Open <http://localhost:3000/> and enter the passcode printed above.
 2. **Settings → Sandboxes → New profile**: `name: standard`, `backend: docker`.
 3. Add a model credential in the Web UI settings.
-4. Send a message in the **Scratch** workspace, whose sessions start in an
-   empty sandbox, or use **New session → Add workspace…** with a repository URL.
+4. Choose **New session → Add workspace…** and paste an HTTPS repository URL
+   from GitHub, GitLab, or another Git host.
+5. Start one coding session in that workspace and send this prompt:
 
-To clean up: `docker rm -f dsh-yawn`. What each flag does is in the
-[FAQ](docs/faq.md#what-does-the-quick-start-command-do).
+   > Start two independent sessions in this workspace, not subagents. Run them in parallel.
+   > Ask one to map the main entry points and the other to identify the
+   > test commands. When both report back, combine their findings into a
+   > short getting-started guide with links to the relevant files.
+
+   Subagents share their parent's sandbox. These two sessions each get their
+   own sandbox. Open either session in the Web UI to follow up directly.
+   [When should I use a separate session instead of a subagent?](docs/faq.md#when-should-i-use-a-separate-session-instead-of-a-subagent)
+
+See the [FAQ](docs/faq.md#what-does-the-quick-start-command-do) for the Docker flags.
+
+**Clean up a disposable install.** Save any work you want to keep first.
+This deletes **all** `dsh.session` containers on the Docker daemon, including
+stopped ones, plus the control plane and its data (sessions, settings, and
+credentials). On a shared daemon, archive just your test sessions in the Web
+UI first and skip the `for` loop.
+
+```sh
+docker rm -f dsh-yawn
+for id in $(docker ps -aq --filter label=dsh.session); do
+  docker rm -fv "$id"
+done
+docker volume rm dsh-yawn-data
+```
 
 ## Documentation
 
