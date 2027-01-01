@@ -12,7 +12,7 @@
 <p align="center">
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="docs/hero-dark.svg">
-    <img alt="A task sent from a laptop runs in its own sandbox behind an always-on control plane. Buildkite sandboxes run on Linux, macOS, or Windows. The laptop closes and the work continues. The idle sandbox sleeps and keeps its files, then wakes when a phone sends the next message." src="docs/hero-light.svg" width="960">
+    <img alt="You hand one DeepSeek Harness agent a task from your laptop: uploads fail for some users, find out why and fix it. You close the lid. On your always-on infrastructure, the agent splits the work between three more agents, each in its own sandbox, and passes what one finds to the others. They find the cause and push a fix, and your phone shows it is ready for review. Close the lid and yawn." src="docs/hero-light.svg" width="960">
   </picture>
 </p>
 
