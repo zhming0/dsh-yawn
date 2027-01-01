@@ -1,249 +1,231 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 440" width="960" height="440" role="img" aria-labelledby="title desc">
   <title id="title">DeepSeek Harness Yawn</title>
-  <desc id="desc">A task sent from a laptop runs in its own sandbox behind an always-on control plane. Buildkite sandboxes run on Linux, macOS, or Windows. The laptop closes and the work continues. The idle sandbox sleeps and keeps its files, then wakes when a phone sends the next message.</desc>
+  <desc id="desc">You hand one DeepSeek Harness agent a task from your laptop: uploads fail for some users, find out why and fix it. You close the lid. On your always-on infrastructure, the agent splits the work between three more agents, each in its own sandbox, and passes what one finds to the others. They find the cause and push a fix, and your phone shows it is ready for review. Close the lid and yawn.</desc>
   <style>
     /* Palette: the only difference between hero-dark.svg and hero-light.svg. */
-    svg { --bg:#0d1117; --panel:#161b22; --well:#010409; --border:#30363d; --text:#e6edf3; --muted:#8b949e; --accent:#58a6ff; --green:#3fb950; --purple:#bc8cff; }
-
+    svg { --bg:#0d1117; --panel:#161b22; --well:#010409; --border:#30363d; --text:#e6edf3; --muted:#8b949e; --accent:#58a6ff; --green:#3fb950; --warn:#d29922; }
     text { font-family: ui-sans-serif, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif; fill: var(--text); }
-    .mono { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, "Liberation Mono", monospace; font-size: 12px; }
-    .heading { font-size: 11px; font-weight: 600; letter-spacing: 0.12em; fill: var(--muted); }
-    .label { font-size: 13px; font-weight: 600; }
-    .small { font-size: 11px; fill: var(--muted); }
-    .muted { fill: var(--muted); }
-    .caption { font-size: 16px; font-weight: 500; }
-    .card { fill: var(--panel); stroke: var(--border); stroke-width: 1; }
-    .screen { fill: var(--well); }
-    .edge { stroke: var(--border); stroke-width: 1.5; stroke-dasharray: 4 5; fill: none; }
+    .heading { font-size: 10.5px; font-weight: 600; letter-spacing: 0.12em; fill: var(--muted); }
+    .label { font-size: 14px; font-weight: 600; }
+    .tiny { font-size: 11px; fill: var(--muted); }
+    .prompt { font-size: 13px; font-weight: 500; }
+    .say { font-size: 12.5px; fill: var(--muted); }
+    .say2 { font-size: 13.5px; }
+    .row { font-size: 13px; font-weight: 500; }
+    .stat { font-size: 12.5px; }
+    .done { font-size: 13.5px; font-weight: 600; fill: var(--green); }
+    .caption { font-size: 17px; font-weight: 500; }
+    .card { fill: var(--panel); stroke: var(--border); }
+    .pill { fill: var(--well); stroke: var(--border); }
+    .screen { fill: var(--well); stroke: var(--border); }
+    .zone { fill: none; stroke: var(--border); }
+    .base { fill: var(--muted); }
+    .warn { fill: var(--warn); }
+    .lid { transform-box: fill-box; transform-origin: 50% 100%; }
+    .z { font-weight: 600; fill: var(--accent); animation: z 3s ease-in-out infinite; }
+    .z2 { animation-delay: 0.4s; } .z3 { animation-delay: 0.8s; }
+    @keyframes z { 0%, 100% { opacity: 0.35; } 50% { opacity: 1; } }
+    .slot { fill: none; stroke: var(--border); stroke-dasharray: 4 5; }
+    .edge { fill: none; stroke: var(--border); stroke-width: 1.5; stroke-dasharray: 4 5; }
     .accent { fill: var(--accent); }
     .green { fill: var(--green); }
-    .purple { fill: var(--purple); }
-    .pill { fill: var(--well); stroke: var(--border); }
 
-    /* One 16-second timeline. Every element below keys off it. */
-    .t { animation-duration: 16s; animation-iteration-count: infinite; animation-timing-function: ease-in-out; }
-    .fade { opacity: 0; }
+    /* One 18-second loop. Base styles are the finished frame, shown when motion is reduced. */
+    .t { animation-duration: 18s; animation-iteration-count: infinite; animation-timing-function: ease-in-out; }
+    .lin { animation-timing-function: linear; }
+    .off { opacity: 0; }
+    .k1 { animation-name: k1; }
+    @keyframes k1 { 0% { opacity: 0; } 1.111% { opacity: 0; } 2.5% { opacity: 1; } 20% { opacity: 1; } 21.389% { opacity: 0; } 100% { opacity: 0; } }
+    .k2 { animation-name: k2; }
+    @keyframes k2 { 0% { opacity: 0; } 68.333% { opacity: 0; } 69.722% { opacity: 1; } 95.556% { opacity: 1; } 97.222% { opacity: 0; } 100% { opacity: 0; } }
+    .k3 { animation-name: k3; }
+    @keyframes k3 { 0% { opacity: 0; } 20% { opacity: 0; } 21.389% { opacity: 1; } 95.556% { opacity: 1; } 97.222% { opacity: 0; } 100% { opacity: 0; } }
+    .k4 { animation-name: k4; }
+    @keyframes k4 { 0% { opacity: 0; } 20% { opacity: 0; } 21.389% { opacity: 1; } 95.556% { opacity: 1; } 97.222% { opacity: 0; } 100% { opacity: 0; } }
+    .k5 { animation-name: k5; }
+    @keyframes k5 { 0% { opacity: 0; } 20% { opacity: 0; } 21.389% { opacity: 1; } 95.556% { opacity: 1; } 97.222% { opacity: 0; } 100% { opacity: 0; } }
+    .k6 { animation-name: k6; }
+    @keyframes k6 { 0% { transform: scaleY(1); opacity: 1; } 18.889% { transform: scaleY(1); opacity: 1; } 22.222% { transform: scaleY(0.03); opacity: 1; } 22.5% { transform: scaleY(0.03); opacity: 0; } 97.222% { transform: scaleY(0.03); opacity: 0; } 97.778% { transform: scaleY(1); opacity: 0; } 100% { transform: scaleY(1); opacity: 1; } }
+    .k7 { animation-name: k7; }
+    @keyframes k7 { 0% { opacity: 0; } 22.222% { opacity: 0; } 22.778% { opacity: 1; } 95.556% { opacity: 1; } 97.222% { opacity: 0; } 100% { opacity: 0; } }
+    .k8 { animation-name: k8; }
+    @keyframes k8 { 0% { opacity: 0; } 23.889% { opacity: 0; } 25.278% { opacity: 1; } 95.556% { opacity: 1; } 97.222% { opacity: 0; } 100% { opacity: 0; } }
+    .k9 { animation-name: k9; }
+    @keyframes k9 { 0% { opacity: 0; } 72.778% { opacity: 0; } 74.167% { opacity: 1; } 95.556% { opacity: 1; } 97.222% { opacity: 0; } 100% { opacity: 0; } }
+    .k10 { animation-name: k10; }
+    @keyframes k10 { 0% { opacity: 0; } 11.111% { opacity: 0; } 12.5% { opacity: 1; } 95.556% { opacity: 1; } 97.222% { opacity: 0; } 100% { opacity: 0; } }
+    .k11 { animation-name: k11; }
+    @keyframes k11 { 0% { opacity: 0; } 12.222% { opacity: 0; } 13.611% { opacity: 1; } 16.111% { opacity: 1; } 17.5% { opacity: 0; } 100% { opacity: 0; } }
+    .k12 { animation-name: k12; }
+    @keyframes k12 { 0% { opacity: 0; } 17.222% { opacity: 0; } 18.611% { opacity: 1; } 95.556% { opacity: 1; } 97.222% { opacity: 0; } 100% { opacity: 0; } }
+    .k13 { animation-name: k13; }
+    @keyframes k13 { 0% { opacity: 0; } 42.222% { opacity: 0; } 43.611% { opacity: 1; } 95.556% { opacity: 1; } 97.222% { opacity: 0; } 100% { opacity: 0; } }
+    .k14 { animation-name: k14; }
+    @keyframes k14 { 0% { opacity: 0; } 67.222% { opacity: 0; } 68.611% { opacity: 1; } 95.556% { opacity: 1; } 97.222% { opacity: 0; } 100% { opacity: 0; } }
+    .k15 { animation-name: k15; }
+    @keyframes k15 { 0% { opacity: 0; transform: translateX(-10px); } 23.889% { opacity: 0; transform: translateX(-10px); } 25.833% { opacity: 1; transform: translateX(0); } 95.556% { opacity: 1; transform: translateX(0); } 97.222% { opacity: 0; transform: translateX(-10px); } 100% { opacity: 0; transform: translateX(-10px); } }
+    .k16 { animation-name: k16; }
+    @keyframes k16 { 0% { opacity: 0; } 25% { opacity: 0; } 26.389% { opacity: 1; } 37.778% { opacity: 1; } 39.167% { opacity: 0; } 100% { opacity: 0; } }
+    .k17 { animation-name: k17; }
+    @keyframes k17 { 0% { opacity: 0; } 26.667% { opacity: 0; } 28.056% { opacity: 1; } 95.556% { opacity: 1; } 97.222% { opacity: 0; } 100% { opacity: 0; } }
+    .k18 { animation-name: k18; }
+    @keyframes k18 { 0% { opacity: 0; } 35% { opacity: 0; } 36.389% { opacity: 1; } 95.556% { opacity: 1; } 97.222% { opacity: 0; } 100% { opacity: 0; } }
+    .k19 { animation-name: k19; }
+    @keyframes k19 { 0% { opacity: 0; transform: translateX(-10px); } 23.889% { opacity: 0; transform: translateX(-10px); } 25.833% { opacity: 1; transform: translateX(0); } 95.556% { opacity: 1; transform: translateX(0); } 97.222% { opacity: 0; transform: translateX(-10px); } 100% { opacity: 0; transform: translateX(-10px); } }
+    .k20 { animation-name: k20; }
+    @keyframes k20 { 0% { opacity: 0; } 25% { opacity: 0; } 26.389% { opacity: 1; } 55% { opacity: 1; } 56.389% { opacity: 0; } 100% { opacity: 0; } }
+    .k21 { animation-name: k21; }
+    @keyframes k21 { 0% { opacity: 0; } 27.222% { opacity: 0; } 28.611% { opacity: 1; } 95.556% { opacity: 1; } 97.222% { opacity: 0; } 100% { opacity: 0; } }
+    .k22 { animation-name: k22; }
+    @keyframes k22 { 0% { opacity: 0; } 50% { opacity: 0; } 51.389% { opacity: 1; } 95.556% { opacity: 1; } 97.222% { opacity: 0; } 100% { opacity: 0; } }
+    .k23 { animation-name: k23; }
+    @keyframes k23 { 0% { opacity: 0; transform: translateX(-10px); } 23.889% { opacity: 0; transform: translateX(-10px); } 25.833% { opacity: 1; transform: translateX(0); } 95.556% { opacity: 1; transform: translateX(0); } 97.222% { opacity: 0; transform: translateX(-10px); } 100% { opacity: 0; transform: translateX(-10px); } }
+    .k24 { animation-name: k24; }
+    @keyframes k24 { 0% { opacity: 0; } 25% { opacity: 0; } 26.389% { opacity: 1; } 61.667% { opacity: 1; } 63.056% { opacity: 0; } 100% { opacity: 0; } }
+    .k25 { animation-name: k25; }
+    @keyframes k25 { 0% { opacity: 0; } 27.778% { opacity: 0; } 29.167% { opacity: 1; } 50% { opacity: 1; } 51.389% { opacity: 0; } 100% { opacity: 0; } }
+    .k26 { animation-name: k26; }
+    @keyframes k26 { 0% { opacity: 0; } 51.111% { opacity: 0; } 52.5% { opacity: 1; } 95.556% { opacity: 1; } 97.222% { opacity: 0; } 100% { opacity: 0; } }
+    .k27 { animation-name: k27; }
+    @keyframes k27 { 0% { opacity: 0; } 58.333% { opacity: 0; } 59.722% { opacity: 1; } 95.556% { opacity: 1; } 97.222% { opacity: 0; } 100% { opacity: 0; } }
+    .k28 { animation-name: k28; }
+    @keyframes k28 { 0% { transform: translate(238.0px, 120.0px); opacity: 0; } 7.222% { transform: translate(238.0px, 120.0px); opacity: 0; } 7.46% { transform: translate(238.9px, 120.0px); opacity: 1; } 7.698% { transform: translate(241.1px, 120.0px); opacity: 1; } 7.937% { transform: translate(244.3px, 120.0px); opacity: 1; } 8.175% { transform: translate(247.8px, 120.0px); opacity: 1; } 8.413% { transform: translate(251.4px, 120.0px); opacity: 1; } 8.651% { transform: translate(254.8px, 120.0px); opacity: 1; } 8.889% { transform: translate(258.0px, 120.0px); opacity: 1; } 9.127% { transform: translate(261.2px, 120.0px); opacity: 1; } 9.365% { transform: translate(264.6px, 120.0px); opacity: 1; } 9.603% { transform: translate(268.2px, 120.0px); opacity: 1; } 9.841% { transform: translate(271.7px, 120.0px); opacity: 1; } 10.079% { transform: translate(274.9px, 120.0px); opacity: 1; } 10.317% { transform: translate(277.1px, 120.0px); opacity: 1; } 10.556% { transform: translate(278.0px, 120.0px); opacity: 1; } 11.389% { transform: translate(278.0px, 120.0px); opacity: 0; } 100% { transform: translate(278.0px, 120.0px); opacity: 0; } }
+    .k29 { animation-name: k29; }
+    @keyframes k29 { 0% { transform: translate(520.0px, 210.0px); opacity: 0; } 20.556% { transform: translate(520.0px, 210.0px); opacity: 0; } 20.794% { transform: translate(522.0px, 209.9px); opacity: 1; } 21.032% { transform: translate(527.2px, 209.1px); opacity: 1; } 21.27% { transform: translate(534.5px, 206.0px); opacity: 1; } 21.508% { transform: translate(542.7px, 199.4px); opacity: 1; } 21.746% { transform: translate(550.8px, 188.6px); opacity: 1; } 21.984% { transform: translate(558.5px, 174.3px); opacity: 1; } 22.222% { transform: translate(566.0px, 158.0px); opacity: 1; } 22.46% { transform: translate(573.5px, 141.7px); opacity: 1; } 22.698% { transform: translate(581.2px, 127.4px); opacity: 1; } 22.937% { transform: translate(589.3px, 116.6px); opacity: 1; } 23.175% { transform: translate(597.5px, 110.0px); opacity: 1; } 23.413% { transform: translate(604.8px, 106.9px); opacity: 1; } 23.651% { transform: translate(610.0px, 106.1px); opacity: 1; } 23.889% { transform: translate(612.0px, 106.0px); opacity: 1; } 24.722% { transform: translate(612.0px, 106.0px); opacity: 0; } 100% { transform: translate(612.0px, 106.0px); opacity: 0; } }
+    .k30 { animation-name: k30; }
+    @keyframes k30 { 0% { transform: translate(520.0px, 210.0px); opacity: 0; } 20.556% { transform: translate(520.0px, 210.0px); opacity: 0; } 20.794% { transform: translate(522.0px, 210.0px); opacity: 1; } 21.032% { transform: translate(527.2px, 210.0px); opacity: 1; } 21.27% { transform: translate(534.5px, 210.0px); opacity: 1; } 21.508% { transform: translate(542.7px, 210.0px); opacity: 1; } 21.746% { transform: translate(550.8px, 210.0px); opacity: 1; } 21.984% { transform: translate(558.5px, 210.0px); opacity: 1; } 22.222% { transform: translate(566.0px, 210.0px); opacity: 1; } 22.46% { transform: translate(573.5px, 210.0px); opacity: 1; } 22.698% { transform: translate(581.2px, 210.0px); opacity: 1; } 22.937% { transform: translate(589.3px, 210.0px); opacity: 1; } 23.175% { transform: translate(597.5px, 210.0px); opacity: 1; } 23.413% { transform: translate(604.8px, 210.0px); opacity: 1; } 23.651% { transform: translate(610.0px, 210.0px); opacity: 1; } 23.889% { transform: translate(612.0px, 210.0px); opacity: 1; } 24.722% { transform: translate(612.0px, 210.0px); opacity: 0; } 100% { transform: translate(612.0px, 210.0px); opacity: 0; } }
+    .k31 { animation-name: k31; }
+    @keyframes k31 { 0% { transform: translate(520.0px, 210.0px); opacity: 0; } 20.556% { transform: translate(520.0px, 210.0px); opacity: 0; } 20.794% { transform: translate(522.0px, 210.1px); opacity: 1; } 21.032% { transform: translate(527.2px, 210.9px); opacity: 1; } 21.27% { transform: translate(534.5px, 214.0px); opacity: 1; } 21.508% { transform: translate(542.7px, 220.6px); opacity: 1; } 21.746% { transform: translate(550.8px, 231.4px); opacity: 1; } 21.984% { transform: translate(558.5px, 245.7px); opacity: 1; } 22.222% { transform: translate(566.0px, 262.0px); opacity: 1; } 22.46% { transform: translate(573.5px, 278.3px); opacity: 1; } 22.698% { transform: translate(581.2px, 292.6px); opacity: 1; } 22.937% { transform: translate(589.3px, 303.4px); opacity: 1; } 23.175% { transform: translate(597.5px, 310.0px); opacity: 1; } 23.413% { transform: translate(604.8px, 313.1px); opacity: 1; } 23.651% { transform: translate(610.0px, 313.9px); opacity: 1; } 23.889% { transform: translate(612.0px, 314.0px); opacity: 1; } 24.722% { transform: translate(612.0px, 314.0px); opacity: 0; } 100% { transform: translate(612.0px, 314.0px); opacity: 0; } }
+    .k32 { animation-name: k32; }
+    @keyframes k32 { 0% { transform: translate(612.0px, 106.0px); opacity: 0; } 37.778% { transform: translate(612.0px, 106.0px); opacity: 0; } 38.016% { transform: translate(610.0px, 106.1px); opacity: 1; } 38.254% { transform: translate(604.8px, 106.9px); opacity: 1; } 38.492% { transform: translate(597.5px, 110.0px); opacity: 1; } 38.73% { transform: translate(589.3px, 116.6px); opacity: 1; } 38.968% { transform: translate(581.2px, 127.4px); opacity: 1; } 39.206% { transform: translate(573.5px, 141.7px); opacity: 1; } 39.444% { transform: translate(566.0px, 158.0px); opacity: 1; } 39.683% { transform: translate(558.5px, 174.3px); opacity: 1; } 39.921% { transform: translate(550.8px, 188.6px); opacity: 1; } 40.159% { transform: translate(542.7px, 199.4px); opacity: 1; } 40.397% { transform: translate(534.5px, 206.0px); opacity: 1; } 40.635% { transform: translate(527.2px, 209.1px); opacity: 1; } 40.873% { transform: translate(522.0px, 209.9px); opacity: 1; } 41.111% { transform: translate(520.0px, 210.0px); opacity: 1; } 41.944% { transform: translate(520.0px, 210.0px); opacity: 0; } 100% { transform: translate(520.0px, 210.0px); opacity: 0; } }
+    .k33 { animation-name: k33; }
+    @keyframes k33 { 0% { transform: translate(520.0px, 210.0px); opacity: 0; } 45.556% { transform: translate(520.0px, 210.0px); opacity: 0; } 45.794% { transform: translate(522.0px, 210.0px); opacity: 1; } 46.032% { transform: translate(527.2px, 210.0px); opacity: 1; } 46.27% { transform: translate(534.5px, 210.0px); opacity: 1; } 46.508% { transform: translate(542.7px, 210.0px); opacity: 1; } 46.746% { transform: translate(550.8px, 210.0px); opacity: 1; } 46.984% { transform: translate(558.5px, 210.0px); opacity: 1; } 47.222% { transform: translate(566.0px, 210.0px); opacity: 1; } 47.46% { transform: translate(573.5px, 210.0px); opacity: 1; } 47.698% { transform: translate(581.2px, 210.0px); opacity: 1; } 47.937% { transform: translate(589.3px, 210.0px); opacity: 1; } 48.175% { transform: translate(597.5px, 210.0px); opacity: 1; } 48.413% { transform: translate(604.8px, 210.0px); opacity: 1; } 48.651% { transform: translate(610.0px, 210.0px); opacity: 1; } 48.889% { transform: translate(612.0px, 210.0px); opacity: 1; } 49.722% { transform: translate(612.0px, 210.0px); opacity: 0; } 100% { transform: translate(612.0px, 210.0px); opacity: 0; } }
+    .k34 { animation-name: k34; }
+    @keyframes k34 { 0% { transform: translate(520.0px, 210.0px); opacity: 0; } 45.556% { transform: translate(520.0px, 210.0px); opacity: 0; } 45.794% { transform: translate(522.0px, 210.1px); opacity: 1; } 46.032% { transform: translate(527.2px, 210.9px); opacity: 1; } 46.27% { transform: translate(534.5px, 214.0px); opacity: 1; } 46.508% { transform: translate(542.7px, 220.6px); opacity: 1; } 46.746% { transform: translate(550.8px, 231.4px); opacity: 1; } 46.984% { transform: translate(558.5px, 245.7px); opacity: 1; } 47.222% { transform: translate(566.0px, 262.0px); opacity: 1; } 47.46% { transform: translate(573.5px, 278.3px); opacity: 1; } 47.698% { transform: translate(581.2px, 292.6px); opacity: 1; } 47.937% { transform: translate(589.3px, 303.4px); opacity: 1; } 48.175% { transform: translate(597.5px, 310.0px); opacity: 1; } 48.413% { transform: translate(604.8px, 313.1px); opacity: 1; } 48.651% { transform: translate(610.0px, 313.9px); opacity: 1; } 48.889% { transform: translate(612.0px, 314.0px); opacity: 1; } 49.722% { transform: translate(612.0px, 314.0px); opacity: 0; } 100% { transform: translate(612.0px, 314.0px); opacity: 0; } }
+    .k35 { animation-name: k35; }
+    @keyframes k35 { 0% { transform: translate(612.0px, 210.0px); opacity: 0; } 55% { transform: translate(612.0px, 210.0px); opacity: 0; } 55.238% { transform: translate(610.0px, 210.0px); opacity: 1; } 55.476% { transform: translate(604.8px, 210.0px); opacity: 1; } 55.714% { transform: translate(597.5px, 210.0px); opacity: 1; } 55.952% { transform: translate(589.3px, 210.0px); opacity: 1; } 56.19% { transform: translate(581.2px, 210.0px); opacity: 1; } 56.429% { transform: translate(573.5px, 210.0px); opacity: 1; } 56.667% { transform: translate(566.0px, 210.0px); opacity: 1; } 56.905% { transform: translate(558.5px, 210.0px); opacity: 1; } 57.143% { transform: translate(550.8px, 210.0px); opacity: 1; } 57.381% { transform: translate(542.7px, 210.0px); opacity: 1; } 57.619% { transform: translate(534.5px, 210.0px); opacity: 1; } 57.857% { transform: translate(527.2px, 210.0px); opacity: 1; } 58.095% { transform: translate(522.0px, 210.0px); opacity: 1; } 58.333% { transform: translate(520.0px, 210.0px); opacity: 1; } 59.167% { transform: translate(520.0px, 210.0px); opacity: 0; } 100% { transform: translate(520.0px, 210.0px); opacity: 0; } }
+    .k36 { animation-name: k36; }
+    @keyframes k36 { 0% { transform: translate(612.0px, 314.0px); opacity: 0; } 61.667% { transform: translate(612.0px, 314.0px); opacity: 0; } 61.905% { transform: translate(610.0px, 313.9px); opacity: 1; } 62.143% { transform: translate(604.8px, 313.1px); opacity: 1; } 62.381% { transform: translate(597.5px, 310.0px); opacity: 1; } 62.619% { transform: translate(589.3px, 303.4px); opacity: 1; } 62.857% { transform: translate(581.2px, 292.6px); opacity: 1; } 63.095% { transform: translate(573.5px, 278.3px); opacity: 1; } 63.333% { transform: translate(566.0px, 262.0px); opacity: 1; } 63.571% { transform: translate(558.5px, 245.7px); opacity: 1; } 63.81% { transform: translate(550.8px, 231.4px); opacity: 1; } 64.048% { transform: translate(542.7px, 220.6px); opacity: 1; } 64.286% { transform: translate(534.5px, 214.0px); opacity: 1; } 64.524% { transform: translate(527.2px, 210.9px); opacity: 1; } 64.762% { transform: translate(522.0px, 210.1px); opacity: 1; } 65% { transform: translate(520.0px, 210.0px); opacity: 1; } 65.833% { transform: translate(520.0px, 210.0px); opacity: 0; } 100% { transform: translate(520.0px, 210.0px); opacity: 0; } }
+    .k37 { animation-name: k37; }
+    @keyframes k37 { 0% { transform: translate(278.0px, 296.0px); opacity: 0; } 69.444% { transform: translate(278.0px, 296.0px); opacity: 0; } 69.683% { transform: translate(276.0px, 296.0px); opacity: 1; } 69.921% { transform: translate(270.8px, 296.0px); opacity: 1; } 70.159% { transform: translate(263.6px, 296.0px); opacity: 1; } 70.397% { transform: translate(255.6px, 296.0px); opacity: 1; } 70.635% { transform: translate(247.6px, 296.0px); opacity: 1; } 70.873% { transform: translate(239.9px, 296.0px); opacity: 1; } 71.111% { transform: translate(232.5px, 296.0px); opacity: 1; } 71.349% { transform: translate(225.1px, 296.0px); opacity: 1; } 71.587% { transform: translate(217.4px, 296.0px); opacity: 1; } 71.825% { transform: translate(209.4px, 296.0px); opacity: 1; } 72.063% { transform: translate(201.4px, 296.0px); opacity: 1; } 72.302% { transform: translate(194.2px, 296.0px); opacity: 1; } 72.54% { transform: translate(189.0px, 296.0px); opacity: 1; } 72.778% { transform: translate(187.0px, 296.0px); opacity: 1; } 73.611% { transform: translate(187.0px, 296.0px); opacity: 0; } 100% { transform: translate(187.0px, 296.0px); opacity: 0; } }
+    .k38 { animation-name: k38; }
+    @keyframes k38 { 0% { opacity: 0; } 1.111% { opacity: 0; } 2.5% { opacity: 1; } 16.111% { opacity: 1; } 17.5% { opacity: 0; } 100% { opacity: 0; } }
+    .k39 { animation-name: k39; }
+    @keyframes k39 { 0% { opacity: 0; } 17.778% { opacity: 0; } 19.167% { opacity: 1; } 35.556% { opacity: 1; } 36.944% { opacity: 0; } 100% { opacity: 0; } }
+    .k40 { animation-name: k40; }
+    @keyframes k40 { 0% { opacity: 0; } 37.222% { opacity: 0; } 38.611% { opacity: 1; } 64.444% { opacity: 1; } 65.833% { opacity: 0; } 100% { opacity: 0; } }
+    .k41 { animation-name: k41; }
+    @keyframes k41 { 0% { opacity: 0; } 67.222% { opacity: 0; } 68.611% { opacity: 1; } 80.556% { opacity: 1; } 81.944% { opacity: 0; } 100% { opacity: 0; } }
+    .k42 { animation-name: k42; }
+    @keyframes k42 { 0% { opacity: 0; } 82.222% { opacity: 0; } 83.611% { opacity: 1; } 95.556% { opacity: 1; } 97.222% { opacity: 0; } 100% { opacity: 0; } }
 
-    .packet1 { animation-name: packet1; }
-    .packet2 { animation-name: packet2; }
-    @keyframes packet1 {
-      0%, 4.5% { transform: translate(180px, 130px); opacity: 0; }
-      5% { transform: translate(180px, 130px); opacity: 1; }
-      10% { transform: translate(330px, 197px); }
-      12% { transform: translate(590px, 205px); }
-      14.5% { opacity: 1; }
-      15% { transform: translate(680px, 120px); }
-      15.5%, 100% { transform: translate(680px, 120px); opacity: 0; }
-    }
-    @keyframes packet2 {
-      0%, 73.25% { transform: translate(145px, 295px); opacity: 0; }
-      73.75% { transform: translate(145px, 295px); opacity: 1; }
-      78.75% { transform: translate(330px, 213px); }
-      80.5% { transform: translate(590px, 205px); }
-      83.25% { opacity: 1; }
-      83.75% { transform: translate(680px, 120px); }
-      84.25%, 100% { transform: translate(680px, 120px); opacity: 0; }
-    }
-
-    .cp-flash { animation-name: cp-flash; }
-    @keyframes cp-flash {
-      0%, 9.5% { opacity: 0; } 10.5%, 12% { opacity: 1; } 13.5%, 78.25% { opacity: 0; }
-      79.25%, 80.5% { opacity: 1; } 82%, 100% { opacity: 0; }
-    }
-
-    .laptop-msg { animation-name: laptop-msg; }
-    @keyframes laptop-msg { 0%, 2% { opacity: 0; } 3.5%, 96% { opacity: 1; } 98%, 100% { opacity: 0; } }
-    .phone-msg { animation-name: phone-msg; }
-    @keyframes phone-msg { 0%, 71.5% { opacity: 0; } 73%, 96% { opacity: 1; } 98%, 100% { opacity: 0; } }
-
-    .laptop-open { animation-name: laptop-open; }
-    @keyframes laptop-open { 0%, 35.5% { opacity: 1; } 37%, 95.7% { opacity: 0; } 98%, 100% { opacity: 1; } }
-    .laptop-closed { animation-name: laptop-closed; }
-    @keyframes laptop-closed { 0%, 37.2% { opacity: 0; } 38.7%, 94.5% { opacity: 1; } 96%, 100% { opacity: 0; } }
-
-    .a-active { animation-name: a-active; }
-    @keyframes a-active {
-      0%, 14.5% { opacity: 0; } 15.5%, 54% { opacity: 1; } 56%, 83.25% { opacity: 0; }
-      84.25%, 96% { opacity: 1; } 98%, 100% { opacity: 0; }
-    }
-    .s-idle { animation-name: s-idle; }
-    @keyframes s-idle { 0%, 14.5% { opacity: 1; } 15%, 97.5% { opacity: 0; } 98.5%, 100% { opacity: 1; } }
-    .s-running { animation-name: s-running; }
-    @keyframes s-running {
-      0%, 14.5% { opacity: 0; } 15%, 43.25% { opacity: 1; } 43.75%, 83.25% { opacity: 0; }
-      83.75%, 97% { opacity: 1; } 97.5%, 100% { opacity: 0; }
-    }
-    .s-done { animation-name: s-done; }
-    @keyframes s-done { 0%, 43.25% { opacity: 0; } 43.75%, 54.5% { opacity: 1; } 55%, 100% { opacity: 0; } }
-    .s-asleep { animation-name: s-asleep; }
-    @keyframes s-asleep { 0%, 54.5% { opacity: 0; } 55%, 83.25% { opacity: 1; } 83.75%, 100% { opacity: 0; } }
-
-    .l1 { animation-name: l1; } .l2 { animation-name: l2; } .l2-wait { animation-name: l2-wait; }
-    .l3 { animation-name: l3; } .l4 { animation-name: l4; }
-    @keyframes l1 { 0%, 17.5% { opacity: 0; } 18.5%, 96.5% { opacity: 1; } 98%, 100% { opacity: 0; } }
-    @keyframes l2 { 0%, 22.5% { opacity: 0; } 23.5%, 96.5% { opacity: 1; } 98%, 100% { opacity: 0; } }
-    @keyframes l2-wait { 0%, 24% { opacity: 0; } 25%, 43% { opacity: 1; } 43.75%, 100% { opacity: 0; } }
-    @keyframes l3 { 0%, 43.75% { opacity: 0; } 44.75%, 96.5% { opacity: 1; } 98%, 100% { opacity: 0; } }
-    @keyframes l4 { 0%, 87.5% { opacity: 0; } 88.5%, 96.5% { opacity: 1; } 98%, 100% { opacity: 0; } }
-
-    .a-dim { animation-name: a-dim; }
-    @keyframes a-dim { 0%, 55% { opacity: 0; } 58.75%, 83.75% { opacity: 0.7; } 85.5%, 100% { opacity: 0; } }
-    .a-kept { animation-name: a-kept; }
-    @keyframes a-kept { 0%, 58% { opacity: 0; } 59.5%, 83% { opacity: 1; } 84.5%, 100% { opacity: 0; } }
-    .a-zzz { animation-name: a-zzz; }
-    @keyframes a-zzz { 0%, 56.5% { opacity: 0; } 58.5%, 83% { opacity: 1; } 84%, 100% { opacity: 0; } }
-
-    /* Short independent loops. */
-    .z { animation: z 2.4s ease-out infinite; opacity: 0; }
-    .z2 { animation-delay: 0.8s; } .z3 { animation-delay: 1.6s; }
-    @keyframes z {
-      0% { transform: translate(0, 0); opacity: 0; } 25% { opacity: 1; }
-      100% { transform: translate(10px, -18px); opacity: 0; }
-    }
-    .pulse { transform-box: fill-box; transform-origin: center; animation: pulse 2s ease-out infinite; }
-    @keyframes pulse { 0% { transform: scale(1); opacity: 0.6; } 100% { transform: scale(3); opacity: 0; } }
-    .progress { transform-box: fill-box; transform-origin: 0 50%; animation: progress 3.2s ease-in-out infinite; }
-    @keyframes progress { 0% { transform: scaleX(0.05); } 85%, 100% { transform: scaleX(1); } }
-
-    .c1 { animation-name: c1; } .c2 { animation-name: c2; } .c3 { animation-name: c3; }
-    .c4 { animation-name: c4; } .c5 { animation-name: c5; }
-    @keyframes c1 { 0%, 1% { opacity: 0; } 2.5%, 16% { opacity: 1; } 17%, 100% { opacity: 0; } }
-    @keyframes c2 { 0%, 17% { opacity: 0; } 18%, 33.5% { opacity: 1; } 34.5%, 100% { opacity: 0; } }
-    @keyframes c3 { 0%, 34.5% { opacity: 0; } 35.5%, 52.5% { opacity: 1; } 53.5%, 100% { opacity: 0; } }
-    @keyframes c4 { 0%, 53.5% { opacity: 0; } 54.5%, 71.5% { opacity: 1; } 72.5%, 100% { opacity: 0; } }
-    @keyframes c5 { 0%, 72.5% { opacity: 0; } 73.5%, 96.5% { opacity: 1; } 97.5%, 100% { opacity: 0; } }
-
-    /* Without motion, hold one frame: the task running in its sandbox. */
-    @media (prefers-reduced-motion: reduce) {
-      * { animation: none !important; }
-      .fade { opacity: 0 !important; }
-      .still { opacity: 1 !important; }
-    }
+    @media (prefers-reduced-motion: reduce) { * { animation: none !important; } }
   </style>
 
   <rect x="1" y="1" width="958" height="438" rx="14" fill="var(--bg)" stroke="var(--border)" />
-
-  <text class="heading" x="120" y="30" text-anchor="middle">YOUR DEVICES</text>
-  <text class="heading" x="460" y="30" text-anchor="middle">SELF-HOSTED</text>
-  <text class="heading" x="805" y="30" text-anchor="middle">ONE SANDBOX PER SESSION</text>
-
-  <!-- Edges, drawn under the boxes so packets hide while they cross the control plane. -->
-  <path class="edge" d="M180 130 L320 195" />
-  <path class="edge" d="M145 295 L320 215" />
-  <path class="edge" d="M600 205 L680 120" />
-  <path class="edge" d="M600 205 L680 261" />
-  <path class="edge" d="M600 205 L680 359" />
-
-  <g class="t packet1 fade">
-    <circle r="12" class="accent" opacity="0.25" />
-    <rect x="-13" y="-7" width="26" height="14" rx="7" class="accent" />
+  <text x="28" y="30" class="heading">YOU</text>
+  <text x="262" y="30" class="heading">YOUR INFRASTRUCTURE, ALWAYS ON</text>
+  <rect x="262" y="44" width="670" height="332" rx="14" class="zone" />
+  <path class="edge t k1 off" d="M238 120 C 258.0 120, 258.0 120, 278 120" />
+  <path class="edge t k2" d="M278 296 C 232.5 296, 232.5 296, 187 296" />
+  <rect x="613" y="61" width="302" height="90" rx="11" class="slot" />
+  <path class="edge t k3" d="M520 210 C 566.0 210, 566.0 106, 612 106" />
+  <rect x="613" y="165" width="302" height="90" rx="11" class="slot" />
+  <path class="edge t k4" d="M520 210 C 566.0 210, 566.0 210, 612 210" />
+  <rect x="613" y="269" width="302" height="90" rx="11" class="slot" />
+  <path class="edge t k5" d="M520 210 C 566.0 210, 566.0 314, 612 314" />
+  <g class="t k6 off lid">
+  <rect x="42" y="56" width="182" height="116" rx="9" class="card" />
+  <rect x="49" y="63" width="168" height="102" rx="5" class="screen" />
+  <rect x="57" y="82" width="152" height="64" rx="9" class="accent" opacity="0.14" />
+  <text x="67" y="101" class="prompt">Uploads fail for some</text>
+  <text x="67" y="118" class="prompt">users. Find out why</text>
+  <text x="67" y="135" class="prompt">and fix it.</text>
   </g>
-  <g class="t packet2 fade">
-    <circle r="12" class="accent" opacity="0.25" />
-    <rect x="-13" y="-7" width="26" height="14" rx="7" class="accent" />
+  <rect x="28" y="172" width="210" height="9" rx="4.5" class="base" />
+  <rect x="42" y="165" width="182" height="7" rx="3.5" class="base t k7" />
+  <g class="t k8">
+  <text x="120" y="152" class="z z1" style="font-size:13px">z</text>
+  <text x="133" y="136" class="z z2" style="font-size:16px">z</text>
+  <text x="149" y="117" class="z z3" style="font-size:20px">z</text>
   </g>
-
-  <!-- Laptop -->
-  <g transform="translate(50 90)">
-    <g class="t laptop-open">
-      <path d="M8 78 H132 L139 94 Q141 97 137 97 H3 Q-1 97 1 94 Z" class="card" />
-      <path d="M22 81 H118 L124 87 H16 Z" fill="var(--well)" />
-      <path d="M61 89 H79 L81 93 H59 Z" fill="var(--well)" />
-      <rect x="10" y="0" width="120" height="78" rx="6" class="card" />
-      <rect x="16" y="6" width="108" height="60" rx="2" class="screen" />
-      <circle cx="70" cy="3.5" r="1" fill="var(--border)" />
-      <rect x="24" y="15" width="58" height="9" rx="4.5" fill="var(--border)" />
-      <rect x="24" y="29" width="40" height="9" rx="4.5" fill="var(--border)" />
-      <rect x="52" y="46" width="64" height="11" rx="5.5" class="accent t laptop-msg fade still" />
-    </g>
-    <g class="t laptop-closed fade">
-      <rect x="2" y="87" width="136" height="10" rx="4" class="card" />
-      <rect x="6" y="80" width="128" height="12" rx="4" class="card" />
-      <rect x="52" y="79" width="36" height="3" rx="1.5" fill="var(--border)" />
-    </g>
-    <text class="small t laptop-open" x="70" y="116" text-anchor="middle">laptop</text>
-    <text class="small t laptop-closed fade" x="70" y="116" text-anchor="middle">laptop · lid closed</text>
+  <rect x="79" y="210" width="108" height="162" rx="17" class="card" />
+  <rect x="85" y="216" width="96" height="150" rx="12" class="screen" />
+  <g class="t k9">
+  <rect x="79" y="210" width="108" height="162" rx="17" fill="none" stroke="var(--green)" stroke-width="1.5" />
+  <circle cx="133" cy="255" r="13" fill="var(--green)" opacity="0.16" />
+  <path d="M127 255 l4.2 4.2 l7.8 -8.6" fill="none" stroke="var(--green)" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" />
+  <text x="133" y="292" class="done" text-anchor="middle">All fixed</text>
+  <text x="133" y="310" class="say" text-anchor="middle">Ready for</text>
+  <text x="133" y="328" class="say" text-anchor="middle">your review</text>
   </g>
-
-  <!-- Phone -->
-  <g transform="translate(95 250)">
-    <rect x="0" y="0" width="50" height="90" rx="9" class="card" />
-    <rect x="5" y="10" width="40" height="68" rx="2" class="screen" />
-    <rect x="10" y="18" width="24" height="7" rx="3.5" fill="var(--border)" />
-    <rect x="10" y="30" width="18" height="7" rx="3.5" fill="var(--border)" />
-    <rect x="18" y="62" width="22" height="9" rx="4.5" class="accent t phone-msg fade" />
-    <text class="small" x="25" y="108" text-anchor="middle">phone</text>
+  <rect x="278" y="60" width="242" height="300" rx="12" class="card" />
+  <rect x="292" y="72" width="22" height="22" rx="6" class="pill" />
+  <path d="M300 83 L307.5 77.5 M300 83 L307.5 83 M300 83 L307.5 88.5" fill="none" stroke="var(--accent)" />
+  <circle cx="300" cy="83" r="2.1" class="accent" />
+  <circle cx="307.5" cy="77.5" r="1.5" class="accent" />
+  <circle cx="307.5" cy="83" r="1.5" class="accent" />
+  <circle cx="307.5" cy="88.5" r="1.5" class="accent" />
+  <text x="322" y="88" class="label">Lead agent</text>
+  <g class="t k10">
+  <rect x="306" y="106" width="200" height="45" rx="10" class="accent" opacity="0.14" />
+  <text x="317" y="124" class="prompt">Uploads fail for some users.</text>
+  <text x="317" y="141" class="prompt">Find out why and fix it.</text>
   </g>
-
-  <!-- Control plane -->
-  <rect x="320" y="130" width="280" height="150" rx="10" class="card" />
-  <rect x="320" y="130" width="280" height="150" rx="10" fill="none" stroke="var(--accent)" stroke-width="2" class="t cp-flash fade" />
-  <text class="label" x="340" y="162" style="font-size:16px">DeepSeek Harness</text>
-  <circle cx="344" cy="180" r="4" class="green pulse" />
-  <circle cx="344" cy="180" r="4" class="green" />
-  <text class="small" x="356" y="184"><tspan style="fill:var(--green)">always on</tspan> · Web UI · control plane</text>
-  <rect x="340" y="200" width="70" height="22" rx="11" class="pill" />
-  <text class="small" x="375" y="215" text-anchor="middle" style="fill:var(--text)">sessions</text>
-  <rect x="418" y="200" width="64" height="22" rx="11" class="pill" />
-  <text class="small" x="450" y="215" text-anchor="middle" style="fill:var(--text)">secrets</text>
-  <rect x="490" y="200" width="90" height="22" rx="11" class="pill" />
-  <text class="small" x="535" y="215" text-anchor="middle" style="fill:var(--text)">workspaces</text>
-  <text class="small" x="340" y="262">deploy once · Kubernetes or Docker</text>
-
-  <!-- Sandbox A: the one the story follows -->
-  <rect x="680" y="40" width="250" height="160" rx="10" class="card" />
-  <rect x="680" y="40" width="250" height="160" rx="10" fill="none" stroke="var(--accent)" stroke-width="2" class="t a-active fade still" />
-  <text class="label" x="696" y="64">Kubernetes</text>
-  <text class="small t s-idle fade" x="914" y="64" text-anchor="end">idle</text>
-  <text class="small t s-running fade still" x="914" y="64" text-anchor="end" style="fill:var(--accent)">● running</text>
-  <text class="small t s-done fade" x="914" y="64" text-anchor="end" style="fill:var(--green)">✓ done</text>
-  <text class="small t s-asleep fade" x="914" y="64" text-anchor="end" style="fill:var(--purple)">asleep</text>
-  <rect x="692" y="76" width="226" height="112" rx="6" class="screen" />
-  <text class="mono t l1 fade still" x="704" y="98"><tspan class="muted">$</tspan> git clone you/app</text>
-  <text class="mono t l2 fade still" x="704" y="118"><tspan class="muted">$</tspan> pnpm test</text>
-  <text class="mono muted t l2-wait fade still" x="790" y="118">…</text>
-  <text class="mono t l3 fade" x="704" y="138" style="fill:var(--green)">✓ 128 passed</text>
-  <text class="mono t l4 fade" x="704" y="158" style="fill:var(--accent)">↻ woke up · files intact</text>
-  <rect x="692" y="76" width="226" height="112" rx="6" fill="var(--well)" class="t a-dim fade" />
-  <g class="t a-kept fade">
-    <rect x="740" y="158" width="130" height="24" rx="12" fill="var(--panel)" stroke="var(--purple)" />
-    <text class="mono" x="805" y="174" text-anchor="middle" style="fill:var(--purple); font-size:11.5px">/workspace kept</text>
+  <text x="292" y="176" class="say t k11 off" style="fill:var(--accent)">Thinking…</text>
+  <text x="292" y="176" class="say t k12">Three places to look. I’ll split</text>
+  <text x="292" y="193" class="say t k12">this between three agents.</text>
+  <text x="292" y="222" class="say t k13">So it’s only big files. I’ll tell</text>
+  <text x="292" y="239" class="say t k13">the other two.</text>
+  <g class="t k14">
+  <line x1="292" y1="258" x2="506" y2="258" stroke="var(--border)" />
+  <circle cx="302" cy="284" r="9" fill="var(--green)" opacity="0.16" />
+  <path d="M297.8 284 l3 3 l5.4 -6" fill="none" stroke="var(--green)" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" />
+  <text x="319" y="288" class="done">Fixed. Ready for review.</text>
+  <text x="292" y="315" class="say">A new 10 MB limit was blocking</text>
+  <text x="292" y="332" class="say">bigger uploads.</text>
   </g>
-  <g class="t a-zzz fade">
-    <text class="purple z" x="826" y="66" style="font-size:12px; font-weight:700">z</text>
-    <text class="purple z z2" x="836" y="60" style="font-size:14px; font-weight:700">z</text>
-    <text class="purple z z3" x="848" y="54" style="font-size:16px; font-weight:700">z</text>
+  <g class="t k15">
+  <rect x="612" y="60" width="304" height="92" rx="12" class="card" />
+  <rect x="612" y="60" width="304" height="92" rx="12" fill="none" stroke="var(--accent)" stroke-width="2" class="t k16 off" />
+  <text x="626" y="84" class="label">Agent 1</text>
+  <text x="902" y="83" class="tiny" text-anchor="end">own sandbox</text>
+  <line x1="626" y1="96" x2="902" y2="96" stroke="var(--border)" />
+  <text x="626" y="117" class="say2 t k17">Checking the error logs…</text>
+  <text x="626" y="138" class="say2 t k18" style="fill:var(--warn)">Only files over 10 MB fail.</text>
   </g>
-
-  <!-- Sandbox B: busy in parallel, on any OS -->
-  <rect x="680" y="210" width="250" height="102" rx="10" class="card" />
-  <text class="label" x="696" y="234">Buildkite</text>
-  <text class="small" x="914" y="234" text-anchor="end" style="fill:var(--accent)">● running</text>
-  <rect x="696" y="245" width="46" height="20" rx="10" class="pill" />
-  <text class="small" x="719" y="259" text-anchor="middle" style="fill:var(--text)">Linux</text>
-  <rect x="748" y="245" width="54" height="20" rx="10" class="pill" />
-  <text class="small" x="775" y="259" text-anchor="middle" style="fill:var(--text)">macOS</text>
-  <rect x="808" y="245" width="62" height="20" rx="10" class="pill" />
-  <text class="small" x="839" y="259" text-anchor="middle" style="fill:var(--text)">Windows</text>
-  <rect x="696" y="276" width="218" height="6" rx="3" class="screen" />
-  <rect x="696" y="276" width="218" height="6" rx="3" class="accent progress" />
-  <text class="mono" x="696" y="299"><tspan class="muted">$</tspan> cargo build --release</text>
-
-  <!-- Sandbox C: asleep -->
-  <rect x="680" y="324" width="250" height="70" rx="10" class="card" />
-  <text class="label" x="696" y="348">Docker</text>
-  <text class="small" x="914" y="348" text-anchor="end" style="fill:var(--purple)">asleep</text>
-  <text class="mono muted" x="696" y="384" style="font-size:11.5px">/workspace kept</text>
-  <text class="purple z" x="872" y="380" style="font-size:12px; font-weight:700">z</text>
-  <text class="purple z z2" x="882" y="374" style="font-size:14px; font-weight:700">z</text>
-  <text class="purple z z3" x="894" y="368" style="font-size:16px; font-weight:700">z</text>
-
-  <!-- Captions -->
-  <g text-anchor="middle">
-    <text class="caption t c1 fade" x="480" y="422">Send a task from any browser.</text>
-    <text class="caption t c2 fade still" x="480" y="422">It runs in its own sandbox, not on your machine.</text>
-    <text class="caption t c3 fade" x="480" y="422">Close your laptop. The work keeps going.</text>
-    <text class="caption t c4 fade" x="480" y="422">Idle sandboxes sleep. Their files stay.</text>
-    <text class="caption t c5 fade" x="480" y="422">Pick it up from your phone. Same files.</text>
+  <g class="t k19">
+  <rect x="612" y="164" width="304" height="92" rx="12" class="card" />
+  <rect x="612" y="164" width="304" height="92" rx="12" fill="none" stroke="var(--accent)" stroke-width="2" class="t k20 off" />
+  <text x="626" y="188" class="label">Agent 2</text>
+  <text x="902" y="187" class="tiny" text-anchor="end">own sandbox</text>
+  <line x1="626" y1="200" x2="902" y2="200" stroke="var(--border)" />
+  <text x="626" y="221" class="say2 t k21">Trying a few uploads…</text>
+  <text x="626" y="242" class="say2 t k22" style="fill:var(--warn)">Tried a big file. Yes, it fails.</text>
   </g>
+  <g class="t k23">
+  <rect x="612" y="268" width="304" height="92" rx="12" class="card" />
+  <rect x="612" y="268" width="304" height="92" rx="12" fill="none" stroke="var(--accent)" stroke-width="2" class="t k24 off" />
+  <text x="626" y="292" class="label">Agent 3</text>
+  <text x="902" y="291" class="tiny" text-anchor="end">own sandbox</text>
+  <line x1="626" y1="304" x2="902" y2="304" stroke="var(--border)" />
+  <text x="626" y="325" class="say2 t k25 off">Reading recent changes…</text>
+  <text x="626" y="325" class="say2 t k26" style="fill:var(--warn)">Found it: someone added a limit.</text>
+  <text x="626" y="346" class="say2 t k27" style="fill:var(--green); font-weight:600">Fixed it and pushed.</text>
+  </g>
+  <g class="t k28 lin off"><circle r="9" class="accent" opacity="0.18" /><circle r="3.5" class="accent" /></g>
+  <g class="t k29 lin off"><circle r="9" class="accent" opacity="0.18" /><circle r="3.5" class="accent" /></g>
+  <g class="t k30 lin off"><circle r="9" class="accent" opacity="0.18" /><circle r="3.5" class="accent" /></g>
+  <g class="t k31 lin off"><circle r="9" class="accent" opacity="0.18" /><circle r="3.5" class="accent" /></g>
+  <g class="t k32 lin off"><circle r="9" class="warn" opacity="0.18" /><circle r="3.5" class="warn" /></g>
+  <g class="t k33 lin off"><circle r="9" class="warn" opacity="0.18" /><circle r="3.5" class="warn" /></g>
+  <g class="t k34 lin off"><circle r="9" class="warn" opacity="0.18" /><circle r="3.5" class="warn" /></g>
+  <g class="t k35 lin off"><circle r="9" class="warn" opacity="0.18" /><circle r="3.5" class="warn" /></g>
+  <g class="t k36 lin off"><circle r="9" class="green" opacity="0.18" /><circle r="3.5" class="green" /></g>
+  <g class="t k37 lin off"><circle r="9" class="green" opacity="0.18" /><circle r="3.5" class="green" /></g>
+  <text x="480" y="414" class="caption t k38 off" text-anchor="middle">Hand over a task from your laptop.</text>
+  <text x="480" y="414" class="caption t k39 off" text-anchor="middle">Walk away. Your agents keep working.</text>
+  <text x="480" y="414" class="caption t k40 off" text-anchor="middle">They pass findings along, so you don’t have to.</text>
+  <text x="480" y="414" class="caption t k41 off" text-anchor="middle">Pick it up from any browser.</text>
+  <text x="480" y="414" class="caption t k42" text-anchor="middle" style="font-weight:600">Close the lid and <tspan class="accent">yawn.</tspan></text>
 </svg>
