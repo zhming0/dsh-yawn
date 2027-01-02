@@ -131,14 +131,18 @@ last assistant message once it is idle, capped and marked untrusted, while
 context for the user stays a bounded, read-only snapshot through the existing
 `@` reference.
 
-`archive_session` archives another top-level session. A target with running
-work is refused with its activity list; pass `stop_activity: true` to stop the
-active turn, subagents, background jobs, and scheduled reminders and archive
-anyway. It cannot archive the calling session or a subagent. Archiving hides
-the session in the Web UI and, because this control plane releases archived
-sessions' sandboxes, destroys its sandbox and workspace files; uncommitted or
-unpushed work is lost, and unarchiving does not restore the files. The tool
-does not unarchive.
+`archive_session` archives a top-level session: pass a `session_id`, or omit it
+to archive the calling session itself (its own id works too). Self-archive does
+not interrupt the calling turn: the call returns `archive_requested: true`, the
+turn finishes normally, and the session is archived once the agent becomes
+idle. Because remaining work is stopped when that archive applies, self-archive
+still requires `stop_activity: true`. For another target, running work is
+refused with its activity list; pass `stop_activity: true` to stop the active
+turn, subagents, background jobs, and scheduled reminders and archive anyway.
+It cannot archive a subagent. Archiving hides the session in the Web UI and,
+because this control plane releases archived sessions' sandboxes, destroys its
+sandbox and workspace files; uncommitted or unpushed work is lost, and
+unarchiving does not restore the files. The tool does not unarchive.
 
 A short model-facing guidance section attached to `create_session` states the
 split between these tools and dsh's subagent tools and notes that
@@ -166,9 +170,10 @@ presets do not carry their schemas; the `session-tools` row's `excludedPresets`
 list (default `[minimal, chat]`) chooses the presets that go without them. The
 calling session is taken from the tool execution: `create_session` and
 `message_session` prefix the target's message with `[from session <id>]`, and
-a session cannot message, wait for, interrupt, read, or archive itself.
-Because they are native tools, they are visible only inside dsh; MCP clients
-cannot call them.
+a session cannot message, wait for, interrupt, or read itself. `archive_session`
+also accepts the calling session when `session_id` is omitted or names the
+caller. Because they are native tools, they are visible only inside dsh; MCP
+clients cannot call them.
 
 `message_session` defaults to `mode: "steer"`, interrupting the target's active
 turn; pass `mode: "queue"` to add the message to its inbox for the next turn.

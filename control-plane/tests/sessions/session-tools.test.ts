@@ -8,6 +8,8 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 
 import {
   ARCHIVE_SESSION_ACTIVE_HINT,
+  ARCHIVE_SESSION_SELF_HINT,
+  ARCHIVE_SESSION_SELF_REQUESTED_HINT,
   Config,
   DEFAULT_EXCLUDED_PRESETS,
   SESSION_TOOLS_GUIDANCE,
@@ -19,12 +21,13 @@ import {
   createSessionTools,
   type SessionToolDeps,
 } from "../../src/sessions/session-tools.js";
-import { flush, toolsAgent } from "../support/fakes.js";
+import { deferred, flush, toolsAgent } from "../support/fakes.js";
 
 const caller = {
   id: "caller",
   session: { header: { origin: undefined } },
   model: { current: () => undefined },
+  whenIdle: async () => {},
 } as unknown as Agent;
 
 function parentAgent(
@@ -142,6 +145,8 @@ function makeDeps(
       sessionId: string,
       options?: { stopActivity?: boolean },
     ) => Promise<void>;
+    warn?: (message: string) => void;
+    sessionActivity?: SessionToolDeps["sessionActivity"];
   } = {},
 ): SessionToolDeps {
   return {
@@ -204,6 +209,9 @@ function makeDeps(
     agents: {
       get: () => undefined,
     },
+    warn: overrides.warn ?? (() => {}),
+    sessionActivity:
+      overrides.sessionActivity ?? (async () => [{ kind: "turn" }]),
   };
 }
 
@@ -1069,12 +1077,133 @@ describe("archive_session", () => {
     expect(archiveSession).not.toHaveBeenCalled();
   });
 
-  it("refuses to archive itself", async () => {
+  it("defers self-archive until the calling session is idle", async () => {
+    const idle = deferred();
+    const calls: unknown[][] = [];
+    const deps = makeDeps();
+    deps.workspaces.archiveSession = async (...args) => {
+      calls.push(args);
+    };
+    const agent = {
+      ...(caller as unknown as Record<string, unknown>),
+      whenIdle: () => idle.promise,
+    } as unknown as Agent;
+    expect(
+      await run(
+        deps,
+        "archive_session",
+        { stop_activity: true },
+        fakeExec(agent),
+      ),
+    ).toEqual({
+      archive_requested: true,
+      session_id: "caller",
+      hint: ARCHIVE_SESSION_SELF_REQUESTED_HINT,
+    });
+    await flush();
+    expect(calls).toEqual([]);
+    idle.resolve();
+    await vi.waitFor(() => {
+      expect(calls).toEqual([["caller", { stopActivity: true }]]);
+    });
+  });
+
+  it("defers self-archive when given its own session id", async () => {
+    const calls: unknown[][] = [];
+    const deps = makeDeps();
+    deps.workspaces.archiveSession = async (...args) => {
+      calls.push(args);
+    };
+    expect(
+      await run(deps, "archive_session", {
+        session_id: "caller",
+        stop_activity: true,
+      }),
+    ).toEqual({
+      archive_requested: true,
+      session_id: "caller",
+      hint: ARCHIVE_SESSION_SELF_REQUESTED_HINT,
+    });
+    await vi.waitFor(() => {
+      expect(calls).toEqual([["caller", { stopActivity: true }]]);
+    });
+  });
+
+  it("schedules one self-archive when called twice", async () => {
+    const idle = deferred();
     const archiveSession = vi.fn(async () => {});
     const deps = makeDeps({ archiveSession });
-    await expect(
-      run(deps, "archive_session", { session_id: "caller" }),
-    ).rejects.toThrow(/itself/);
+    const agent = {
+      ...(caller as unknown as Record<string, unknown>),
+      whenIdle: () => idle.promise,
+    } as unknown as Agent;
+    const tool = definitions(deps).get("archive_session");
+    if (tool === undefined) {
+      throw new Error("missing tool archive_session");
+    }
+    const runSelf = () =>
+      tool.execute(
+        { session_id: "caller", stop_activity: true },
+        fakeExec(agent),
+      );
+    await runSelf();
+    await runSelf();
+    idle.resolve();
+    await vi.waitFor(() => {
+      expect(archiveSession).toHaveBeenCalledTimes(1);
+    });
+  });
+
+  it("logs a deferred self-archive failure", async () => {
+    const warnings: string[] = [];
+    const deps = makeDeps({
+      warn: (message) => warnings.push(message),
+      archiveSession: async () => {
+        throw new Error("storage unavailable");
+      },
+    });
+    await run(deps, "archive_session", {
+      session_id: "caller",
+      stop_activity: true,
+    });
+    await vi.waitFor(() => {
+      expect(warnings).toEqual([
+        "could not archive session caller after its turn: storage unavailable",
+      ]);
+    });
+  });
+
+  it("reports the calling turn when self-archive omits stop_activity", async () => {
+    const archiveSession = vi.fn(async () => {});
+    const deps = makeDeps({ archiveSession });
+    expect(await run(deps, "archive_session", {})).toEqual({
+      archived: false,
+      session_id: "caller",
+      active: [{ kind: "turn" }],
+      hint: ARCHIVE_SESSION_SELF_HINT,
+    });
+    await flush();
+    expect(archiveSession).not.toHaveBeenCalled();
+  });
+
+  it("reports all active work when self-archive omits stop_activity", async () => {
+    const archiveSession = vi.fn(async () => {});
+    const deps = makeDeps({
+      archiveSession,
+      sessionActivity: async () => [
+        { kind: "turn" },
+        { kind: "job", items: [{ id: "job-1", label: "tests" }] },
+      ],
+    });
+    expect(await run(deps, "archive_session", {})).toEqual({
+      archived: false,
+      session_id: "caller",
+      active: [
+        { kind: "turn" },
+        { kind: "job", items: [{ id: "job-1", label: "tests" }] },
+      ],
+      hint: ARCHIVE_SESSION_SELF_HINT,
+    });
     expect(archiveSession).not.toHaveBeenCalled();
   });
 });

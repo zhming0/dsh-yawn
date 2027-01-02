@@ -5,7 +5,11 @@ import { Context, Service } from "@deepseek-ai/cordis";
 import { agentEvents, type Agent } from "@deepseek-ai/dsh-agent";
 import type { SubprocessSpawnSpec } from "@deepseek-ai/dsh-subprocess";
 import { createUserMessage } from "@deepseek-ai/dsh-llm";
-import type { Session, SessionEvent } from "@deepseek-ai/dsh-session";
+import {
+  SessionId,
+  type Session,
+  type SessionEvent,
+} from "@deepseek-ai/dsh-session";
 import { describe, expect, it, vi } from "vitest";
 
 import { GLOBAL_SECRET_SCOPE } from "../../src/credentials/broker.js";
@@ -1005,6 +1009,29 @@ describe("archive release", () => {
     expect(backend.destroys).toBe(1);
     expect(backend.hibernations).toBe(0);
     expect(backend.expiries).toBe(0);
+  });
+
+  it("releases an idle session when dsh announces its archive", async () => {
+    const workspaceRegistry = new FakeWorkspaceRegistry();
+    const { manager, backend, ctx } = managerFor(directory, {
+      deps: { workspaceRegistry },
+    });
+    const agent = fakeAgent();
+
+    await manager.ensureRunning(agent);
+    expect(await persistedRecord("session-one")).toBeDefined();
+
+    workspaceRegistry.archivedSessionIds.push("session-one");
+    // The archive write has finished and the registry state is current; dsh
+    // emits this after durable archival and any stop requests.
+    ctx.emit("workspace/session-archived", {
+      sessionId: SessionId("session-one"),
+    });
+    await vi.waitFor(async () => {
+      expect(await persistedRecord("session-one")).toBeUndefined();
+    });
+
+    expect(backend.destroys).toBe(1);
   });
 
   it("releases archived sessions found at startup", async () => {
