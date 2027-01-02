@@ -5,6 +5,7 @@ import { promisify } from "node:util";
 import type { Context } from "@deepseek-ai/cordis";
 import type { Agent } from "@deepseek-ai/dsh-agent";
 import type {} from "@deepseek-ai/dsh-storage-domain";
+import type {} from "@deepseek-ai/dsh-workspace";
 import { SessionId, type Session } from "@deepseek-ai/dsh-session";
 // Type-only: puts the optional `webServer` service on the Context below.
 import type {} from "@deepseek-ai/dsh-host-webserver";
@@ -540,13 +541,18 @@ export class SandboxManager extends TypertRemoteService {
         this.archiveRelease.reconcile();
       }
     });
-    // Archive release: dsh records archives in its workspace domain, so any
-    // write there (and the registry becoming readable at boot) is a chance to
-    // reconcile. Both are cheap: read the set, scan the few session records.
+    // Archive release: `domain/changed` fires before the workspace registry
+    // publishes its new archive set, so a workspace write is only a fallback
+    // trigger. `workspace/session-archived` fires after the durable write and
+    // stop requests, which is what a deferred archive needs; boot reconciles
+    // the set already on disk. Both are cheap: read the set, scan records.
     ctx.on("domain/changed", (change) => {
       if (change.domain === "workspace") {
         this.archiveRelease.reconcile();
       }
+    });
+    ctx.on("workspace/session-archived", () => {
+      this.archiveRelease.reconcile();
     });
     ctx.inject(["workspaceRegistry"], () => {
       this.archiveRelease.reconcile();
@@ -1352,10 +1358,7 @@ export class SandboxManager extends TypertRemoteService {
 
   /** The Web workspace registry, from the dependency override or the host. */
   private hostWorkspaceRegistry(): WorkspaceRegistryLike | undefined {
-    return (
-      this.workspaceRegistry ??
-      (this.ctx.get("workspaceRegistry") as WorkspaceRegistryLike | undefined)
-    );
+    return this.workspaceRegistry ?? this.ctx.get("workspaceRegistry");
   }
 
   private async afterReady<T>(run: () => T | Promise<T>): Promise<T> {

@@ -23,7 +23,7 @@ cross-cutting checks stay at the top level:
 | `src/workspaces/`                          | repository anchors, the Scratch Workspace, file index, and `@` references                 |
 | `src/instructions/`                        | UI-managed AGENTS.md layers                                                               |
 | `src/auth/`                                | passcode and OIDC sign-in                                                                 |
-| `src/sessions/`                            | native tools for managing other sessions                                                  |
+| `src/sessions/`                            | native tools for managing top-level sessions, including self-archive                      |
 | `src/core/`                                | shared types, session state, the runner tunnel client, and the message queue              |
 | `src/terminal/`, `src/ptc/`, `src/skills/` | the removable terminal, PTC, and authored-skill features                                  |
 | `src/client/`                              | the browser bundle, grouped the same way                                                  |

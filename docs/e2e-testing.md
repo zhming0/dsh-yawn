@@ -255,6 +255,13 @@ Workspace and the Scratch Workspace.
    view, and the control plane must release its sandbox. If the child is
    running, the plain call must return `archived: false` with its active work;
    retrying with `stop_activity: true` must archive it.
+7. Ask a child session to call `archive_session` without a `session_id` and
+   with `stop_activity: true`. The call must return `archive_requested: true`
+   and let the turn finish with its reply; while the turn runs the session and
+   sandbox stay alive. Once idle, the session must archive itself, leave the
+   sidebar's default view, and release its sandbox. Without `stop_activity`,
+   the call must return `archived: false` with its turn reported as active and
+   must not archive.
 
 ### PTC mode
 

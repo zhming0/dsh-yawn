@@ -7,7 +7,8 @@
  * survives the turn that created it. A session can list workspaces and
  * sandbox profiles, create a child session, send it a message, wait for it to
  * become idle, interrupt its active turn, read it through a reader subagent,
- * and archive it. The child reports a result back with `message_session`;
+ * and archive it, including archiving itself. The child reports a result back
+ * with `message_session`;
  * these tools deliberately never return another session's transcript, because
  * that would merge untrusted context into the caller.
  *
@@ -19,9 +20,12 @@
  *
  * The calling agent is taken from the tool execution, not from an argument:
  * `message_session` and `create_session` prepend `[from session <id>]` so the
- * target can answer, and `message_session`, `wait_session`, and
- * `interrupt_session`, `read_session`, and `archive_session` reject the calling
- * session itself.
+ * target can answer, and `message_session`, `wait_session`,
+ * `interrupt_session`, and `read_session` reject the calling session itself.
+ * `archive_session` accepts the calling session when `session_id` is omitted or
+ * names the caller. Self-archive is deferred until the calling agent is idle,
+ * so the current turn finishes normally; it still requires `stop_activity:
+ * true` to confirm stopping remaining work when the archive applies.
  *
  * @module @zhming0/dsh-yawn/session-tools
  */
@@ -38,6 +42,7 @@ import type {
 } from "@deepseek-ai/dsh-api-session-controller";
 import type { ModelCatalog } from "@deepseek-ai/dsh-api-settings-controller/types";
 import type { WorkspaceId } from "@deepseek-ai/dsh-api-workspace-controller";
+import type {} from "@deepseek-ai/dsh-workspace";
 import type { ContentBlock } from "@deepseek-ai/dsh-llm";
 import type { SessionId } from "@deepseek-ai/dsh-session";
 import type { JsonValue } from "@deepseek-ai/dsh-util-values";
@@ -147,6 +152,10 @@ export interface SessionToolDeps {
   agentPresets?: AgentPresetsLike;
   /** Live agent lookup for session-only inherited model selection. */
   agents: Pick<Context["agents"], "get">;
+  /** Reports a background failure after a tool has already returned. */
+  warn: (message: string) => void;
+  /** The workspace registry's active-work inspection for one session. */
+  sessionActivity: (sessionId: SessionId) => Promise<readonly unknown[]>;
 }
 
 /** A JSON object this module builds for a tool result. */
@@ -226,6 +235,14 @@ export const WAIT_SESSION_TIMEOUT_HINT =
 export const ARCHIVE_SESSION_ACTIVE_HINT =
   "The session has running work. Call archive_session again with stop_activity=true to stop that work and archive it.";
 
+/** Result hint when a session requests self-archive without confirming. */
+export const ARCHIVE_SESSION_SELF_HINT =
+  "A session archiving itself takes effect after its current turn ends. Call archive_session again with stop_activity=true to confirm.";
+
+/** Result hint when self-archive is scheduled for after the current turn. */
+export const ARCHIVE_SESSION_SELF_REQUESTED_HINT =
+  "The current turn finishes normally; the session archives itself once it is idle.";
+
 /**
  * Build the tool definitions once; the same stateless definitions register in
  * every eligible agent's scope.
@@ -234,6 +251,30 @@ export function createSessionTools(
   deps: SessionToolDeps,
   excludedPresets: readonly string[] = DEFAULT_EXCLUDED_PRESETS,
 ): ToolDefinition[] {
+  const pendingSelfArchives = new Set<string>();
+
+  const requestSelfArchive = (agent: Agent): void => {
+    const sessionId = String(agent.id);
+    if (pendingSelfArchives.has(sessionId)) {
+      return;
+    }
+    pendingSelfArchives.add(sessionId);
+    void (async () => {
+      try {
+        await agent.whenIdle();
+        await deps.workspaces.archiveSession(agent.id, {
+          stopActivity: true,
+        });
+      } catch (error) {
+        deps.warn(
+          `could not archive session ${sessionId} after its turn: ${errorMessage(error)}`,
+        );
+      } finally {
+        pendingSelfArchives.delete(sessionId);
+      }
+    })();
+  };
+
   const listWorkspaces = simpleTool(
     "list_workspaces",
     "List DSH workspaces with their ids, titles, paths, and session counts. Use a workspace_id with create_session.",
@@ -601,19 +642,46 @@ export function createSessionTools(
     name: "archive_session",
     host: "independent",
     description:
-      "Archive another top-level session, hiding it from the Web UI and releasing its sandbox. Archiving destroys the session's sandbox and workspace files, including uncommitted and unpushed work; unarchiving in the Web UI does not restore them. By default the target must have no running work; set stop_activity=true to stop its active turn, subagents, background jobs, and scheduled reminders and archive it anyway. Archiving a root session releases its whole subagent tree. Use only when the user asks to archive the session.",
+      "Archive a top-level session, hiding it from the Web UI and releasing its sandbox. Omit session_id to archive the calling session itself once its current turn ends; the turn finishes normally, and the result is archive_requested=true. Because remaining work is stopped when that archive applies, self-archive still needs stop_activity=true. Archiving destroys the session's sandbox and workspace files, including uncommitted and unpushed work; unarchiving in the Web UI does not restore them. By default another target must have no running work; set stop_activity=true to stop its active turn, subagents, background jobs, and scheduled reminders and archive it anyway. Archiving a root session releases its whole subagent tree. Use only when the user asks to archive the session.",
     parameters: {
-      session_id: requiredTextParam("Target session id."),
+      session_id: textParam(
+        "Target session id. Omit to archive the calling session itself after this turn ends.",
+      ),
       stop_activity: {
         type: "boolean",
         description:
-          "Stop the target's running work (active turn, subagents, background jobs, scheduled reminders) and archive instead of refusing. Defaults to false.",
+          "Stop the target's running work (active turn, subagents, background jobs, scheduled reminders) and archive instead of refusing. Defaults to false. For the calling session, confirms stopping remaining work after the current turn ends.",
       },
     },
     output: jsonOutput(),
     async execute(args, exec) {
       const agent = callingAgent(exec);
-      const { session_id: targetId, stop_activity: stopActivity } = args;
+      const { session_id: requestedId, stop_activity: stopActivity } = args;
+      const callerId = String(agent.id);
+      const targetId = requestedId ?? callerId;
+      const isSelf = targetId === callerId;
+      if (isSelf) {
+        if (stopActivity !== true) {
+          const active = activityList(await deps.sessionActivity(agent.id)) ?? [
+            { kind: "turn" },
+          ];
+          if (!active.some((entry) => entry.kind === "turn")) {
+            active.unshift({ kind: "turn" });
+          }
+          return {
+            archived: false,
+            session_id: targetId,
+            active,
+            hint: ARCHIVE_SESSION_SELF_HINT,
+          };
+        }
+        requestSelfArchive(agent);
+        return {
+          archive_requested: true,
+          session_id: targetId,
+          hint: ARCHIVE_SESSION_SELF_REQUESTED_HINT,
+        };
+      }
       const sessionId = targetSessionId(targetId, agent, "archive");
       const row = await findSession(
         deps.sessions,
@@ -712,6 +780,11 @@ export function apply(ctx: Context, config: Config): void {
           scratchWorkspace: scope.sandboxManager.scratchWorkspace,
           ...(agentPresets === undefined ? {} : { agentPresets }),
           agents: scope.agents,
+          warn: (message) => scope.logger(name).warn(message),
+          sessionActivity: (sessionId) =>
+            scope.waterfall("workspace/session-activity", { sessionId }, () =>
+              Promise.resolve([]),
+            ),
         },
         config.excludedPresets,
       );
@@ -831,15 +904,18 @@ async function findSession(
  * errors have no activity array and surface as themselves.
  */
 function activeSessionActivity(error: unknown): JsonRecord[] | undefined {
-  if (
-    !isRecord(error) ||
-    !Array.isArray(error.activity) ||
-    error.activity.length === 0
-  ) {
+  if (!isRecord(error) || !Array.isArray(error.activity)) {
+    return undefined;
+  }
+  return activityList(error.activity);
+}
+
+function activityList(entries: readonly unknown[]): JsonRecord[] | undefined {
+  if (entries.length === 0) {
     return undefined;
   }
   const activities: JsonRecord[] = [];
-  for (const entry of error.activity) {
+  for (const entry of entries) {
     if (!isRecord(entry) || typeof entry.kind !== "string") {
       return undefined;
     }
