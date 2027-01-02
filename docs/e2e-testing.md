@@ -311,6 +311,19 @@ image.
 7. In a standard session, `plugin_source` must not be in the tool list; the
    stock `plugin_manager` tool must still be there.
 
+### Code review page
+
+For the hidden Forge top-level page. Enable **Change requests & worktrees** on
+the **Plugins** page first.
+
+1. Reload the Web UI. The left navigation and **More** menu must not list
+   **Code review**, and the main panel must show the Conversation instead.
+2. The **Plugins** page must still show **Change requests & worktrees**
+   enabled. In a Git repository, the Session panel and New Session worktree
+   option must still be available.
+3. Disable and re-enable the plugin from the **Plugins** page; the Code review
+   entry must stay hidden after both changes.
+
 ## Troubleshooting
 
 - **Docker is unavailable:** report that the Docker, Kubernetes, and browser

@@ -34,6 +34,7 @@ import { registerSettingsIcons } from "./shared/settings-icons.js";
 import { SecretsSettings } from "./credentials/secrets.js";
 import { installMediaSession } from "./media/media-session.js";
 import { installVideoPreview } from "./media/video-preview.js";
+import { installHiddenReviewPage } from "./review-page.js";
 
 /**
  * The client bundle entry: mounts the Remote endpoints and registers the
@@ -350,6 +351,10 @@ export async function apply(ctx: Context) {
     document.head.append(style);
     return () => style.remove();
   }, "mcp: tools dialog style");
+
+  // The optional Forge bundle's Code review page assumes a host checkout, and
+  // the bundle can be installed after this one, so hide its panel here.
+  installHiddenReviewPage(ctx);
 
   ctx.slots.inject("settings.section", () =>
     ctx.slots.register(

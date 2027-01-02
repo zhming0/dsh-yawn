@@ -49,6 +49,11 @@ For dsh plugin internals and implementation notes, see
 - The Web UI does not offer Computer use. It is a built-in plugin setting that
   drives the desktop of the machine running dsh, outside every sandbox, so the
   bundle disables the setting and its runtime rows.
+- The Web UI does not show the Code review page that dsh's optional Change
+  requests & worktrees plugin adds. That plugin's change-request panel and
+  worktree features stay available; only its top-level Code review page and
+  sidebar entry are hidden, because a sandboxed session's checkout is not on
+  the control plane.
 - Uploaded attachments are copied into the sandbox workspace, and `@` file
   references resolve there. A session whose preset mounts no file tool (the
   stock `chat` preset) runs without a sandbox at all; the model still receives

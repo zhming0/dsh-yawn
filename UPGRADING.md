@@ -10,6 +10,15 @@ heading. The normal upgrade procedure is in
 ([Kubernetes](docs/runners/kubernetes.md) and
 [Buildkite](docs/runners/buildkite.md)).
 
+## Unreleased
+
+### Code review page hidden
+
+The Web UI hides the top-level Code review page and its sidebar entry added
+by dsh's optional Change requests & worktrees plugin. The plugin's
+change-request panel and worktree features remain available; no profile change
+is needed.
+
 ## 2026.12.31-1044846
 
 ### Native Remote connection disabled

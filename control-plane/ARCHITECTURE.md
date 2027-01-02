@@ -558,6 +558,21 @@ group, which covers the provider, preview, and animation rows, so a migrated
 test reads every patch file a bundle declares, not only its
 `cordis.patch.yml`, so a split patch layer cannot hide a vanished row.
 
+The optional Forge bundle's Code review page is hidden by the browser bundle,
+not by a patch row. The page comes from `forge-panel`
+(`@deepseek-ai/dsh-experimental-client-ui-forge`), which registers a
+top-level `forge-review` main panel, its `sidebar.panellist` row, and its
+review count. A profile can enable the Forge bundle after this one, and a
+patch entry targeting a row inserted by a later layer is skipped, so
+`cordis.patch.yml` cannot disable it reliably. The client bundle instead
+filters those `forge-review` slot registrations as they happen, keeping the
+Forge bundle's change-request panel and worktree surfaces while removing the
+page and its navigation entry regardless of bundle order and across live
+plugin enablement. The fixed id and slot names are pinned to the dsh release;
+`tests/client/review-page.test.ts` covers the filter and
+`tests/dsh-review-page.test.ts` fails a dsh bump that moves those
+registrations.
+
 Since dsh 0.2.1 one service, `workingDirectory`, owns each session's current
 directory. Tools take their cwd from it and, unless the preset suppresses
 optional runtime context, every model request carries it as a "Current working
