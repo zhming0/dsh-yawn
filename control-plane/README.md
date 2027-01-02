@@ -229,6 +229,17 @@ access. The page also lists this package's own plugin: switching
 the sandbox services until it is switched back on (the next image upgrade
 merges the image's plugin list back in).
 
+The image also ships two Web bundles from their own repositories,
+`@zhming0/dsh-pr-panel` and `@zhming0/dsh-mobile`, pinned to release commits
+in the `control-plane/Dockerfile`. They are ordinary image-owned profile
+dependencies: first boot copies them with the profile, an image upgrade
+refreshes them with the rest of the image's manifest, and their source stays
+outside this repository. Because the image owns their selection, reinstalling
+or removing them through the Plugins page does not survive an image upgrade;
+disable individual rows in `cordis.patch.yml` if a user wants one off. The PR
+panel uses the control plane's `GITHUB_TOKEN` credential from **Settings →
+Secrets**.
+
 `dsh-yawn-seed` seeds the profile from `/opt/dsh-yawn/profile` on first boot.
 On an image upgrade it merges the image's manifest fields — the
 `@zhming0/dsh-yawn` dependency and the plugin selection the image ships — into

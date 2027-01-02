@@ -16,6 +16,9 @@
 FROM node:24.19.0-bookworm-slim AS build
 ARG VERSION=0.0.0-dev
 WORKDIR /build
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends git ca-certificates \
+    && rm -rf /var/lib/apt/lists/*
 RUN corepack enable
 COPY package.json pnpm-lock.yaml pnpm-workspace.yaml tsconfig.base.json ./
 COPY control-plane/ control-plane/
@@ -49,7 +52,12 @@ RUN mkdir -p /out/meta \
 # Node still carries the HTTP/2 regression (nodejs/node#65677). This is the
 # deliberate release pin until nodejs/node#67553 ships.
 FROM node:24.19.0-bookworm-slim
-ENV COREPACK_ENABLE_DOWNLOAD_PROMPT=0
+# Keep corepack's cached pnpm and pnpm's store under /opt/dsh-yawn: the runtime
+# user's HOME is a data volume, and the profile baked below must share one
+# store path with the profile it seeds on that volume.
+ENV COREPACK_ENABLE_DOWNLOAD_PROMPT=0 \
+    COREPACK_HOME=/opt/dsh-yawn/corepack \
+    PNPM_CONFIG_STORE_DIR=/opt/dsh-yawn/pnpm-store
 
 # git backs the control plane's repository auto-detect fallback
 # (`git remote get-url origin`) for sessions not created from a repository
@@ -81,11 +89,17 @@ RUN corepack install -g "$(cat /opt/dsh-yawn/meta/package-manager)" \
 ENV PATH="/opt/dsh-yawn/cli/node_modules/.bin:$PATH"
 
 # Assemble the web profile once, at build time, with the real installer, so
-# the baked composition is exactly what `dsh plugin add` produces. The shipped
-# template seeds a placeholder cordis.patch.yml (an empty patch list); drop it
-# from the baked profile because that file is the user's, seeded separately by
-# dsh-yawn-seed and never refreshed.
-RUN DSH_HOME=/opt/dsh-yawn/seed dsh plugin --profile web add /opt/dsh-yawn/dsh-yawn.tgz \
+# the baked composition is exactly what `dsh plugin add` produces. The two
+# Web bundles from other repositories are pinned to release commits (PR panel
+# v0.5.0 and mobile v0.6.0); both require dsh >=0.4.0-rc.1 <0.5.0, so bump
+# them together with the dsh pin. The shipped template seeds a placeholder
+# cordis.patch.yml (an empty patch list); drop it from the baked profile
+# because that file is the user's, seeded separately by dsh-yawn-seed and
+# never refreshed.
+RUN DSH_HOME=/opt/dsh-yawn/seed dsh plugin --profile web add \
+      /opt/dsh-yawn/dsh-yawn.tgz \
+      'github:zhming0/dsh-pr-panel#6987f4c898d56005b50be68c24236c08fb7f73fe' \
+      'github:zhming0/dsh-mobile#2a83b011876053c8d45b63653807adf7abbb9fe3' \
     && rm /opt/dsh-yawn/seed/profiles/web/cordis.patch.yml \
     && mv /opt/dsh-yawn/seed/profiles/web /opt/dsh-yawn/profile \
     && rm -rf /opt/dsh-yawn/seed \

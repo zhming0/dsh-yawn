@@ -173,10 +173,11 @@ until a runner is installed, which is expected.
 their manifests at the matching version to move their image.
 
 The data volume carries the dsh profile across the upgrade. On the first boot
-of a new image, the image's seed refreshes the control plane's own package and
-keeps everything else in the profile, including plugins installed from the Web
-UI. If that refresh fails, the seed logs a warning, keeps the previous
-`package.json` as `package.json.before-reseed`, and retries on the next boot.
+of a new image, the image's seed refreshes the packages the image ships (the
+control plane and its Web bundles) and keeps everything else in the profile,
+including plugins installed from the Web UI. If that refresh fails, the seed
+logs a warning, keeps the previous `package.json` as
+`package.json.before-reseed`, and retries on the next boot.
 
 See [UPGRADING.md](../UPGRADING.md) for breaking changes and migration steps
 for older releases.
