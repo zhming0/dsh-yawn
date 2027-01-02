@@ -17,12 +17,16 @@ import { afterEach, expect, it } from "vitest";
 const run = promisify(execFile);
 const seed = new URL("../../image/seed", import.meta.url).pathname;
 
-/** The profile manifest the image assembles; dsh-yawn is its only dependency. */
+/** The profile manifest the image assembles: dsh-yawn and its two shipped Web bundles. */
 function imageManifest(version: string) {
   return {
     name: "dsh-profile-web",
     private: true,
     dependencies: {
+      "@zhming0/dsh-mobile":
+        "github:zhming0/dsh-mobile#2a83b011876053c8d45b63653807adf7abbb9fe3",
+      "@zhming0/dsh-pr-panel":
+        "github:zhming0/dsh-pr-panel#6987f4c898d56005b50be68c24236c08fb7f73fe",
       "@zhming0/dsh-yawn": `file:/opt/dsh-yawn/${version}/dsh-yawn.tgz`,
     },
     dsh: {
@@ -30,6 +34,8 @@ function imageManifest(version: string) {
         bundles: [
           "@deepseek-ai/dsh-base",
           "@deepseek-ai/dsh-web-app",
+          "@zhming0/dsh-mobile",
+          "@zhming0/dsh-pr-panel",
           "@zhming0/dsh-yawn",
         ],
       },
@@ -132,7 +138,7 @@ async function fakeBoot(options: {
   const log = join(base, "pnpm.log");
   await writeFile(
     join(bin, "pnpm"),
-    `#!/bin/sh\nprintf '%s %s\\n' "$(pwd)" "$*" >> "${log}"\nexit "\${PNPM_EXIT:-0}"\n`,
+    `#!/bin/sh\nprintf '%s %s\\n' "$(pwd)" "$*" >> "${log}"\nif [ "$*" = "store path" ]; then printf '/opt/dsh-yawn/pnpm-store/v11\\n'; fi\nexit "\${PNPM_EXIT:-0}"\n`,
   );
   await chmod(join(bin, "pnpm"), 0o755);
 
@@ -222,15 +228,13 @@ it("carries a user-installed plugin across an image upgrade", async () => {
   expect(await boot.manifest()).toEqual({
     ...imageManifest("2.0.0"),
     dependencies: {
+      ...imageManifest("2.0.0").dependencies,
       "@acme/dsh-sidebar": "^1.0.0",
-      "@zhming0/dsh-yawn": "file:/opt/dsh-yawn/2.0.0/dsh-yawn.tgz",
     },
     dsh: {
       profile: {
         bundles: [
-          "@deepseek-ai/dsh-base",
-          "@deepseek-ai/dsh-web-app",
-          "@zhming0/dsh-yawn",
+          ...imageManifest("2.0.0").dsh.profile.bundles,
           "@acme/dsh-sidebar",
         ],
       },
@@ -283,15 +287,13 @@ it("keeps the user's manifest and retries when the refresh fails", async () => {
   expect(await boot.carried()).toEqual({
     ...imageManifest("2.0.0"),
     dependencies: {
+      ...imageManifest("2.0.0").dependencies,
       "@acme/dsh-sidebar": "^1.0.0",
-      "@zhming0/dsh-yawn": "file:/opt/dsh-yawn/2.0.0/dsh-yawn.tgz",
     },
     dsh: {
       profile: {
         bundles: [
-          "@deepseek-ai/dsh-base",
-          "@deepseek-ai/dsh-web-app",
-          "@zhming0/dsh-yawn",
+          ...imageManifest("2.0.0").dsh.profile.bundles,
           "@acme/dsh-sidebar",
         ],
       },
@@ -303,15 +305,13 @@ it("keeps the user's manifest and retries when the refresh fails", async () => {
   expect(await boot.manifest()).toEqual({
     ...imageManifest("2.0.0"),
     dependencies: {
+      ...imageManifest("2.0.0").dependencies,
       "@acme/dsh-sidebar": "^1.0.0",
-      "@zhming0/dsh-yawn": "file:/opt/dsh-yawn/2.0.0/dsh-yawn.tgz",
     },
     dsh: {
       profile: {
         bundles: [
-          "@deepseek-ai/dsh-base",
-          "@deepseek-ai/dsh-web-app",
-          "@zhming0/dsh-yawn",
+          ...imageManifest("2.0.0").dsh.profile.bundles,
           "@acme/dsh-sidebar",
         ],
       },
@@ -338,16 +338,14 @@ it("also keeps plugins installed after a failed refresh", async () => {
   expect(await boot.manifest()).toEqual({
     ...imageManifest("2.0.0"),
     dependencies: {
+      ...imageManifest("2.0.0").dependencies,
       "@acme/dsh-new": "^1.0.0",
       "@acme/dsh-sidebar": "^1.0.0",
-      "@zhming0/dsh-yawn": "file:/opt/dsh-yawn/2.0.0/dsh-yawn.tgz",
     },
     dsh: {
       profile: {
         bundles: [
-          "@deepseek-ai/dsh-base",
-          "@deepseek-ai/dsh-web-app",
-          "@zhming0/dsh-yawn",
+          ...imageManifest("2.0.0").dsh.profile.bundles,
           "@acme/dsh-new",
           "@acme/dsh-sidebar",
         ],
@@ -355,4 +353,54 @@ it("also keeps plugins installed after a failed refresh", async () => {
     },
   });
   expect(await boot.carriedExists()).toBe(false);
+});
+
+it("refreshes image-owned plugins on upgrade and keeps user plugins", async () => {
+  const previous = userManifest("1.0.0", ["@acme/dsh-sidebar"]);
+  const boot = await fakeBoot({
+    imageVersion: "2.0.0",
+    profile: {
+      ...previous,
+      dependencies: {
+        ...previous.dependencies,
+        "@zhming0/dsh-pr-panel": "github:zhming0/dsh-pr-panel#old-panel",
+        "@zhming0/dsh-mobile": "github:zhming0/dsh-mobile#old-mobile",
+      },
+    },
+  });
+
+  expect(await boot.runSeed()).not.toContain("could not refresh");
+  const manifest = (await boot.manifest()) as {
+    dependencies: Record<string, string>;
+    dsh: { profile: { bundles: string[] } };
+  };
+  expect(manifest.dependencies).toEqual({
+    ...imageManifest("2.0.0").dependencies,
+    "@acme/dsh-sidebar": "^1.0.0",
+  });
+  expect(manifest.dsh.profile.bundles).toEqual([
+    ...imageManifest("2.0.0").dsh.profile.bundles,
+    "@acme/dsh-sidebar",
+  ]);
+});
+
+it("moves an older profile to the image's pnpm store before refreshing it", async () => {
+  const boot = await fakeBoot({
+    imageVersion: "2.0.0",
+    profile: userManifest("1.0.0", ["@acme/dsh-sidebar"]),
+  });
+  const modules = join(boot.profileDir, "node_modules", ".modules.yaml");
+  await mkdir(join(boot.profileDir, "node_modules"), { recursive: true });
+  await writeFile(
+    modules,
+    '{\n  "layoutVersion": 5,\n  "storeDir": "/root/.local/share/pnpm/store/v11"\n}\n',
+  );
+
+  expect(await boot.runSeed()).not.toContain("could not refresh");
+  expect(await readFile(modules, "utf8")).toBe(
+    '{\n  "layoutVersion": 5,\n  "storeDir": "/opt/dsh-yawn/pnpm-store/v11"\n}\n',
+  );
+  expect(await boot.pnpmLog()).toBe(
+    `${boot.profileDir} store path\n${boot.profileDir} update @zhming0/dsh-yawn --prefer-offline\n`,
+  );
 });

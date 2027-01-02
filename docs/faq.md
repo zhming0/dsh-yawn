@@ -116,7 +116,8 @@ Yes, from the Web sidebar's **Plugins** page, or with
 the control-plane pod). The page installs, enables, disables, and removes
 bundles, and lists the official bundles the installation ships switched off.
 Installed bundles live in the profile on the data volume; an image upgrade
-keeps them, refreshing only the control plane's own package. Caveats:
+keeps them, refreshing only the packages the image ships (the control plane
+and its Web bundles, including the PR panel and mobile UI). Caveats:
 
 - a package without `dsh.bundle.patch` installs as a plain dependency and
   wires up nothing;

@@ -29,6 +29,26 @@ marker="$profile/.dsh-yawn-image-version"
 carried="$profile/package.json.before-reseed"
 version="$(cat "$image/version")"
 
+# Profiles seeded by older images recorded a pnpm store path under the build
+# user's home. Point it at the image's store before pnpm opens the profile.
+migrate_pnpm_store() {
+  modules="$1/node_modules/.modules.yaml"
+  if [ ! -f "$modules" ]; then
+    return 0
+  fi
+  store="$(cd "$1" && pnpm store path)" || return 1
+  node -e '
+    const { readFileSync, writeFileSync } = require("node:fs");
+    const [file, store] = process.argv.slice(1);
+    const before = readFileSync(file, "utf8");
+    const after = before.replace(
+      /("?storeDir"?\s*:\s*)(?:"[^"]*"|[^\n]+)/,
+      (_, prefix) => `${prefix}${JSON.stringify(store)}`,
+    );
+    if (after !== before) writeFileSync(file, after);
+  ' "$modules" "$store" || return 1
+}
+
 if [ ! -e "$marker" ] || [ "$(cat "$marker")" != "$version" ]; then
   mkdir -p "$profile"
   if [ ! -f "$profile/package.json" ] && [ ! -f "$carried" ]; then
@@ -53,6 +73,7 @@ if [ ! -e "$marker" ] || [ "$(cat "$marker")" != "$version" ]; then
 
     if [ "$merged" = 1 ] \
       && { [ -e "$profile/pnpm-workspace.yaml" ] || cp "$image/profile/pnpm-workspace.yaml" "$profile/"; } \
+      && migrate_pnpm_store "$profile" \
       && (cd "$profile" && pnpm update '@zhming0/dsh-yawn' --prefer-offline); then
       rm -f "$carried"
       printf '%s\n' "$version" >"$marker"

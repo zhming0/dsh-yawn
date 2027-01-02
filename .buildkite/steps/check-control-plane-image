@@ -16,7 +16,43 @@ echo "+++ :mag: Checking the composed profile"
 stock=$(docker run --rm --entrypoint sh dsh-yawn-control-plane:dev -c \
   'dsh-yawn-seed && dsh --profile web --dump-config')
 printf '%s\n' "$stock" | grep -q "sandbox-manager"
-echo "sandbox-manager row composes"
+printf '%s\n' "$stock" | grep -q "forge-github"
+printf '%s\n' "$stock" | grep -q "mobile-gestures"
+echo "sandbox-manager, PR panel, and mobile rows compose"
+
+# The runtime user must get the same pinned pnpm and store as the profile the
+# image baked, without downloading a package manager at boot.
+echo "+++ :mag: Checking the runtime pnpm"
+pinned_pm=$(docker run --rm --entrypoint cat dsh-yawn-control-plane:dev /opt/dsh-yawn/meta/package-manager)
+runtime_pm=$(docker run --rm --entrypoint sh dsh-yawn-control-plane:dev -c \
+  'setpriv --reuid=1000 --regid=1000 --groups=1000 env HOME=/data PATH="$PATH" pnpm --version')
+test "$runtime_pm" = "${pinned_pm#pnpm@}"
+echo "runtime pnpm $runtime_pm matches $pinned_pm"
+
+# A profile from an older image keeps its store path in .modules.yaml; the
+# seed has to move it to the image's store before pnpm can refresh it.
+echo "+++ :mag: Checking a profile refresh"
+docker run --rm -i --entrypoint sh dsh-yawn-control-plane:dev -s <<'EOF'
+set -eu
+export HOME=/tmp/upgrade-home
+profile="$HOME/.dsh/profiles/web"
+mkdir -p "$profile"
+cp -a /opt/dsh-yawn/profile/. "$profile/"
+cd "$profile"
+node -e '
+  const fs = require("node:fs");
+  const file = "node_modules/.modules.yaml";
+  const text = fs.readFileSync(file, "utf8");
+  fs.writeFileSync(
+    file,
+    text.replace(/"storeDir": "[^"]*"/, `"storeDir": "/root/.local/share/pnpm/store/v11"`),
+  );
+'
+printf '0.0.0-old\n' > .dsh-yawn-image-version
+dsh-yawn-seed
+test "$(cat .dsh-yawn-image-version)" = "$(cat /opt/dsh-yawn/version)"
+EOF
+echo "profile refresh migrated the store and kept the upgraded profile"
 
 # The Web UI's port in /proc/net/tcp is hex: 3000 == 0x0BB8. Waiting for it
 # also proves the entrypoint's privilege drop let the seed and dsh run.
