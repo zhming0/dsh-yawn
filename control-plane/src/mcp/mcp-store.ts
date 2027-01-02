@@ -1,6 +1,6 @@
 import { JsonStateFile } from "../core/atomic-file.js";
 import { compareText } from "../core/text.js";
-import { isRecord } from "../core/validation.js";
+import { isRecord, isStringArray } from "../core/validation.js";
 
 import type {
   StoredOAuthClientInformation,
@@ -12,6 +12,7 @@ import {
   type McpAuth,
   type McpAuthorizationView,
 } from "./mcp-remote.js";
+import { isMcpToolChanges, type McpToolChange } from "./mcp-changes.js";
 
 /**
  * One remote Streamable HTTP MCP server, as the browser edits it. The token
@@ -31,7 +32,22 @@ export interface McpServerEntry {
    * rarely worth its tool schemas.
    */
   offByDefault: boolean;
+  /**
+   * Public tool names disabled for every session. The tools stay registered
+   * with the server's mount so they can be listed and re-enabled, and
+   * `mcp-tool-exclusion` keeps them out of every agent's tool mask.
+   */
+  disabledTools: string[];
 }
+
+/**
+ * A server create or edit request. `disabledTools` is optional on the wire so
+ * an older browser, or an edit of another field, keeps the saved tool list;
+ * an explicit array replaces it, including `[]` to enable every tool.
+ */
+export type McpServerInput = Omit<McpServerEntry, "disabledTools"> & {
+  disabledTools?: string[];
+};
 
 /**
  * What an OAuth sign-in leaves behind. The client identity is kept so a later
@@ -56,6 +72,7 @@ interface StoredServer {
   oauth?: McpOAuthCredential;
   enabled: boolean;
   offByDefault?: boolean;
+  disabledTools?: string[];
 }
 
 interface McpFile {
@@ -81,7 +98,7 @@ export function isToolOfServer(toolName: string, serverName: string): boolean {
 }
 
 /** Reject the fields the mcp-client and the HTTP transport depend on. */
-export function validateMcpServerEntry(entry: McpServerEntry): void {
+export function validateMcpServerEntry(entry: McpServerInput): void {
   if (!serverNamePattern.test(entry.serverName)) {
     invalidName(entry, 'use 1-32 letters, digits, "_", or "-"');
   }
@@ -103,9 +120,27 @@ export function validateMcpServerEntry(entry: McpServerEntry): void {
   if (!mcpAuthModes.includes(entry.auth)) {
     throw new Error(`invalid MCP authentication method: ${String(entry.auth)}`);
   }
+  if (entry.disabledTools !== undefined) {
+    validateDisabledTools(entry.disabledTools, entry.serverName);
+  }
 }
 
-function invalidName(entry: McpServerEntry, reason: string): never {
+function validateDisabledTools(
+  names: unknown,
+  serverName: string,
+): asserts names is string[] {
+  if (!isStringArray(names) || names.some((name) => name.trim() === "")) {
+    throw new Error("MCP disabled tool names must be non-empty strings");
+  }
+  const foreign = names.find((name) => !isToolOfServer(name, serverName));
+  if (foreign !== undefined) {
+    throw new Error(
+      `MCP disabled tool "${foreign}" does not belong to server "${serverName}"`,
+    );
+  }
+}
+
+function invalidName(entry: McpServerInput, reason: string): never {
   throw new Error(`invalid MCP server name "${entry.serverName}": ${reason}`);
 }
 
@@ -120,6 +155,8 @@ function parseUrl(value: string): URL {
 /** Owner-only durable MCP server configuration, mirroring the credential broker. */
 export class McpServerStore {
   private state: McpFile = { version: 1, servers: [] };
+  /** Bumped on every in-memory edit so an older refresh result is discarded. */
+  private stateVersion = 0;
   private readonly file: JsonStateFile<McpFile>;
   private readonly now: () => number;
 
@@ -137,7 +174,11 @@ export class McpServerStore {
 
   /** Pick up edits made outside the running host before the next reconcile. */
   async refresh(): Promise<void> {
-    this.state = await this.file.refresh();
+    const version = this.stateVersion;
+    const loaded = await this.file.refresh();
+    if (version === this.stateVersion) {
+      this.state = loaded;
+    }
   }
 
   /** Every entry without its secrets, sorted by name for stable output. */
@@ -210,7 +251,7 @@ export class McpServerStore {
    * Secrets that belong to another auth mode are dropped, and so is an OAuth
    * sign-in once the URL changes, because it authorizes the old server.
    */
-  async upsert(entry: McpServerEntry): Promise<void> {
+  async upsert(entry: McpServerInput): Promise<void> {
     validateMcpServerEntry(entry);
     const previous = find(this.state.servers, entry.serverName);
     const stored: StoredServer = {
@@ -222,6 +263,12 @@ export class McpServerStore {
     // Absent means on, so the file only carries the turned-off servers.
     if (entry.offByDefault) {
       stored.offByDefault = true;
+    }
+    const disabledTools = normalizeToolNames(
+      entry.disabledTools ?? previous?.disabledTools ?? [],
+    );
+    if (disabledTools.length > 0) {
+      stored.disabledTools = disabledTools;
     }
     if (entry.auth === "bearer") {
       const token =
@@ -243,6 +290,48 @@ export class McpServerStore {
       stored.oauth = previous.oauth;
     }
     this.replace(stored);
+    await this.persist();
+  }
+
+  /**
+   * Change only one server's disabled tools on its current saved entry.
+   * A stale tools dialog must not write back a cached `enabled` flag, URL, or
+   * credential, or re-enable a tool another tab changed; a locally removed
+   * server is rejected instead of recreated.
+   */
+  async setDisabledTools(
+    serverName: string,
+    changes: readonly McpToolChange[],
+  ): Promise<void> {
+    if (!isMcpToolChanges(changes)) {
+      throw new Error(
+        "MCP tool changes must have a non-empty tool name and boolean enabled",
+      );
+    }
+    const stored = find(this.state.servers, serverName);
+    if (stored === undefined) {
+      throw new Error(`unknown MCP server: ${serverName}`);
+    }
+    for (const change of changes) {
+      if (!isToolOfServer(change.tool, serverName)) {
+        throw new Error(
+          `MCP disabled tool "${change.tool}" does not belong to server "${serverName}"`,
+        );
+      }
+    }
+    const disabled = new Set(stored.disabledTools ?? []);
+    for (const change of changes) {
+      if (change.enabled) {
+        disabled.delete(change.tool);
+      } else {
+        disabled.add(change.tool);
+      }
+    }
+    const normalized = normalizeToolNames([...disabled]);
+    const { disabledTools: _previous, ...server } = stored;
+    this.replace(
+      normalized.length > 0 ? { ...server, disabledTools: normalized } : server,
+    );
     await this.persist();
   }
 
@@ -294,6 +383,7 @@ export class McpServerStore {
     if (servers.length === this.state.servers.length) {
       return;
     }
+    this.stateVersion += 1;
     this.state = { version: 1, servers };
     await this.persist();
   }
@@ -303,6 +393,7 @@ export class McpServerStore {
   }
 
   private replace(stored: StoredServer): void {
+    this.stateVersion += 1;
     this.state = {
       version: 1,
       servers: [
@@ -326,7 +417,12 @@ function publicEntry(stored: StoredServer): McpServerEntry {
     auth: stored.auth,
     enabled: stored.enabled,
     offByDefault: stored.offByDefault ?? false,
+    disabledTools: [...(stored.disabledTools ?? [])],
   };
+}
+
+function normalizeToolNames(names: readonly string[]): string[] {
+  return [...new Set(names)].sort(compareText);
 }
 
 function find(
@@ -359,13 +455,25 @@ function parseEntry(value: unknown): StoredServer {
   if (!isRecord(value)) {
     throw unsupported();
   }
-  const { serverName, url, token, enabled, auth, oauth, offByDefault } = value;
+  const {
+    serverName,
+    url,
+    token,
+    enabled,
+    auth,
+    oauth,
+    offByDefault,
+    disabledTools,
+  } = value;
   if (
     typeof serverName !== "string" ||
     typeof url !== "string" ||
     (token !== undefined && token !== null && typeof token !== "string") ||
     (enabled !== undefined && typeof enabled !== "boolean") ||
     (offByDefault !== undefined && typeof offByDefault !== "boolean") ||
+    (disabledTools !== undefined &&
+      (!isStringArray(disabledTools) ||
+        disabledTools.some((name) => name.trim() === ""))) ||
     (auth !== undefined && !mcpAuthModes.includes(auth as McpAuth))
   ) {
     throw unsupported();
@@ -383,6 +491,10 @@ function parseEntry(value: unknown): StoredServer {
     enabled: enabled ?? true,
     ...(offByDefault === true ? { offByDefault: true } : {}),
   };
+  const normalizedDisabled = normalizeToolNames(disabledTools ?? []);
+  if (normalizedDisabled.length > 0) {
+    entry.disabledTools = normalizedDisabled;
+  }
   if (mode === "bearer" && savedToken !== undefined) {
     entry.token = savedToken;
   }

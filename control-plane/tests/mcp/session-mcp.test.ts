@@ -40,6 +40,7 @@ function server(
     status: "connected",
     toolCount: 3,
     tools: [],
+    disabledTools: [],
     ...overrides,
   };
 }
@@ -52,6 +53,7 @@ function entry(view: McpServerView): McpServerEntry {
     auth: view.auth,
     enabled: view.enabled,
     offByDefault: view.offByDefault,
+    disabledTools: view.disabledTools,
   };
 }
 
@@ -165,6 +167,7 @@ describe("session MCP choice", () => {
     // Buildkite is still on, so the shared resource tools stay.
     expect(manager.hiddenMcpServers(agents.blank)).toEqual({
       servers: ["notion"],
+      disabledTools: [],
       everyServer: false,
     });
     await manager.setSessionMcp("blank", ["buildkite", "notion"]);
@@ -196,6 +199,7 @@ describe("session MCP choice", () => {
     expect(changed).not.toHaveBeenCalled();
     expect(manager.hiddenMcpServers(agents.root)).toEqual({
       servers: [],
+      disabledTools: [],
       everyServer: false,
     });
 
@@ -203,6 +207,7 @@ describe("session MCP choice", () => {
     expect(changed).toHaveBeenCalledTimes(1);
     expect(manager.hiddenMcpServers(agents.root)).toEqual({
       servers: ["notion"],
+      disabledTools: [],
       everyServer: false,
     });
   });
@@ -358,6 +363,76 @@ describe("session MCP choice", () => {
       "buildkite",
     ]);
   });
+
+  it("hides globally disabled tools from every session and its view", async () => {
+    const agents = { blank: agentFor("blank") };
+    const { manager } = watchedManager(agents, () => [
+      server("buildkite", {
+        toolCount: 1,
+        tools: ["mcp__buildkite__cancel_build", "mcp__buildkite__list_builds"],
+        disabledTools: ["mcp__buildkite__cancel_build"],
+      }),
+    ]);
+
+    expect((await manager.getSessionMcp("blank")).servers).toEqual([
+      {
+        serverName: "buildkite",
+        status: "connected",
+        toolCount: 1,
+        tools: ["mcp__buildkite__list_builds"],
+      },
+    ]);
+    expect(manager.hiddenMcpServers(agents.blank)).toEqual({
+      servers: [],
+      disabledTools: ["mcp__buildkite__cancel_build"],
+      everyServer: false,
+    });
+  });
+
+  it("saves tools without writing back stale server fields", async () => {
+    const { changed, manager } = watchedManager({}, () => []);
+    await manager.setMcpServer(
+      mcpServer("alpha", { url: "https://first.example/mcp" }),
+    );
+    // Another tab changes the URL, turns off defaults, and disables the server
+    // while a tools dialog still holds the old view.
+    await manager.setMcpServer(
+      mcpServer("alpha", {
+        url: "https://second.example/mcp",
+        enabled: false,
+        offByDefault: true,
+      }),
+    );
+    changed.mockClear();
+
+    await manager.setMcpServerTools("alpha", [
+      { tool: "mcp__alpha__off", enabled: false },
+    ]);
+    expect(changed).toHaveBeenCalledTimes(1);
+    const state = JSON.parse(
+      await readFile(join(directory, "mcp.json"), "utf8"),
+    ) as { servers: Array<Record<string, unknown>> };
+    expect(state.servers).toEqual([
+      {
+        serverName: "alpha",
+        url: "https://second.example/mcp",
+        auth: "none",
+        enabled: false,
+        offByDefault: true,
+        disabledTools: ["mcp__alpha__off"],
+      },
+    ]);
+
+    await expect(
+      manager.setMcpServerTools("ghost", [
+        { tool: "mcp__ghost__off", enabled: false },
+      ]),
+    ).rejects.toThrow("unknown MCP server: ghost");
+    const after = JSON.parse(
+      await readFile(join(directory, "mcp.json"), "utf8"),
+    ) as { servers: unknown[] };
+    expect(after.servers).toHaveLength(1);
+  });
 });
 
 describe("McpChoice.set", () => {
@@ -409,6 +484,7 @@ describe("McpChoice.hidden", () => {
 
     expect(choice.hidden("blank")).toEqual({
       servers: ["stripe"],
+      disabledTools: [],
       everyServer: true,
     });
     expect(views).not.toHaveBeenCalled();
@@ -458,6 +534,7 @@ describe("servers that start turned off", () => {
     expect(choice.view("blank").disabled).toEqual(["stripe"]);
     expect(choice.hidden("blank")).toEqual({
       servers: ["stripe"],
+      disabledTools: [],
       everyServer: false,
     });
   });
@@ -474,6 +551,7 @@ describe("servers that start turned off", () => {
     expect(written).toEqual([[]]);
     expect(choice.hidden("blank")).toEqual({
       servers: [],
+      disabledTools: [],
       everyServer: false,
     });
   });

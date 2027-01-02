@@ -99,7 +99,11 @@ function makeHarness(
       hiddenMcpServers: (agent: Agent) =>
         typeof disabled === "function"
           ? disabled(agent)
-          : (disabled ?? { servers: [], everyServer: false }),
+          : (disabled ?? {
+              servers: [],
+              disabledTools: [],
+              everyServer: false,
+            }),
     });
   }
   return {
@@ -333,7 +337,11 @@ describe("McpToolExclusion.dispose", () => {
     const exclusion = new McpToolExclusion({
       excludedPresets: ["minimal"],
       presetFor: () => "minimal",
-      sessionHiddenFor: () => ({ servers: [], everyServer: false }),
+      sessionHiddenFor: () => ({
+        servers: [],
+        disabledTools: [],
+        everyServer: false,
+      }),
       agents: () => harness.agents.list(),
       toolNames: () => harness.schemaNames,
       warn: () => undefined,
@@ -348,10 +356,22 @@ describe("McpToolExclusion.dispose", () => {
   });
 });
 
-const none: SessionHiddenServers = { servers: [], everyServer: false };
+const none: SessionHiddenServers = {
+  servers: [],
+  disabledTools: [],
+  everyServer: false,
+};
 
-function hiding(servers: string[], everyServer = false) {
-  return { servers: new Set(servers), everyServer };
+function hiding(
+  servers: string[],
+  everyServer = false,
+  disabledTools: string[] = [],
+) {
+  return {
+    servers: new Set(servers),
+    disabledTools: new Set(disabledTools),
+    everyServer,
+  };
 }
 
 describe("hiddenMcpToolNames", () => {
@@ -372,6 +392,12 @@ describe("hiddenMcpToolNames", () => {
     expect(hiddenMcpToolNames(names, hiding(["notion"]))).toEqual([
       "mcp__notion__search",
     ]);
+  });
+
+  it("hides individually disabled tools without hiding their server", () => {
+    expect(
+      hiddenMcpToolNames(names, hiding([], false, ["mcp__notion__search"])),
+    ).toEqual(["mcp__notion__search"]);
   });
 
   it("keeps the resource tools until every configured server is hidden", () => {
@@ -471,7 +497,11 @@ describe("apply with a session choice", () => {
     await mount(harness, { existing: true, create: false });
     expect(harness.restrictions).toHaveLength(0);
 
-    harness.setDisabled({ servers: ["notion"], everyServer: false });
+    harness.setDisabled({
+      servers: ["notion"],
+      disabledTools: [],
+      everyServer: false,
+    });
     harness.ctx.emit("sandbox-manager/session-mcp-change");
     expect(harness.restrictions.map((call) => call.deny)).toEqual([
       ["mcp__notion__search"],
@@ -479,6 +509,7 @@ describe("apply with a session choice", () => {
 
     harness.setDisabled({
       servers: ["buildkite", "notion"],
+      disabledTools: [],
       everyServer: true,
     });
     harness.ctx.emit("sandbox-manager/session-mcp-change");
@@ -495,6 +526,60 @@ describe("apply with a session choice", () => {
     harness.ctx.emit("sandbox-manager/session-mcp-change");
     expect(harness.fiberDisposals[0]).toHaveBeenCalledTimes(1);
     expect(harness.restrictions[1]?.dispose).toHaveBeenCalledTimes(1);
+  });
+
+  it("hides individually disabled tools even when every server is on", async () => {
+    const harness = makeHarness({ preset: "standard", disabled: none });
+    harness.schemaNames.push("mcp__notion__search");
+    await mount(harness, { existing: true, create: false });
+    expect(harness.restrictions).toHaveLength(0);
+
+    harness.setDisabled({
+      servers: [],
+      disabledTools: ["mcp__notion__search"],
+      everyServer: false,
+    });
+    harness.ctx.emit("sandbox-manager/session-mcp-change");
+    expect(harness.restrictions.map((call) => call.deny)).toEqual([
+      ["mcp__notion__search"],
+    ]);
+
+    harness.setDisabled(none);
+    harness.ctx.emit("sandbox-manager/session-mcp-change");
+    expect(harness.fiberDisposals[0]).toHaveBeenCalledTimes(1);
+  });
+
+  it("masks a globally disabled tool only while the server offers it", async () => {
+    const harness = makeHarness({
+      preset: "standard",
+      disabled: {
+        servers: [],
+        disabledTools: ["mcp__notion__search"],
+        everyServer: false,
+      },
+    });
+    harness.schemaNames.push("mcp__notion__search");
+    await mount(harness, { existing: true, create: false });
+    expect(harness.restrictions.map((call) => call.deny)).toEqual([
+      ["mcp__notion__search"],
+    ]);
+
+    // The server replaces search with create_page: the new tool is visible
+    // and the stale disabled name no longer needs a mask.
+    harness.schemaNames.splice(
+      harness.schemaNames.indexOf("mcp__notion__search"),
+      1,
+    );
+    harness.schemaNames.push("mcp__notion__create_page");
+    harness.ctx.emit("tools/change");
+    expect(harness.restrictions[0]?.dispose).toHaveBeenCalledTimes(1);
+    expect(harness.restrictions).toHaveLength(1);
+
+    // If the disabled tool returns later, its saved preference applies again.
+    harness.schemaNames.push("mcp__notion__search");
+    harness.ctx.emit("tools/change");
+    expect(harness.restrictions).toHaveLength(2);
+    expect(harness.restrictions.at(-1)?.deny).toEqual(["mcp__notion__search"]);
   });
 
   it("projects the registry once for every agent in one reconcile", async () => {
@@ -519,7 +604,11 @@ describe("apply with a session choice", () => {
     ctx.provide("agents", { list: () => agents });
     ctx.provide("tools", tools);
     ctx.provide("sandboxManager", {
-      hiddenMcpServers: () => ({ servers: ["notion"], everyServer: false }),
+      hiddenMcpServers: () => ({
+        servers: ["notion"],
+        disabledTools: [],
+        everyServer: false,
+      }),
     });
     apply(ctx, { excludedPresets: [] });
     await flush();
@@ -535,7 +624,11 @@ describe("apply with a session choice", () => {
   it("hides a turned-off server's tools again after it reconnects", async () => {
     const harness = makeHarness({
       preset: "standard",
-      disabled: { servers: ["notion"], everyServer: false },
+      disabled: {
+        servers: ["notion"],
+        disabledTools: [],
+        everyServer: false,
+      },
     });
     harness.schemaNames.push("mcp__notion__search");
     await mount(harness, { existing: true, create: false });
@@ -566,7 +659,9 @@ describe("apply with a session choice", () => {
     const harness = makeHarness({
       preset: "standard",
       disabled: (agent) =>
-        agent === other ? none : { servers: ["notion"], everyServer: false },
+        agent === other
+          ? none
+          : { servers: ["notion"], disabledTools: [], everyServer: false },
     });
     await mount(harness, { create: false });
 

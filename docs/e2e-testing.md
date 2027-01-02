@@ -223,11 +223,13 @@ example `standard` and `large`, both with `image: dsh-yawn-runner:dev`.
 
 ### MCP servers
 
-For changes to the MCP pool, the per-session switches, or `mcp-tool-exclusion`. Run a Streamable HTTP MCP server that needs no authentication on `http://127.0.0.1:<port>/mcp` and exposes one or two tools; the control plane runs on the host, so it reaches loopback.
+For changes to the MCP pool, the per-session switches, or `mcp-tool-exclusion`. Run a Streamable HTTP MCP server that needs no authentication on `http://127.0.0.1:<port>/mcp` and exposes at least two tools; the control plane runs on the host, so it reaches loopback.
 
 1. Open **Settings → MCP**, add the server with **None** authentication, and press **Test connection**. It must report the server's tool count. Save it: the row must show that count, and the New Session row's MCP menu must list the server with it. A healthy server whose row says "no tools are registered" means the pool cannot read the tool registry.
 2. Start a session and ask the model to call one of the server's tools. The call must appear in the conversation with the server's result, and the server's own log must show it.
-3. Turn the server off in the session's **MCP** tab and ask again. The tool must fail as unknown, and the server must see no call.
+3. Turn the server off in the session's **MCP** tab and ask again. The tool must fail as unknown, and the server must see no call. Turn the server back on in the session's **MCP** tab before continuing.
+4. In **Settings → MCP**, open the server's **Tools** dialog, filter or search, and turn one tool off (also check a bulk enable/disable on the filtered list). The server must stay connected, its card must count only the enabled tools, and the switch must survive a page reload. Ask the model to call the disabled tool: it must fail as unknown and the server must see no call; the server's other tool must still work, and the disabled tool must not be listed in the session's model tool list.
+5. If the server can change its tool list while connected, add or rename a tool: the new tool must appear enabled, and a previously disabled tool must stay disabled if it returns.
 
 ### Session tools
 

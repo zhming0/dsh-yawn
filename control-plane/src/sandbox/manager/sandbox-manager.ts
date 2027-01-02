@@ -54,7 +54,8 @@ import {
 } from "../../mcp/mcp-oauth.js";
 import { McpPool } from "../../mcp/mcp-pool.js";
 import type { McpServerView, McpTestResult } from "../../mcp/mcp-remote.js";
-import { McpServerStore, type McpServerEntry } from "../../mcp/mcp-store.js";
+import { McpServerStore, type McpServerInput } from "../../mcp/mcp-store.js";
+import type { McpToolChange } from "../../mcp/mcp-changes.js";
 import type { SessionHiddenServers } from "../../mcp/mcp-tool-exclusion.js";
 import { yawnHost } from "../../remote-contributions.js";
 import { loadRegistrationToken } from "../../credentials/registration-token.js";
@@ -1030,13 +1031,28 @@ export class SandboxManager extends TypertRemoteService {
   }
 
   /** Add or update one MCP server, then reconcile its live mount. */
-  async setMcpServer(entry: McpServerEntry): Promise<McpServerView[]> {
+  async setMcpServer(entry: McpServerInput): Promise<McpServerView[]> {
     return this.afterReady(async () => {
       await this.mcpStore.upsert(entry);
       await this.mcpPool.sync();
       // Adding, enabling, or turning a server off by default changes which
       // servers a session without its own choice hides. An edit that leaves the
       // mount alone raises no `tools/change`, so this notice is the only signal.
+      this.ctx.emit("sandbox-manager/session-mcp-change");
+      return this.mcpPool.views();
+    });
+  }
+
+  /** Change one server's disabled tools without touching its other fields. */
+  async setMcpServerTools(
+    serverName: string,
+    changes: McpToolChange[],
+  ): Promise<McpServerView[]> {
+    return this.afterReady(async () => {
+      await this.mcpStore.setDisabledTools(serverName, changes);
+      await this.mcpPool.sync();
+      // Tool switches change every session's effective mask, whether or not
+      // the server's tools changed in the registry.
       this.ctx.emit("sandbox-manager/session-mcp-change");
       return this.mcpPool.views();
     });
@@ -1063,7 +1079,7 @@ export class SandboxManager extends TypertRemoteService {
   }
 
   /** Try one configuration without saving it; the probe is always disposed. */
-  async testMcpServer(entry: McpServerEntry): Promise<McpTestResult> {
+  async testMcpServer(entry: McpServerInput): Promise<McpTestResult> {
     return this.afterReady(() => this.mcpPool.testConnection(entry));
   }
 

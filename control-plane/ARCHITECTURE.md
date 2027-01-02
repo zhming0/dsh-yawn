@@ -306,6 +306,25 @@ the only way back short of a restart. A name may not contain `__` or end in
 configuration lives in `stateDir/mcp.json`, owner-only like the rest of the
 control plane's state, and never in a sandbox.
 
+A connected server's card shows its enabled and total tool count and opens a
+searchable tools dialog with status filters, individual switches, and bulk
+actions for the tools currently shown. The off ones are stored as public tool
+names in the server's `disabledTools` array in `stateDir/mcp.json`. Changing
+that array does not remount the server: the tools stay registered under the
+shared mount, and `mcp-tool-exclusion` denies the disabled names for every
+agent, keeping those schemas out of every session's model context. The card's
+tool count and each session's view count only the enabled tools, while the
+dialog lists every tool so a disabled one can be switched back on. Tool
+switches send the affected tool names and their desired state through a
+tool-only update on the current stored entry, so another tab changing the URL,
+switching the server off, or toggling another tool is not overwritten, and a
+removed server is rejected instead of recreated. A full server edit that
+omits `disabledTools` keeps the saved list for older browser bundles; an
+explicit list, including `[]`, replaces it. Tool names must belong to the
+updated server's `mcp__<server>__*` namespace. A disk refresh discards its
+snapshot when a local edit landed while it was reading, so the open dialog's
+polling cannot roll back a concurrent save.
+
 The same mount puts every server's tools into every agent, including the
 stock `minimal` preset, whose composition is a complete persona and one
 persistent shell. The bundle's `mcp-tool-exclusion` row keeps the shared
@@ -359,6 +378,16 @@ write announces itself with `sandbox-manager/session-mcp-change`, as do
 adding, enabling, and deleting a server, because each changes what a session
 without its own choice hides and none of them necessarily raise
 `tools/change`.
+
+Globally disabled tools are not a session choice. `McpChoice.hidden` adds every
+enabled server's `disabledTools` to the session's hidden tool names, and
+`mcp-tool-exclusion` masks those exact public names for every live and future
+agent, so the disabled schema never enters a model request. The mask
+recomputes on `tools/change`: a server that adds or replaces tools only hides
+names still present, so new tools stay visible and a returning disabled tool
+is hidden again. The session view filters globally disabled tools out of each
+server's list. Server instructions stay while only tools are off; turning the
+server off is still what drops its instructions and resource listing.
 
 The bundle also disables dsh's local shell permission presets and its file
 policy line. The remote shell uses one fixed container boundary and does not

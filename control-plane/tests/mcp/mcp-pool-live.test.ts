@@ -150,6 +150,7 @@ describe("MCP pool against a real server", () => {
         auth: "none",
         enabled: true,
         offByDefault: false,
+        disabledTools: [],
       });
 
       await pool.sync();

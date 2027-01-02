@@ -9,10 +9,12 @@ import type {} from "@deepseek-ai/dsh-client-ui-renderer/client";
 import type { RemoteResult } from "@deepseek-ai/dsh-typert-protocol";
 import type { JsonValue } from "@deepseek-ai/dsh-util-values";
 
-import type { McpServerEntry } from "../mcp/mcp-store.js";
+import type { McpServerInput } from "../mcp/mcp-store.js";
+import type { McpToolChange } from "../mcp/mcp-changes.js";
 import { yawnRemote } from "../remote-contributions.js";
 import { InstructionsSettings } from "./instructions/instructions.js";
 import { McpSettings } from "./mcp/mcp.js";
+import { MCP_TOOLS_STYLE } from "./mcp/mcp-tools.js";
 import { NotificationsSettings } from "./notifications/notification-settings.js";
 import {
   installTurnNotifications,
@@ -93,13 +95,15 @@ export async function apply(ctx: Context) {
     });
     const injectedMcp = () => ({
       listMcpServers: () => rpc(() => sandboxManager.listMcpServers()),
-      setMcpServer: (entry: McpServerEntry) =>
+      setMcpServer: (entry: McpServerInput) =>
         rpc(() => sandboxManager.setMcpServer(entry)),
+      setMcpServerTools: (serverName: string, changes: McpToolChange[]) =>
+        rpc(() => sandboxManager.setMcpServerTools(serverName, changes)),
       deleteMcpServer: (serverName: string) =>
         rpc(() => sandboxManager.deleteMcpServer(serverName)),
       retryMcpServer: (serverName: string) =>
         rpc(() => sandboxManager.retryMcpServer(serverName)),
-      testMcpServer: (entry: McpServerEntry) =>
+      testMcpServer: (entry: McpServerInput) =>
         rpc(() => sandboxManager.testMcpServer(entry)),
       startMcpAuthorization: (serverName: string, origin: string) =>
         rpc(() => sandboxManager.startMcpAuthorization(serverName, origin)),
@@ -338,6 +342,14 @@ export async function apply(ctx: Context) {
   // The right sidebar's document preview has no video renderer; this registers
   // one that streams through `sandbox-video-route`.
   installVideoPreview(ctx);
+
+  // The tools dialog needs a wider card than dsh's stock modal width.
+  ctx.effect(() => {
+    const style = document.createElement("style");
+    style.textContent = MCP_TOOLS_STYLE;
+    document.head.append(style);
+    return () => style.remove();
+  }, "mcp: tools dialog style");
 
   ctx.slots.inject("settings.section", () =>
     ctx.slots.register(

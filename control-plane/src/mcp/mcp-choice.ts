@@ -4,6 +4,7 @@ import type { SessionHiddenServers } from "./mcp-tool-exclusion.js";
 import type { SessionMcpView } from "./session-mcp-remote.js";
 import { errorMessage } from "../core/errors.js";
 import type { SessionStore } from "../core/state-store.js";
+import { compareText } from "../core/text.js";
 
 /** The part of the session view the choice decides; the manager adds the rest. */
 type McpChoiceView = Omit<SessionMcpView, "presetHidesMcp">;
@@ -45,11 +46,11 @@ export class McpChoice {
     const servers = this.options
       .views()
       .filter((server) => server.enabled)
-      .map(({ serverName, status, toolCount, tools }) => ({
+      .map(({ serverName, status, toolCount, tools, disabledTools }) => ({
         serverName,
         status,
         toolCount,
-        tools,
+        tools: tools.filter((name) => !disabledTools.includes(name)),
       }));
     const listed = new Set(servers.map((server) => server.serverName));
     return {
@@ -86,7 +87,8 @@ export class McpChoice {
 
   /**
    * What one session hides: the servers it turned off (including ones since
-   * removed) and whether those cover every enabled server.
+   * removed), the tools globally disabled on enabled servers, and whether the
+   * server choice covers every enabled server.
    */
   hidden(sessionId: string): SessionHiddenServers {
     const servers = this.options.turnLive(sessionId)
@@ -95,6 +97,14 @@ export class McpChoice {
     const off = new Set(servers);
     return {
       servers,
+      disabledTools: [
+        ...new Set(
+          this.options
+            .servers()
+            .filter((server) => server.enabled)
+            .flatMap((server) => server.disabledTools),
+        ),
+      ].sort(compareText),
       everyServer:
         servers.length > 0 &&
         this.options

@@ -33,3 +33,70 @@ describe("MCP remote result schemas", () => {
     );
   });
 });
+
+describe("MCP remote entry schemas", () => {
+  const descriptor = sandboxMcpDescriptors.find(
+    (candidate) => candidate.method === "setMcpServer",
+  );
+
+  function parser(): { parse(value: unknown): unknown } {
+    const entry = descriptor?.parameters.find(
+      (parameter) => parameter.name === "entry",
+    );
+    const codec = entry?.codec as
+      | { create?: () => { parse(value: unknown): unknown } }
+      | undefined;
+    const schema = codec?.create?.();
+    if (schema === undefined) {
+      throw new Error("setMcpServer has no entry schema");
+    }
+    return schema;
+  }
+
+  it("keeps disabled tools absent when an older browser omits the field", () => {
+    const parsed = parser().parse({
+      serverName: "alpha",
+      url: "https://alpha.example/mcp",
+      auth: "none",
+      enabled: true,
+    });
+    expect(parsed).toEqual({
+      serverName: "alpha",
+      url: "https://alpha.example/mcp",
+      auth: "none",
+      enabled: true,
+      offByDefault: false,
+    });
+    expect(parsed).not.toHaveProperty("disabledTools");
+  });
+
+  it("accepts disabled tools and rejects a malformed list", () => {
+    expect(
+      parser().parse({
+        serverName: "alpha",
+        url: "https://alpha.example/mcp",
+        auth: "none",
+        enabled: true,
+        disabledTools: [],
+      }),
+    ).toMatchObject({ disabledTools: [] });
+    expect(
+      parser().parse({
+        serverName: "alpha",
+        url: "https://alpha.example/mcp",
+        auth: "none",
+        enabled: true,
+        disabledTools: ["mcp__alpha__off"],
+      }),
+    ).toMatchObject({ disabledTools: ["mcp__alpha__off"] });
+    expect(() =>
+      parser().parse({
+        serverName: "alpha",
+        url: "https://alpha.example/mcp",
+        auth: "none",
+        enabled: true,
+        disabledTools: [" "],
+      }),
+    ).toThrow("disabledTools");
+  });
+});
